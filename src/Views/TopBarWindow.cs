@@ -305,7 +305,8 @@ namespace MacOSTahoe
                                 Dispatcher.BeginInvoke(new Action(delegate
                                 {
                                     LauncherConfig cfg = ShellController.Instance.Config;
-                                    int target = cfg.CurrentSpaceIndex + diff;
+                                    int current = cfg.CurrentSpaceIndex < 0 ? 0 : cfg.CurrentSpaceIndex;
+                                    int target = current + diff;
                                     if (target < 0) return;
                                     ShellController.Instance.SwitchToSpace(target);
                                 }));

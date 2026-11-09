@@ -1228,6 +1228,15 @@ namespace MacOSTahoe
 
         public void Start(string[] cliArgs)
         {
+            // A crash while switching spaces (Ctrl+Left on the first space) used to persist a
+            // negative CurrentSpaceIndex, which made every later space switch a silent no-op.
+            int realSpace = VirtualDesktopHelper.GetCurrentDesktopIndex();
+            if (Config.CurrentSpaceIndex != realSpace)
+            {
+                Config.CurrentSpaceIndex = realSpace;
+                SaveConfig();
+            }
+
             // Always active core shell
             TopBar = new TopBarWindow();
             Dock = new DockWindow();

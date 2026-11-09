@@ -1,4 +1,7 @@
 using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 namespace MacOSTahoe
@@ -25,6 +28,7 @@ namespace MacOSTahoe
         private uint _threadId;
         private IntPtr _hook = IntPtr.Zero;
         private volatile bool _disposed;
+        private long _eventCount;
 
         /// <param name="handler">Returns true to swallow the keystroke, false to pass it on.</param>
         public KeyboardHookHost(Func<int, IntPtr, IntPtr, bool> handler)
@@ -32,6 +36,25 @@ namespace MacOSTahoe
             if (handler == null) throw new ArgumentNullException("handler");
             _handler = handler;
             _proc = new NativeMethods.LowLevelKeyboardProc(HookProc);
+        }
+
+        /// <summary>Number of key events seen by the hook; useful for diagnostics.</summary>
+        public long EventCount
+        {
+            get { return Interlocked.Read(ref _eventCount); }
+        }
+
+        private static void Trace(string message)
+        {
+            try
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TahoeShell");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "hook.log"),
+                    "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] " + message + Environment.NewLine);
+            }
+            catch { }
         }
 
         public bool IsInstalled
@@ -60,22 +83,34 @@ namespace MacOSTahoe
             _threadId = NativeMethods.GetCurrentThreadId();
             try
             {
-                _hook = NativeMethods.SetWindowsHookEx(WH_KEYBOARD_LL, _proc, NativeMethods.GetModuleHandle(null), 0);
+                IntPtr module = NativeMethods.GetModuleHandle(null);
+                _hook = NativeMethods.SetWindowsHookEx(WH_KEYBOARD_LL, _proc, module, 0);
+                if (_hook == IntPtr.Zero)
+                {
+                    Trace("SetWindowsHookEx failed: err=" + Marshal.GetLastWin32Error() + " module=" + module);
+                }
+                else
+                {
+                    Trace("hook installed on thread " + _threadId);
+                }
             }
-            catch
+            catch (Exception ex)
             {
                 _hook = IntPtr.Zero;
+                Trace("SetWindowsHookEx threw: " + ex);
             }
             _ready.Set();
 
             if (_hook == IntPtr.Zero) return;
 
             NativeMethods.MSG msg;
-            while (NativeMethods.GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+            int result;
+            while ((result = NativeMethods.GetMessage(out msg, IntPtr.Zero, 0, 0)) > 0)
             {
                 NativeMethods.TranslateMessage(ref msg);
                 NativeMethods.DispatchMessage(ref msg);
             }
+            Trace("hook loop ended: GetMessage=" + result + " err=" + Marshal.GetLastWin32Error() + " events=" + EventCount);
 
             if (_hook != IntPtr.Zero)
             {
@@ -88,6 +123,7 @@ namespace MacOSTahoe
         {
             if (nCode >= 0 && !_disposed)
             {
+                Interlocked.Increment(ref _eventCount);
                 bool swallow = false;
                 try
                 {
