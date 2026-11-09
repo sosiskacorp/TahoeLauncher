@@ -116,6 +116,7 @@ namespace MacOSTahoe
 
         public static void SwitchToDesktop(int targetIndex)
         {
+            if (targetIndex < 0) return;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 int current = GetCurrentDesktopIndex();

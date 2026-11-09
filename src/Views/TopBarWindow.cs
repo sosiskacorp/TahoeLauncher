@@ -69,7 +69,11 @@ namespace MacOSTahoe
             SourceInitialized += OnSourceInitialized;
             Closed += OnClosed;
 
-            try { _selfPid = (uint)Process.GetCurrentProcess().Id; } catch { }
+            try
+            {
+                using (Process self = Process.GetCurrentProcess()) _selfPid = (uint)self.Id;
+            }
+            catch { }
 
             _pollTimer = new DispatcherTimer();
             _pollTimer.Interval = TimeSpan.FromMilliseconds(1000); // 1.0s instead of 200ms
@@ -300,7 +304,9 @@ namespace MacOSTahoe
                                 int diff = (vkCode == 0x27) ? 1 : -1;
                                 Dispatcher.BeginInvoke(new Action(delegate
                                 {
-                                    int target = ShellController.Instance.Config.CurrentSpaceIndex + diff;
+                                    LauncherConfig cfg = ShellController.Instance.Config;
+                                    int target = cfg.CurrentSpaceIndex + diff;
+                                    if (target < 0) return;
                                     ShellController.Instance.SwitchToSpace(target);
                                 }));
                                 return true;

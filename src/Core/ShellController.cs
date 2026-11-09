@@ -1821,11 +1821,15 @@ namespace MacOSTahoe
 
         public void SwitchToSpace(int index)
         {
+            // Ctrl+Left on the first space used to pass -1 down here, which made
+            // Config.SpaceWallpapers[-1] throw ArgumentOutOfRangeException and killed the shell.
+            if (index < 0) index = 0;
+
             VirtualDesktopHelper.SwitchToDesktop(index);
             Config.CurrentSpaceIndex = index;
             SaveConfig();
 
-            if (Config.SpaceWallpapers != null && index < Config.SpaceWallpapers.Count)
+            if (Config.SpaceWallpapers != null && index >= 0 && index < Config.SpaceWallpapers.Count)
             {
                 string wp = Config.SpaceWallpapers[index];
                 if (!string.IsNullOrEmpty(wp) && File.Exists(wp)) ApplyWallpaperFile(wp);

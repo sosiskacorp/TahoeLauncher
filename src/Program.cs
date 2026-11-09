@@ -30,6 +30,36 @@ namespace MacOSTahoe
 {
     public static class Program
     {
+        private static readonly object CrashLogLock = new object();
+
+        /// <summary>
+        /// Persists an unexpected exception so it can be diagnosed after the fact; the shell
+        /// has no console and an unhandled exception used to leave no trace but an Event Log entry.
+        /// </summary>
+        private static void LogCrash(string source, Exception ex)
+        {
+            try
+            {
+                string dir = IOPath.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TahoeShell");
+                Directory.CreateDirectory(dir);
+                string path = IOPath.Combine(dir, "crash.log");
+
+                StringBuilder sb = new StringBuilder();
+                sb.Append('[').Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append("] ").Append(source).AppendLine();
+                sb.AppendLine(ex == null ? "unknown exception" : ex.ToString());
+                sb.AppendLine(new string('-', 70));
+
+                lock (CrashLogLock)
+                {
+                    FileInfo fi = new FileInfo(path);
+                    if (fi.Exists && fi.Length > 1024 * 1024) fi.Delete();
+                    File.AppendAllText(path, sb.ToString());
+                }
+            }
+            catch { }
+        }
+
         [STAThread]
         public static void Main(string[] args)
         {
@@ -52,6 +82,7 @@ namespace MacOSTahoe
             // P0: Register emergency crash recovery handlers to restore Taskbar & WorkArea
             AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
             {
+                LogCrash("AppDomain", e.ExceptionObject as Exception);
                 NativeMethods.RestoreAllNativeShell();
             };
             AppDomain.CurrentDomain.ProcessExit += delegate(object s, EventArgs e)
@@ -92,7 +123,10 @@ namespace MacOSTahoe
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 app.DispatcherUnhandledException += delegate(object s, DispatcherUnhandledExceptionEventArgs e)
                 {
-                    NativeMethods.RestoreAllNativeShell();
+                    LogCrash("Dispatcher", e.Exception);
+                    // The shell (dock, menu bar, hidden taskbar) must survive one faulty
+                    // callback: swallowing it here is far cheaper than losing the desktop.
+                    e.Handled = true;
                 };
 
                 NetworkHelper.Initialize();
