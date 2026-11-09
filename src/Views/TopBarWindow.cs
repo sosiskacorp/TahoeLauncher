@@ -42,6 +42,7 @@ namespace MacOSTahoe
         private bool _appBarRegistered = false;
         private uint _appBarCallbackMsg = 0;
         private DispatcherTimer _pollTimer;
+        private DispatcherTimer _hotCornerTimer;
         private static readonly CultureInfo RuCulture = new CultureInfo("ru-RU");
         private uint _selfPid = 0;
         private IntPtr _kbHookHandle = IntPtr.Zero;
@@ -76,6 +77,21 @@ namespace MacOSTahoe
             _pollTimer.Tick += OnPollTick;
             _pollTimer.Start();
             OnPollTick(null, EventArgs.Empty);
+
+            // Cheap 150 ms timer just for screen corners: keeps corner response snappy
+            // without paying for the full 1 s status-bar refresh.
+            _hotCornerTimer = new DispatcherTimer();
+            _hotCornerTimer.Interval = TimeSpan.FromMilliseconds(150);
+            _hotCornerTimer.Tick += delegate
+            {
+                if (ShellController.Instance == null) return;
+                NativeMethods.POINT hp;
+                if (NativeMethods.GetCursorPos(out hp))
+                {
+                    ShellController.Instance.CheckHotCorners(hp.X, hp.Y);
+                }
+            };
+            _hotCornerTimer.Start();
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -1127,11 +1143,6 @@ namespace MacOSTahoe
 
         private void OnPollTick(object sender, EventArgs e)
         {
-            NativeMethods.POINT curPt;
-            if (NativeMethods.GetCursorPos(out curPt))
-            {
-                ShellController.Instance.CheckHotCorners(curPt.X, curPt.Y);
-            }
             _networkPollCounter++;
             if (_networkPollCounter % 4 == 0)
             {
@@ -1230,6 +1241,7 @@ namespace MacOSTahoe
                 else if (string.Equals(pn, "Code", StringComparison.OrdinalIgnoreCase)) friendly = "VS Code";
 
                 _appNameCache[pid] = new CachedAppNameEntry { Name = friendly, Time = DateTime.Now };
+                if (_appNameCache.Count > 256) _appNameCache.Clear();
                 return friendly;
             }
             catch

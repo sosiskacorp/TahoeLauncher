@@ -45,6 +45,7 @@ namespace MacOSTahoe
         private bool _activeWindowIsMaximized = false;
         private bool _dockRevealedByMouse = false;
         private bool _isRenderingActive = false;
+        private uint _selfPid = 0;
         private DispatcherTimer _windowScanTimer;
 
         public void EnsureRenderingActive()
@@ -91,6 +92,7 @@ namespace MacOSTahoe
             }
             catch { }
 
+            if (_procNameCache.Count > 512) _procNameCache.Clear();
             _procNameCache[pid] = new CachedProcEntry { Name = name, Timestamp = now };
             return name;
         }
@@ -129,6 +131,15 @@ namespace MacOSTahoe
             Top = SystemParameters.PrimaryScreenHeight - Height;
 
             BuildUI();
+
+            try
+            {
+                using (Process selfProc = Process.GetCurrentProcess())
+                {
+                    _selfPid = (uint)selfProc.Id;
+                }
+            }
+            catch { }
 
             SourceInitialized += delegate(object s, EventArgs e)
             {
@@ -735,7 +746,7 @@ namespace MacOSTahoe
                 Dictionary<string, uint> procPids = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, string> procTitles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 IntPtr explorerFolderHwnd = IntPtr.Zero;
-                uint selfPid = (uint)Process.GetCurrentProcess().Id;
+                uint selfPid = _selfPid;
 
                 IntPtr fg = NativeMethods.GetForegroundWindow();
                 bool fgMaximized = false;

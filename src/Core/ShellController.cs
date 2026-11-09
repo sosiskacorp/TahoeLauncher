@@ -722,15 +722,17 @@ namespace MacOSTahoe
 
             try
             {
-                Process p = Process.GetProcessById((int)pid);
-                string exePath = p.MainModule.FileName;
-                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                using (Process p = Process.GetProcessById((int)pid))
                 {
-                    ImageSource src = ExtractHighResIcon(exePath, 0);
-                    if (src != null)
+                    string exePath = p.MainModule.FileName;
+                    if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
                     {
-                        _exeIconCache[procName] = src;
-                        return src;
+                        ImageSource src = ExtractHighResIcon(exePath, 0);
+                        if (src != null)
+                        {
+                            _exeIconCache[procName] = src;
+                            return src;
+                        }
                     }
                 }
             }
@@ -1205,7 +1207,7 @@ namespace MacOSTahoe
                     BitmapImage bmp = new BitmapImage();
                     bmp.BeginInit();
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.DecodePixelWidth = 96; // Downscale to 96px, reducing memory by ~90%
+                    bmp.DecodePixelWidth = 160; // Decode near the largest on-screen size (Stage Manager/Window Switcher), ~4x less memory than 512px
                     bmp.UriSource = new Uri(fullPath, UriKind.Absolute);
                     bmp.EndInit();
                     bmp.Freeze();
@@ -2122,8 +2124,11 @@ namespace MacOSTahoe
 
                 try
                 {
-                    Process p = Process.GetProcessById((int)pid);
-                    string pn = p.ProcessName;
+                    string pn;
+                    using (Process p = Process.GetProcessById((int)pid))
+                    {
+                        pn = p.ProcessName;
+                    }
                     if (string.IsNullOrEmpty(winTitle)) winTitle = pn;
                     if (string.Equals(pn, "seelen-ui", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(pn, "TextInputHost", StringComparison.OrdinalIgnoreCase) ||
@@ -2235,8 +2240,12 @@ namespace MacOSTahoe
                     NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
                     try
                     {
-                        Process p = Process.GetProcessById((int)pid);
-                        if (string.Equals(p.ProcessName, processName, StringComparison.OrdinalIgnoreCase))
+                        bool matches;
+                        using (Process p = Process.GetProcessById((int)pid))
+                        {
+                            matches = string.Equals(p.ProcessName, processName, StringComparison.OrdinalIgnoreCase);
+                        }
+                        if (matches)
                         {
                             found = hWnd;
                             return false;

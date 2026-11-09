@@ -38,13 +38,34 @@ namespace MacOSTahoe
         {
             CurrentInfo = new NowPlayingInfo();
 
-            // Local 1-second UI timer for smooth progress ticks
+            // Local 1-second UI timer for smooth progress ticks.
+            // Started only while a media UI (Control Center / Sound menu) is visible:
+            // every poll spawns powershell.exe, so background polling is pure waste.
             _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0) };
             _uiTimer.Tick += OnUiTimerTick;
-            _uiTimer.Start();
+        }
 
-            // Initial query
-            QueryMediaStateAsync();
+        private int _activeViews = 0;
+
+        /// <summary>Called by a window when its media UI becomes visible.</summary>
+        public void Acquire()
+        {
+            _activeViews++;
+            if (_activeViews == 1)
+            {
+                _uiTimer.Start();
+                QueryMediaStateAsync();
+            }
+        }
+
+        /// <summary>Called by a window when its media UI is hidden.</summary>
+        public void Release()
+        {
+            if (_activeViews > 0) _activeViews--;
+            if (_activeViews == 0)
+            {
+                _uiTimer.Stop();
+            }
         }
 
         private int _pollCounter = 0;

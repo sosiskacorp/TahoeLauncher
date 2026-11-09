@@ -65,6 +65,12 @@ namespace MacOSTahoe
                 if (!_isClosing && IsVisible) HideAnimated();
             };
 
+            IsVisibleChanged += delegate(object s, DependencyPropertyChangedEventArgs e)
+            {
+                if (IsVisible) NowPlayingManager.Instance.Acquire();
+                else NowPlayingManager.Instance.Release();
+            };
+
             NowPlayingManager.Instance.MediaUpdated += delegate
             {
                 if (IsVisible) Dispatcher.BeginInvoke(new Action(UpdateMiniplayerUI));
