@@ -45,8 +45,7 @@ namespace MacOSTahoe
         private DispatcherTimer _hotCornerTimer;
         private static readonly CultureInfo RuCulture = new CultureInfo("ru-RU");
         private uint _selfPid = 0;
-        private IntPtr _kbHookHandle = IntPtr.Zero;
-        private NativeMethods.LowLevelKeyboardProc _kbHookProc;
+        private KeyboardHookHost _kbHook;
         private bool _winKeyDown = false;
         private bool _otherKeyWhileWin = false;
 
@@ -108,15 +107,12 @@ namespace MacOSTahoe
             // Register Win+Shift+A (9002) for Settings Hub (Alt+Space handled in low-level hook)
             NativeMethods.RegisterHotKey(helper.Handle, 9002, 0x0008 | 0x0004, 0x41);
 
-            _kbHookProc = new NativeMethods.LowLevelKeyboardProc(KeyboardHookCallback);
-            using (Process curProcess = Process.GetCurrentProcess())
-            using (ProcessModule curModule = curProcess.MainModule)
-            {
-                _kbHookHandle = NativeMethods.SetWindowsHookEx(13, _kbHookProc, NativeMethods.GetModuleHandle(curModule.ModuleName), 0);
-            }
+            _kbHook = new KeyboardHookHost(KeyboardHookCallback);
+            _kbHook.Start();
         }
 
-        private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        /// <summary>Runs on the dedicated hook thread; returns true to swallow the key.</summary>
+        private bool KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode >= 0 && ShellController.Instance != null)
             {
@@ -167,9 +163,9 @@ namespace MacOSTahoe
                         if (vkCode == 0x09)
                         {
                             bool isAltDown = ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
-                            if (isAltDown || (ShellController.Instance.AppSwitcher != null && ShellController.Instance.AppSwitcher.IsVisible))
+                            if (isAltDown || (AppSwitcherWindow.Active))
                             {
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
 
@@ -179,7 +175,7 @@ namespace MacOSTahoe
                             NativeMethods.keybd_event(0xA4, 0, 2, UIntPtr.Zero);
                             NativeMethods.keybd_event(0xA5, 0, 2, UIntPtr.Zero);
 
-                            if (ShellController.Instance.AppSwitcher != null && ShellController.Instance.AppSwitcher.IsVisible)
+                            if (AppSwitcherWindow.Active)
                             {
                                 Dispatcher.BeginInvoke(new Action(delegate
                                 {
@@ -208,7 +204,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.ShowLauncherSettings();
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
 
@@ -235,7 +231,7 @@ namespace MacOSTahoe
                                     {
                                         ShellController.Instance.ToggleSpotlight();
                                     }));
-                                    return (IntPtr)1;
+                                    return true;
                                 }
                             }
                         }
@@ -251,7 +247,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.ToggleBackgroundTasks();
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
 
@@ -262,7 +258,7 @@ namespace MacOSTahoe
                             {
                                 ShellController.Instance.ToggleWindowSwitcher();
                             }));
-                            return (IntPtr)1;
+                            return true;
                         }
 
                         // Hotkey: Ctrl + Up -> Mission Control (macOS Standard)
@@ -276,7 +272,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.ToggleWindowSwitcher();
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
 
@@ -290,7 +286,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.ToggleAppExpose();
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
 
@@ -307,7 +303,7 @@ namespace MacOSTahoe
                                     int target = ShellController.Instance.Config.CurrentSpaceIndex + diff;
                                     ShellController.Instance.SwitchToSpace(target);
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
 
@@ -322,7 +318,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.ShowAppSwitcher(isShiftDown);
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
 
@@ -336,12 +332,12 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.ShowAppSwitcher(true);
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
 
                         // When App Switcher HUD is open: Q quits, H hides, Esc cancels
-                        if (ShellController.Instance.AppSwitcher != null && ShellController.Instance.AppSwitcher.IsVisible)
+                        if (AppSwitcherWindow.Active)
                         {
                             if (vkCode == 0x25) // Left arrow -> step back
                             {
@@ -349,7 +345,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.ShowAppSwitcher(true);
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                             if (vkCode == 0x27) // Right arrow -> step forward
                             {
@@ -357,7 +353,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.ShowAppSwitcher(false);
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                             if (vkCode == 0x51) // 'Q'
                             {
@@ -365,7 +361,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.AppSwitcherQuit();
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                             if (vkCode == 0x48) // 'H'
                             {
@@ -373,7 +369,7 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.AppSwitcherHide();
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                             if (vkCode == 0x1B) // Esc
                             {
@@ -381,13 +377,13 @@ namespace MacOSTahoe
                                 {
                                     ShellController.Instance.CancelAppSwitcher();
                                 }));
-                                return (IntPtr)1;
+                                return true;
                             }
                         }
                     }
                 }
             }
-            return NativeMethods.CallNextHookEx(_kbHookHandle, nCode, wParam, lParam);
+            return false;
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -499,10 +495,10 @@ namespace MacOSTahoe
         {
             try
             {
-                if (_kbHookHandle != IntPtr.Zero)
+                if (_kbHook != null)
                 {
-                    NativeMethods.UnhookWindowsHookEx(_kbHookHandle);
-                    _kbHookHandle = IntPtr.Zero;
+                    _kbHook.Dispose();
+                    _kbHook = null;
                 }
                 WindowInteropHelper helper = new WindowInteropHelper(this);
                 NativeMethods.UnregisterHotKey(helper.Handle, 9001);

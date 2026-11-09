@@ -70,6 +70,9 @@ namespace MacOSTahoe
             get { return GetIcon("finder.png"); }
         }
 
+        /// <summary>Cached once: Process.GetCurrentProcess() leaks a handle on every call.</summary>
+        public uint SelfPid { get; private set; }
+
         public IntPtr LastExternalForegroundHwnd = IntPtr.Zero;
         public string ActiveAppName = "Рабочий стол";
         public double SimulatedBrightness = 100.0;
@@ -99,6 +102,10 @@ namespace MacOSTahoe
         public ShellController()
         {
             Instance = this;
+            using (Process self = Process.GetCurrentProcess())
+            {
+                SelfPid = (uint)self.Id;
+            }
             ResolveDirectories();
             LoadConfig();
             RefreshInstalledApps();
@@ -1287,6 +1294,17 @@ namespace MacOSTahoe
             IsCleanShutdown = true;
             try
             {
+                if (_catalogDebounceTimer != null) _catalogDebounceTimer.Stop();
+                if (_catalogVerifyTimer != null) _catalogVerifyTimer.Stop();
+                foreach (FileSystemWatcher watcher in _catalogWatchers)
+                {
+                    try { watcher.EnableRaisingEvents = false; watcher.Dispose(); } catch { }
+                }
+                _catalogWatchers.Clear();
+            }
+            catch { }
+            try
+            {
                 if (TopBar != null) TopBar.UnregisterAndRestoreWorkArea();
                 NativeMethods.RestoreNativeTaskbars();
                 NativeMethods.RECT fullRect = new NativeMethods.RECT
@@ -1332,7 +1350,6 @@ namespace MacOSTahoe
 
         public void ToggleLaunchpad()
         {
-            if (Launchpad == null) Launchpad = new LaunchpadWindow();
             if (Launchpad == null) Launchpad = new LaunchpadWindow();
             if (Launchpad.IsVisible)
             {
@@ -1861,27 +1878,48 @@ namespace MacOSTahoe
             if (!Config.EnableHotCorners) return;
             if ((DateTime.Now - _lastHotCornerTrigger).TotalMilliseconds < 1200) return;
 
-            int screenW = NativeMethods.GetSystemMetrics(0 /* SM_CXSCREEN */);
-            int screenH = NativeMethods.GetSystemMetrics(1 /* SM_CYSCREEN */);
-            if (screenW <= 0) screenW = (int)SystemParameters.PrimaryScreenWidth;
-            if (screenH <= 0) screenH = (int)SystemParameters.PrimaryScreenHeight;
+            // Corners are resolved against the monitor that owns the cursor instead of the
+            // primary screen size, so they keep working on secondary displays and with
+            // negative-coordinate layouts.
+            int left = 0, top = 0, right = 0, bottom = 0;
+            NativeMethods.POINT pt;
+            pt.X = mouseX;
+            pt.Y = mouseY;
+            NativeMethods.MONITORINFO mi = new NativeMethods.MONITORINFO();
+            mi.cbSize = Marshal.SizeOf(typeof(NativeMethods.MONITORINFO));
+            IntPtr monitor = NativeMethods.MonitorFromPoint(pt, 2 /* MONITOR_DEFAULTTONEAREST */);
+            if (monitor != IntPtr.Zero && NativeMethods.GetMonitorInfo(monitor, ref mi))
+            {
+                left = mi.rcMonitor.Left;
+                top = mi.rcMonitor.Top;
+                right = mi.rcMonitor.Right;
+                bottom = mi.rcMonitor.Bottom;
+            }
+            else
+            {
+                right = NativeMethods.GetSystemMetrics(0 /* SM_CXSCREEN */);
+                bottom = NativeMethods.GetSystemMetrics(1 /* SM_CYSCREEN */);
+                if (right <= 0) right = (int)SystemParameters.PrimaryScreenWidth;
+                if (bottom <= 0) bottom = (int)SystemParameters.PrimaryScreenHeight;
+            }
+            if (right <= left || bottom <= top) return;
 
-            if (mouseX <= 2 && mouseY <= 2)
+            if (mouseX <= left + 2 && mouseY <= top + 2)
             {
                 _lastHotCornerTrigger = DateTime.Now;
                 ToggleWindowSwitcher();
             }
-            else if (mouseX >= screenW - 3 && mouseY <= 2)
+            else if (mouseX >= right - 3 && mouseY <= top + 2)
             {
                 _lastHotCornerTrigger = DateTime.Now;
                 ToggleControlCenter();
             }
-            else if (mouseX <= 2 && mouseY >= screenH - 3)
+            else if (mouseX <= left + 2 && mouseY >= bottom - 3)
             {
                 _lastHotCornerTrigger = DateTime.Now;
                 ToggleLaunchpad();
             }
-            else if (mouseX >= screenW - 3 && mouseY >= screenH - 3)
+            else if (mouseX >= right - 3 && mouseY >= bottom - 3)
             {
                 _lastHotCornerTrigger = DateTime.Now;
                 HideActiveStageToDesktop();
@@ -2093,7 +2131,7 @@ namespace MacOSTahoe
         public List<OpenWindowEntry> GetOpenApplicationWindows()
         {
             List<OpenWindowEntry> result = new List<OpenWindowEntry>();
-            uint selfPid = (uint)Process.GetCurrentProcess().Id;
+            uint selfPid = SelfPid;
 
             NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
             {

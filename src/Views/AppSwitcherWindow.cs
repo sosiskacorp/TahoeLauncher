@@ -28,6 +28,12 @@ namespace MacOSTahoe
         private List<Border> _itemCards = new List<Border>();
         private int _selectedIndex = 0;
 
+        /// <summary>
+        /// Thread-safe mirror of IsVisible. The keyboard hook runs off the UI thread and must
+        /// not touch dependency properties, so it reads this flag instead.
+        /// </summary>
+        public static volatile bool Active;
+
         public AppSwitcherWindow()
         {
             Title = "Command + Tab";
@@ -43,6 +49,8 @@ namespace MacOSTahoe
             BuildUI();
 
             Visibility = Visibility.Collapsed;
+
+            IsVisibleChanged += delegate { Active = IsVisible; };
 
             SourceInitialized += delegate
             {
