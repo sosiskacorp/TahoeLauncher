@@ -498,10 +498,76 @@ namespace MacOSTahoe
             catch { }
         }
 
+        private bool _suspendedForFullscreen;
+
+        /// <summary>
+        /// Gets the bar out of the way of a fullscreen app: releases the appbar reservation so
+        /// the app can really cover the screen, restores the full work area and hides the window.
+        /// </summary>
+        public void SuspendForFullscreen()
+        {
+            if (_suspendedForFullscreen) return;
+            _suspendedForFullscreen = true;
+            try
+            {
+                WindowInteropHelper helper = new WindowInteropHelper(this);
+                if (_appBarRegistered && helper.Handle != IntPtr.Zero)
+                {
+                    NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
+                    abd.cbSize = Marshal.SizeOf(abd);
+                    abd.hWnd = helper.Handle;
+                    NativeMethods.SHAppBarMessage(NativeMethods.ABM_REMOVE, ref abd);
+                    _appBarRegistered = false;
+                }
+                RestoreFullWorkArea();
+                Hide();
+            }
+            catch { }
+        }
+
+        public void ResumeFromFullscreen()
+        {
+            if (!_suspendedForFullscreen) return;
+            _suspendedForFullscreen = false;
+            try
+            {
+                if (!IsVisible) Show();
+                RegisterAppBar();
+                EnforceWorkArea();
+            }
+            catch { }
+        }
+
+        public bool SuspendedForFullscreen
+        {
+            get { return _suspendedForFullscreen; }
+        }
+
+        private void RestoreFullWorkArea()
+        {
+            try
+            {
+                PresentationSource source = PresentationSource.FromVisual(this);
+                double dpiScale = 1.0;
+                if (source != null && source.CompositionTarget != null)
+                {
+                    dpiScale = source.CompositionTarget.TransformToDevice.M11;
+                }
+                NativeMethods.RECT fullRect = new NativeMethods.RECT();
+                fullRect.Left = 0;
+                fullRect.Top = 0;
+                fullRect.Right = (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScale);
+                fullRect.Bottom = (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScale);
+                NativeMethods.SystemParametersInfoRect(0x002F, 0, ref fullRect, 0);
+            }
+            catch { }
+        }
+
         public void UnregisterAndRestoreWorkArea()
         {
             try
             {
+                _suspendedForFullscreen = false;
                 if (_kbHook != null)
                 {
                     _kbHook.Dispose();
@@ -1146,6 +1212,11 @@ namespace MacOSTahoe
 
         private void OnPollTick(object sender, EventArgs e)
         {
+            if (ShellController.Instance != null)
+            {
+                ShellController.Instance.SyncFullscreenUi();
+            }
+
             _networkPollCounter++;
             if (_networkPollCounter % 4 == 0)
             {

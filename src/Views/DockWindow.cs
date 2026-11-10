@@ -47,6 +47,8 @@ namespace MacOSTahoe
         private bool _isRenderingActive = false;
         private uint _selfPid = 0;
         private DispatcherTimer _windowScanTimer;
+        private DispatcherTimer _hoverPollTimer;
+        private bool _fullscreenHidden;
 
         public void EnsureRenderingActive()
         {
@@ -148,6 +150,10 @@ namespace MacOSTahoe
 
             MouseEnter += delegate { EnsureRenderingActive(); };
             MouseMove += delegate { EnsureRenderingActive(); };
+            IsVisibleChanged += delegate
+            {
+                if (IsVisible && !_fullscreenHidden) EnsureRenderingActive();
+            };
 
             EnsureRenderingActive();
 
@@ -156,6 +162,83 @@ namespace MacOSTahoe
             _windowScanTimer.Tick += OnScanRunningWindows;
             _windowScanTimer.Start();
             OnScanRunningWindows(null, EventArgs.Empty);
+
+            // Cheap cursor poll: once the shelf is translated off-screen the window has no
+            // hit-testable background, so MouseEnter/MouseMove never fire and the dock could
+            // stay hidden until the shell restarted.
+            _hoverPollTimer = new DispatcherTimer();
+            _hoverPollTimer.Interval = TimeSpan.FromMilliseconds(150);
+            _hoverPollTimer.Tick += OnHoverPollTick;
+            _hoverPollTimer.Start();
+        }
+
+        /// <summary>Hides the dock completely while a fullscreen app is in the foreground.</summary>
+        public void SetFullscreenHidden(bool hidden)
+        {
+            if (_fullscreenHidden == hidden) return;
+            _fullscreenHidden = hidden;
+
+            if (hidden)
+            {
+                StopRendering();
+                _dockRevealedByMouse = false;
+                _currentSlideY = _targetSlideY;
+                if (IsVisible) Hide();
+            }
+            else
+            {
+                if (!IsVisible) Show();
+                EnsureRenderingActive();
+            }
+        }
+
+        private void OnHoverPollTick(object sender, EventArgs e)
+        {
+            if (_fullscreenHidden || ShellController.Instance == null) return;
+
+            NativeMethods.POINT pt;
+            if (!NativeMethods.GetCursorPos(out pt)) return;
+
+            PresentationSource src = PresentationSource.FromVisual(this);
+            double dpiX = 1.0;
+            double dpiY = 1.0;
+            if (src != null && src.CompositionTarget != null)
+            {
+                dpiX = src.CompositionTarget.TransformToDevice.M11;
+                dpiY = src.CompositionTarget.TransformToDevice.M22;
+            }
+
+            double cursorX = pt.X / dpiX;
+            double cursorY = pt.Y / dpiY;
+            double screenW = SystemParameters.PrimaryScreenWidth;
+            double screenH = SystemParameters.PrimaryScreenHeight;
+
+            double rowWidth = 0.0;
+            List<DockAppItem> items = ShellController.Instance.DockItems;
+            if (items != null)
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    rowWidth += items[i].IsSeparator ? 15.0 : (BaseIconSize + ItemMarginX * 2.0);
+                }
+            }
+            double rowLeft = (screenW - rowWidth) / 2.0;
+            bool withinRow = (cursorX >= rowLeft - 45.0) && (cursorX <= rowLeft + rowWidth + 45.0);
+
+            bool atBottomEdge = cursorY >= screenH - 8.0;
+            if (atBottomEdge && withinRow)
+            {
+                if (!_dockRevealedByMouse || _targetSlideY > 0.0)
+                {
+                    _dockRevealedByMouse = true;
+                    EnsureRenderingActive();
+                }
+            }
+            else if (_dockRevealedByMouse && !(withinRow && cursorY >= screenH - (BaseIconSize + 70.0)))
+            {
+                _dockRevealedByMouse = false;
+                EnsureRenderingActive();
+            }
         }
 
         private void BuildUI()

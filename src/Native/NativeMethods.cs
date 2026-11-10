@@ -229,6 +229,26 @@ namespace MacOSTahoe
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
+
+        /// <summary>Same values as QUERY_USER_NOTIFICATION_STATE in shellapi.h.</summary>
+        public enum QUERY_USER_NOTIFICATION_STATE
+        {
+            QUNS_NOT_PRESENT = 1,
+            QUNS_BUSY = 2,
+            QUNS_RUNNING_D3D_FULL_SCREEN = 3,
+            QUNS_PRESENTATION_MODE = 4,
+            QUNS_ACCEPTS_NOTIFICATIONS = 5,
+            QUNS_QUIET_TIME = 6,
+            QUNS_APP = 7
+        }
+
+        [DllImport("shell32.dll")]
+        public static extern int SHQueryUserNotificationState(out QUERY_USER_NOTIFICATION_STATE state);
+
         [ComImport]
         [Guid("00021401-0000-0000-C000-000000000046")]
         public class ShellLink
@@ -345,6 +365,7 @@ namespace MacOSTahoe
         public const int SW_SHOWNORMAL = 1;
         public const int SW_SHOW = 5;
         public const int SW_SHOWNOACTIVATE = 4;
+        public const int SW_SHOWMINNOACTIVE = 6;
         public const int SW_SHOWMINIMIZED = 2;
         public const int SW_MAXIMIZE = 3;
         public const int SW_RESTORE = 9;

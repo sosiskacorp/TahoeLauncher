@@ -61,7 +61,15 @@ namespace MacOSTahoe
         public List<List<IntPtr>> MergedStageWindows = new List<List<IntPtr>>();
         public bool IsStageDesktopRevealed = false;
         public readonly Dictionary<IntPtr, int> WindowSpaceMap = new Dictionary<IntPtr, int>();
-        private readonly HashSet<IntPtr> _hiddenBySpaceManager = new HashSet<IntPtr>();
+        private sealed class HiddenSpaceWindow
+        {
+            public uint Pid;
+            public bool Iconic;
+        }
+        private readonly Dictionary<IntPtr, HiddenSpaceWindow> _hiddenBySpaceManager = new Dictionary<IntPtr, HiddenSpaceWindow>();
+        private readonly Dictionary<uint, string> _spaceProcNames = new Dictionary<uint, string>();
+        private bool _spaceSwitchInProgress;
+        private bool _fullscreenUiHidden;
         private readonly HashSet<IntPtr> _stageMinimizedWindows = new HashSet<IntPtr>();
         private readonly Dictionary<IntPtr, NativeMethods.RECT> _stageOriginalBounds = new Dictionary<IntPtr, NativeMethods.RECT>();
 
@@ -1228,14 +1236,21 @@ namespace MacOSTahoe
 
         public void Start(string[] cliArgs)
         {
-            // A crash while switching spaces (Ctrl+Left on the first space) used to persist a
-            // negative CurrentSpaceIndex, which made every later space switch a silent no-op.
-            int realSpace = VirtualDesktopHelper.GetCurrentDesktopIndex();
-            if (Config.CurrentSpaceIndex != realSpace)
+            // Spaces are owned by this shell. Windows' own virtual desktop switch cannot be
+            // driven from here (this build ignores synthetic Win+Ctrl+Arrow), so the space
+            // index must never be synced from the OS desktop index - only clamped to the list.
+            if (Config.Spaces == null || Config.Spaces.Count == 0)
             {
-                Config.CurrentSpaceIndex = realSpace;
+                Config.Spaces = new List<string> { "Рабочий стол 1" };
+            }
+            if (Config.CurrentSpaceIndex < 0 || Config.CurrentSpaceIndex >= Config.Spaces.Count)
+            {
+                Config.CurrentSpaceIndex = 0;
                 SaveConfig();
             }
+
+            // Undo space hiding left behind by a crashed previous instance.
+            RestorePersistedHiddenWindows();
 
             // Always active core shell
             TopBar = new TopBarWindow();
@@ -1267,6 +1282,12 @@ namespace MacOSTahoe
 
         public void ApplyModuleVisibility()
         {
+            if (_fullscreenUiHidden)
+            {
+                // A fullscreen app owns the screen: never resurrect our chrome over it.
+                if (Config.HideWindowsTaskbar) NativeMethods.HideNativeTaskbars();
+                return;
+            }
             if (TopBar != null)
             {
                 if (Config.ShowTopBar && !TopBar.IsVisible) TopBar.Show();
@@ -1314,6 +1335,7 @@ namespace MacOSTahoe
             catch { }
             try
             {
+                RestoreAllSpaceWindows();
                 if (TopBar != null) TopBar.UnregisterAndRestoreWorkArea();
                 NativeMethods.RestoreNativeTaskbars();
                 NativeMethods.RECT fullRect = new NativeMethods.RECT
@@ -1822,27 +1844,366 @@ namespace MacOSTahoe
 
         public void CreateNewSpace()
         {
-            VirtualDesktopHelper.CreateNewDesktop();
-            Config.Spaces = VirtualDesktopHelper.GetDesktopNames();
-            Config.CurrentSpaceIndex = VirtualDesktopHelper.GetCurrentDesktopIndex();
+            if (Config.Spaces == null) Config.Spaces = new List<string>();
+            if (Config.SpaceWallpapers == null) Config.SpaceWallpapers = new List<string>();
+            Config.Spaces.Add("Рабочий стол " + (Config.Spaces.Count + 1));
+            Config.SpaceWallpapers.Add("");
             SaveConfig();
+            SwitchToSpace(Config.Spaces.Count - 1);
         }
 
         public void SwitchToSpace(int index)
         {
-            // Ctrl+Left on the first space used to pass -1 down here, which made
-            // Config.SpaceWallpapers[-1] throw ArgumentOutOfRangeException and killed the shell.
             if (index < 0) index = 0;
+            int spaceCount = (Config.Spaces != null && Config.Spaces.Count > 0) ? Config.Spaces.Count : 1;
+            if (index >= spaceCount) return;
 
-            VirtualDesktopHelper.SwitchToDesktop(index);
+            int previous = Config.CurrentSpaceIndex;
+            if (previous < 0 || previous >= spaceCount) previous = 0;
+            if (previous == index) return;
+
             Config.CurrentSpaceIndex = index;
             SaveConfig();
 
-            if (Config.SpaceWallpapers != null && index >= 0 && index < Config.SpaceWallpapers.Count)
+            ApplySpaceVisibility(index, previous);
+
+            if (Config.SpaceWallpapers != null && index < Config.SpaceWallpapers.Count)
             {
                 string wp = Config.SpaceWallpapers[index];
                 if (!string.IsNullOrEmpty(wp) && File.Exists(wp)) ApplyWallpaperFile(wp);
             }
+        }
+
+        // ------------------------------------------------------------------ spaces
+        // Windows' virtual desktops cannot be driven from an app on this build: the OS
+        // ignores synthetic Win+Ctrl+Arrow (verified with the shell stopped as well), and the
+        // undocumented IVirtualDesktopManagerInternal interface changes on every build.
+        // Spaces are therefore implemented here: every top-level window belongs to exactly one
+        // space, and switching a space hides the windows of the other spaces.
+
+        private static bool IsSpaceManagedClass(string cls)
+        {
+            switch (cls)
+            {
+                case "Progman":
+                case "WorkerW":
+                case "Shell_TrayWnd":
+                case "Shell_SecondaryTrayWnd":
+                case "Windows.UI.Core.CoreWindow":
+                case "ApplicationManager_DesktopShellWindow":
+                case "MultitaskingViewFrame":
+                case "XamlExplorerHostIslandWindow":
+                case "ForegroundStaging":
+                case "TaskListThumbnailWnd":
+                case "TahoeOverlayHost":
+                    return true;
+            }
+            return false;
+        }
+
+        private string GetSpaceProcessName(uint pid)
+        {
+            string name;
+            if (_spaceProcNames.TryGetValue(pid, out name)) return name;
+            name = "";
+            try
+            {
+                using (Process p = Process.GetProcessById((int)pid)) name = p.ProcessName;
+            }
+            catch { }
+            if (_spaceProcNames.Count > 256) _spaceProcNames.Clear();
+            _spaceProcNames[pid] = name;
+            return name;
+        }
+
+        /// <summary>Shows every window this shell hid for a space (used on shutdown).</summary>
+        public void RestoreAllSpaceWindows()
+        {
+            List<IntPtr> handles = new List<IntPtr>(_hiddenBySpaceManager.Keys);
+            for (int i = 0; i < handles.Count; i++)
+            {
+                IntPtr h = handles[i];
+                HiddenSpaceWindow state = _hiddenBySpaceManager[h];
+                if (h == IntPtr.Zero || !NativeMethods.IsWindow(h)) continue;
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(h, out pid);
+                if (pid == state.Pid)
+                {
+                    NativeMethods.ShowWindow(h,
+                        state.Iconic ? NativeMethods.SW_SHOWMINNOACTIVE : NativeMethods.SW_SHOWNOACTIVATE);
+                }
+            }
+            _hiddenBySpaceManager.Clear();
+            WindowSpaceMap.Clear();
+            PersistHiddenSpaceWindows();
+        }
+
+        private static string SpaceHiddenStatePath
+        {
+            get
+            {
+                return IOPath.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "TahoeShell", "space-hidden.txt");
+            }
+        }
+
+        /// <summary>
+        /// Window handles hidden by a space switch are written to disk so that a crash cannot
+        /// leave the user's applications invisible: the next shell instance shows them again.
+        /// </summary>
+        private void PersistHiddenSpaceWindows()
+        {
+            try
+            {
+                string path = SpaceHiddenStatePath;
+                if (_hiddenBySpaceManager.Count == 0)
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                    return;
+                }
+                string dir = IOPath.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
+                StringBuilder sb = new StringBuilder();
+                foreach (KeyValuePair<IntPtr, HiddenSpaceWindow> kv in _hiddenBySpaceManager)
+                {
+                    sb.Append(kv.Key.ToInt64()).Append(';')
+                      .Append(kv.Value.Pid).Append(';')
+                      .Append(kv.Value.Iconic ? '1' : '0').Append('\n');
+                }
+                File.WriteAllText(path, sb.ToString());
+            }
+            catch { }
+        }
+
+        private void RestorePersistedHiddenWindows()
+        {
+            try
+            {
+                string path = SpaceHiddenStatePath;
+                if (!File.Exists(path)) return;
+                string[] lines = File.ReadAllLines(path);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string[] parts = lines[i].Split(';');
+                    if (parts.Length < 2) continue;
+                    long raw;
+                    uint pid;
+                    if (!long.TryParse(parts[0], out raw) || !uint.TryParse(parts[1], out pid)) continue;
+                    IntPtr h = new IntPtr(raw);
+                    if (h == IntPtr.Zero || !NativeMethods.IsWindow(h)) continue;
+                    uint realPid;
+                    NativeMethods.GetWindowThreadProcessId(h, out realPid);
+                    if (realPid != pid) continue;
+                    bool iconic = parts.Length > 2 && parts[2] == "1";
+                    NativeMethods.ShowWindow(h,
+                        iconic ? NativeMethods.SW_SHOWMINNOACTIVE : NativeMethods.SW_SHOWNOACTIVATE);
+                }
+                File.Delete(path);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Hides the windows that do not belong to <paramref name="targetSpace"/> and brings back
+        /// the ones that do. Windows seen for the first time are attributed to the space the user
+        /// is leaving, i.e. the space they were opened on.
+        /// </summary>
+        public void ApplySpaceVisibility(int targetSpace, int previousSpace)
+        {
+            if (_spaceSwitchInProgress) return;
+            _spaceSwitchInProgress = true;
+            try
+            {
+                int selfPid = (int)SelfPid;
+
+                NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+                {
+                    if (hWnd == IntPtr.Zero || !NativeMethods.IsWindow(hWnd)) return true;
+                    if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true; // owned popup
+
+                    int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+                    if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
+
+                    StringBuilder sbClass = new StringBuilder(128);
+                    NativeMethods.GetClassName(hWnd, sbClass, sbClass.Capacity);
+                    if (IsSpaceManagedClass(sbClass.ToString())) return true;
+
+                    uint pid;
+                    NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
+                    if ((int)pid == selfPid) return true;
+
+                    int cloaked = 0;
+                    NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
+                    if (cloaked != 0) return true;
+
+                    bool visible = NativeMethods.IsWindowVisible(hWnd);
+                    int space;
+                    bool known = WindowSpaceMap.TryGetValue(hWnd, out space);
+                    if (!known)
+                    {
+                        // Invisible windows we never hid may be tray/minimised helpers; leave them.
+                        if (!visible) return true;
+                        space = previousSpace;
+                        WindowSpaceMap[hWnd] = space;
+                    }
+
+                    int pinned = GetAppSpaceAssignment(GetSpaceProcessName(pid));
+                    if (pinned >= 0 && pinned != space)
+                    {
+                        space = pinned;
+                        WindowSpaceMap[hWnd] = space;
+                    }
+
+                    if (space == targetSpace)
+                    {
+                        HiddenSpaceWindow state;
+                        if (_hiddenBySpaceManager.TryGetValue(hWnd, out state))
+                        {
+                            _hiddenBySpaceManager.Remove(hWnd);
+                            if (state.Pid == pid)
+                            {
+                                NativeMethods.ShowWindow(hWnd,
+                                    state.Iconic ? NativeMethods.SW_SHOWMINNOACTIVE : NativeMethods.SW_SHOWNOACTIVATE);
+                            }
+                        }
+                    }
+                    else if (visible && !_hiddenBySpaceManager.ContainsKey(hWnd))
+                    {
+                        _hiddenBySpaceManager[hWnd] = new HiddenSpaceWindow
+                        {
+                            Pid = pid,
+                            Iconic = NativeMethods.IsIconic(hWnd)
+                        };
+                        NativeMethods.ShowWindow(hWnd, NativeMethods.SW_HIDE);
+                    }
+                    return true;
+                }, IntPtr.Zero);
+
+                if (WindowSpaceMap.Count > 64)
+                {
+                    List<IntPtr> dead = new List<IntPtr>();
+                    foreach (IntPtr h in WindowSpaceMap.Keys)
+                    {
+                        if (!NativeMethods.IsWindow(h)) dead.Add(h);
+                    }
+                    for (int i = 0; i < dead.Count; i++) WindowSpaceMap.Remove(dead[i]);
+                }
+            }
+            catch { }
+            finally
+            {
+                _spaceSwitchInProgress = false;
+                PersistHiddenSpaceWindows();
+            }
+        }
+
+        // -------------------------------------------------------------- fullscreen
+        /// <summary>
+        /// True when the foreground window is a real fullscreen app (borderless or exclusive),
+        /// not a maximised window and not one of the shell's own/diagnostic windows.
+        /// </summary>
+        public bool IsFullscreenAppActive()
+        {
+            try
+            {
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return false;
+
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                if ((int)pid == (int)SelfPid) return false;
+                if (NativeMethods.GetWindow(fg, 4) != IntPtr.Zero) return false;
+
+                StringBuilder sbClass = new StringBuilder(128);
+                NativeMethods.GetClassName(fg, sbClass, sbClass.Capacity);
+                string cls = sbClass.ToString();
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "XamlExplorerHostIslandWindow" ||
+                    cls == "MultitaskingViewFrame" || cls == "ForegroundStaging")
+                {
+                    return false;
+                }
+
+                NativeMethods.QUERY_USER_NOTIFICATION_STATE quns;
+                if (NativeMethods.SHQueryUserNotificationState(out quns) == 0)
+                {
+                    if (quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN ||
+                        quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY)
+                    {
+                        return true;
+                    }
+                }
+
+                NativeMethods.RECT rc;
+                if (!NativeMethods.GetWindowRect(fg, out rc)) return false;
+
+                IntPtr mon = NativeMethods.MonitorFromWindow(fg, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                NativeMethods.MONITORINFO mi = new NativeMethods.MONITORINFO();
+                mi.cbSize = Marshal.SizeOf(mi);
+                if (mon == IntPtr.Zero || !NativeMethods.GetMonitorInfo(mon, ref mi)) return false;
+
+                // Covers the whole monitor: borderless/exclusive fullscreen.
+                if (rc.Left <= mi.rcMonitor.Left && rc.Top <= mi.rcMonitor.Top &&
+                    rc.Right >= mi.rcMonitor.Right && rc.Bottom >= mi.rcMonitor.Bottom)
+                {
+                    return true;
+                }
+
+                // A real fullscreen app that Windows clamped to the work area because our own
+                // top bar still reserved 28 px. A merely maximised window reports IsZoomed.
+                if (!NativeMethods.IsZoomed(fg) &&
+                    rc.Left <= mi.rcWork.Left && rc.Top <= mi.rcWork.Top &&
+                    rc.Right >= mi.rcWork.Right && rc.Bottom >= mi.rcWork.Bottom)
+                {
+                    return true;
+                }
+
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Hides the top bar and the dock while a fullscreen app is in the foreground and brings
+        /// them back afterwards. Called once per second from the top bar poll.
+        /// </summary>
+        public void SyncFullscreenUi()
+        {
+            bool fullscreen = IsFullscreenAppActive();
+            if (fullscreen == _fullscreenUiHidden) return;
+
+            if (fullscreen)
+            {
+                _fullscreenUiHidden = true;
+                CloseAllPopups();
+                try
+                {
+                    if (Dock != null) Dock.SetFullscreenHidden(true);
+                    if (TopBar != null) TopBar.SuspendForFullscreen();
+                    if (DesktopWidgets != null && DesktopWidgets.IsVisible) DesktopWidgets.Hide();
+                }
+                catch { }
+            }
+            else
+            {
+                _fullscreenUiHidden = false;
+                try
+                {
+                    if (TopBar != null) TopBar.ResumeFromFullscreen();
+                    if (Dock != null) Dock.SetFullscreenHidden(false);
+                }
+                catch { }
+                ApplyModuleVisibility();
+            }
+        }
+
+        public bool IsFullscreenUiHidden
+        {
+            get { return _fullscreenUiHidden; }
         }
 
         public void SetSpaceWallpaper(int spaceIndex, string wpPath)
@@ -1857,7 +2218,15 @@ namespace MacOSTahoe
         public void MoveWindowToSpace(IntPtr hwnd, int targetSpaceIndex)
         {
             if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)) return;
-            SwitchToSpace(targetSpaceIndex);
+            int spaceCount = (Config.Spaces != null && Config.Spaces.Count > 0) ? Config.Spaces.Count : 1;
+            if (targetSpaceIndex < 0) targetSpaceIndex = 0;
+            if (targetSpaceIndex >= spaceCount) return;
+
+            WindowSpaceMap[hwnd] = targetSpaceIndex;
+            if (Config.CurrentSpaceIndex != targetSpaceIndex)
+            {
+                SwitchToSpace(targetSpaceIndex);
+            }
             NativeMethods.ForceForegroundWindow(hwnd);
         }
 
@@ -1974,6 +2343,9 @@ namespace MacOSTahoe
             SaveConfig();
 
             SwitchToSpace(Config.CurrentSpaceIndex);
+            // Windows of the removed space fell back to another index: refresh visibility even
+            // when the current space index itself did not change.
+            ApplySpaceVisibility(Config.CurrentSpaceIndex, Config.CurrentSpaceIndex);
         }
 
         public void ShowLauncherSettings()
