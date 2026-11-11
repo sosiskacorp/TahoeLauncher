@@ -1257,6 +1257,10 @@ namespace MacOSTahoe
             Dock = new DockWindow();
             if (Config.ShowDesktopWidgets) DesktopWidgets = new DesktopWidgetsWindow();
 
+            // Windows must not be draggable above the menu bar.
+            if (Application.Current != null) WindowMoveConstraint.Install(Application.Current.Dispatcher);
+            else WindowMoveConstraint.Install(Dispatcher.CurrentDispatcher);
+
             ApplyModuleVisibility();
 
             if (Config.EnableStageManager)
@@ -1336,6 +1340,7 @@ namespace MacOSTahoe
             try
             {
                 RestoreAllSpaceWindows();
+                WindowMoveConstraint.Uninstall();
                 if (TopBar != null) TopBar.UnregisterAndRestoreWorkArea();
                 NativeMethods.RestoreNativeTaskbars();
                 NativeMethods.RECT fullRect = new NativeMethods.RECT
