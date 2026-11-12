@@ -70,6 +70,13 @@ namespace MacOSTahoe
         private readonly Dictionary<uint, string> _spaceProcNames = new Dictionary<uint, string>();
         private bool _spaceSwitchInProgress;
         private bool _fullscreenUiHidden;
+        /// <summary>
+        /// False until the first ApplyModuleVisibility has run. Timers and the initial poll tick
+        /// can fire while the shell windows are still being constructed; acting on fullscreen
+        /// state at that point used to mark the UI as hidden before it was ever shown.
+        /// </summary>
+        private bool _shellReady;
+        private DispatcherTimer _shellWatchdog;
         private readonly HashSet<IntPtr> _stageMinimizedWindows = new HashSet<IntPtr>();
         private readonly Dictionary<IntPtr, NativeMethods.RECT> _stageOriginalBounds = new Dictionary<IntPtr, NativeMethods.RECT>();
 
@@ -87,6 +94,9 @@ namespace MacOSTahoe
 
         private Dictionary<string, BitmapImage> _iconCache = new Dictionary<string, BitmapImage>(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, ImageSource> _exeIconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Pids of apps in most-recently-used order; drives the Alt+Tab ordering.</summary>
+        private readonly List<uint> _appRecency = new List<uint>();
 
         public List<DockAppItem> DockItems = new List<DockAppItem>();
         public List<AppCatalogEntry> InstalledApps = new List<AppCatalogEntry>();
@@ -1257,6 +1267,16 @@ namespace MacOSTahoe
             Dock = new DockWindow();
             if (Config.ShowDesktopWidgets) DesktopWidgets = new DesktopWidgetsWindow();
 
+            // Create the Alt+Tab HUD up front (window object + HWND, but not shown): building
+            // it lazily inside the first key press added 40-80 ms to that press only, which
+            // made the first Alt+Tab feel like it did not register.
+            try
+            {
+                AppSwitcher = new AppSwitcherWindow();
+                new WindowInteropHelper(AppSwitcher).EnsureHandle();
+            }
+            catch { }
+
             // Windows must not be draggable above the menu bar.
             if (Application.Current != null) WindowMoveConstraint.Install(Application.Current.Dispatcher);
             else WindowMoveConstraint.Install(Dispatcher.CurrentDispatcher);
@@ -1282,6 +1302,55 @@ namespace MacOSTahoe
                     else if (a == "--windows" || a == "-w") ToggleWindowSwitcher();
                 }
             }
+
+            // Only now is the shell fully assembled: from here on the fullscreen poll and the
+            // watchdog are allowed to touch the chrome.
+            _shellReady = true;
+            StartShellWatchdog();
+        }
+
+        /// <summary>
+        /// Re-creates the menu bar or the dock if their HWNDs are gone (Explorer restart, a
+        /// broken appbar handshake, a stray Close). Without this the process keeps running with
+        /// no chrome at all, which is unrecoverable without a restart.
+        /// </summary>
+        private void StartShellWatchdog()
+        {
+            if (_shellWatchdog != null) return;
+            _shellWatchdog = new DispatcherTimer();
+            _shellWatchdog.Interval = TimeSpan.FromSeconds(2.0);
+            _shellWatchdog.Tick += delegate { EnsureShellWindows(); };
+            _shellWatchdog.Start();
+        }
+
+        private void EnsureShellWindows()
+        {
+            if (!_shellReady) return;
+
+            try
+            {
+                if (TopBar == null || (TopBar.EverLoaded && !TopBar.IsLoaded))
+                {
+                    if (TopBar != null)
+                    {
+                        try { TopBar.UnregisterAndRestoreWorkArea(); } catch { }
+                        TopBar = null;
+                    }
+                    TopBar = new TopBarWindow();
+                    if (!_fullscreenUiHidden && Config.ShowTopBar) TopBar.Show();
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (Dock == null || (Dock.EverLoaded && !Dock.IsLoaded))
+                {
+                    Dock = new DockWindow();
+                    if (!_fullscreenUiHidden && Config.ShowDock) Dock.Show();
+                }
+            }
+            catch { }
         }
 
         public void ApplyModuleVisibility()
@@ -1774,6 +1843,7 @@ namespace MacOSTahoe
         public void ShowAppSwitcher(bool backward)
         {
             if (AppSwitcher == null) AppSwitcher = new AppSwitcherWindow();
+            NoteForegroundApp(); // make sure the list starts with what the user is looking at
             AppSwitcher.ShowAndStep(backward);
         }
 
@@ -2009,6 +2079,42 @@ namespace MacOSTahoe
             catch { }
         }
 
+        /// <summary>True when the shell hid this window because it lives on another space.</summary>
+        public bool IsWindowHiddenBySpaces(IntPtr hwnd)
+        {
+            return hwnd != IntPtr.Zero && _hiddenBySpaceManager.ContainsKey(hwnd);
+        }
+
+        /// <summary>
+        /// Makes a window visible before it is activated: switches to its space when needed.
+        /// Alt+Tab must be able to reach applications that live on another space.
+        /// </summary>
+        public void RevealWindowForActivation(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                int space;
+                if (WindowSpaceMap.TryGetValue(hwnd, out space) && space != Config.CurrentSpaceIndex)
+                {
+                    SwitchToSpace(space);
+                }
+                HiddenSpaceWindow state;
+                if (_hiddenBySpaceManager.TryGetValue(hwnd, out state))
+                {
+                    _hiddenBySpaceManager.Remove(hwnd);
+                    uint pid;
+                    NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
+                    if (pid == state.Pid)
+                    {
+                        NativeMethods.ShowWindow(hwnd,
+                            state.Iconic ? NativeMethods.SW_SHOWMINNOACTIVE : NativeMethods.SW_SHOWNOACTIVATE);
+                    }
+                }
+            }
+            catch { }
+        }
+
         /// <summary>
         /// Hides the windows that do not belong to <paramref name="targetSpace"/> and brings back
         /// the ones that do. Windows seen for the first time are attributed to the space the user
@@ -2117,8 +2223,19 @@ namespace MacOSTahoe
 
                 uint pid;
                 NativeMethods.GetWindowThreadProcessId(fg, out pid);
+
+                // Our own popups (app switcher, menus) sit on top but must not end fullscreen
+                // mode; judge by the last real foreground window instead.
+                if (pid == SelfPid)
+                {
+                    IntPtr prev = LastExternalForegroundHwnd;
+                    if (prev == IntPtr.Zero || !NativeMethods.IsWindow(prev) ||
+                        !NativeMethods.IsWindowVisible(prev)) return false;
+                    fg = prev;
+                    NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                }
+
                 if ((int)pid == (int)SelfPid) return false;
-                if (NativeMethods.GetWindow(fg, 4) != IntPtr.Zero) return false;
 
                 StringBuilder sbClass = new StringBuilder(128);
                 NativeMethods.GetClassName(fg, sbClass, sbClass.Capacity);
@@ -2130,15 +2247,13 @@ namespace MacOSTahoe
                     return false;
                 }
 
-                NativeMethods.QUERY_USER_NOTIFICATION_STATE quns;
-                if (NativeMethods.SHQueryUserNotificationState(out quns) == 0)
-                {
-                    if (quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN ||
-                        quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY)
-                    {
-                        return true;
-                    }
-                }
+                // Shell surfaces (snipping overlay, Start, Search, IME) cover the screen without
+                // being apps; treating them as fullscreen apps made the UI vanish mid-screenshot.
+                if (IsShellOverlayProcess(pid)) return false;
+
+                // Do not use SHQueryUserNotificationState here: QUNS_BUSY is raised by any
+                // window that merely looks fullscreen-ish (Steam, video surfaces, UWP frames)
+                // and used to hide the whole shell while the user was on the desktop.
 
                 NativeMethods.RECT rc;
                 if (!NativeMethods.GetWindowRect(fg, out rc)) return false;
@@ -2148,12 +2263,17 @@ namespace MacOSTahoe
                 mi.cbSize = Marshal.SizeOf(mi);
                 if (mon == IntPtr.Zero || !NativeMethods.GetMonitorInfo(mon, ref mi)) return false;
 
-                // Covers the whole monitor: borderless/exclusive fullscreen.
+                // Covers the whole monitor: borderless/exclusive fullscreen. Checked before the
+                // owner test because games commonly create their fullscreen window hidden from
+                // the taskbar, which gives it a hidden owner and used to make it look like a popup.
                 if (rc.Left <= mi.rcMonitor.Left && rc.Top <= mi.rcMonitor.Top &&
                     rc.Right >= mi.rcMonitor.Right && rc.Bottom >= mi.rcMonitor.Bottom)
                 {
                     return true;
                 }
+
+                // Owned windows are dialogs/popups; they never count as fullscreen apps.
+                if (NativeMethods.GetWindow(fg, 4) != IntPtr.Zero) return false;
 
                 // A real fullscreen app that Windows clamped to the work area because our own
                 // top bar still reserved 28 px. A merely maximised window reports IsZoomed.
@@ -2178,6 +2298,7 @@ namespace MacOSTahoe
         /// </summary>
         public void SyncFullscreenUi()
         {
+            if (!_shellReady) return;
             bool fullscreen = IsFullscreenAppActive();
             if (fullscreen == _fullscreenUiHidden) return;
 
@@ -2518,51 +2639,185 @@ namespace MacOSTahoe
             if (!ScreenDimOverlay.IsVisible) ScreenDimOverlay.Show();
         }
 
+        /// <summary>
+        /// True for shell and system surfaces that are drawn fullscreen but are not applications:
+        /// the snipping overlay, Start, Search, the IME window, the lock screen. They must never
+        /// make the shell think a fullscreen app is running, otherwise taking a screenshot would
+        /// remove the menu bar reservation and resize every window mid-capture.
+        /// </summary>
+        public static bool IsShellOverlayProcess(uint pid)
+        {
+            string pn = NativeMethods.GetProcessNameSafe(pid);
+            if (string.IsNullOrEmpty(pn)) return false;
+            return pn.Equals("ScreenClippingHost", StringComparison.OrdinalIgnoreCase) ||
+                   pn.Equals("SnippingTool", StringComparison.OrdinalIgnoreCase) ||
+                   pn.Equals("SnippingToolOverlay", StringComparison.OrdinalIgnoreCase) ||
+                   pn.Equals("ScreenSketch", StringComparison.OrdinalIgnoreCase) ||
+                   pn.Equals("TextInputHost", StringComparison.OrdinalIgnoreCase) ||
+                   pn.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                   pn.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
+                   pn.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                   pn.Equals("LockApp", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// True while the Snipping Tool (Win+Shift+S) region picker owns the screen. The dock
+        /// must not slide up over the picker or steal clicks from the selection area.
+        /// </summary>
+        public static bool IsScreenshotUiActive()
+        {
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(fg, out pid);
+            if (pid == 0) return false;
+            string pn = NativeMethods.GetProcessNameSafe(pid);
+            if (string.IsNullOrEmpty(pn)) return false;
+            bool clippingProcess =
+                pn.Equals("ScreenClippingHost", StringComparison.OrdinalIgnoreCase) ||
+                pn.Equals("SnippingTool", StringComparison.OrdinalIgnoreCase) ||
+                pn.Equals("SnippingToolOverlay", StringComparison.OrdinalIgnoreCase) ||
+                pn.Equals("ScreenSketch", StringComparison.OrdinalIgnoreCase);
+            if (!clippingProcess) return false;
+
+            // Only the fullscreen region picker counts. The Snipping Tool editor is a normal
+            // window: blocking the dock while the user edits a capture was pure annoyance.
+            return NativeMethods.CoversWholeMonitor(fg);
+        }
+
+        /// <summary>
+        /// Records the app the user is looking at, so Alt+Tab can order and preselect apps by
+        /// real usage instead of guessing from the window z-order.
+        /// </summary>
+        public void NoteForegroundApp()
+        {
+            try
+            {
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return;
+
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                if (pid == 0 || pid == SelfPid) return;
+
+                StringBuilder sb = new StringBuilder(128);
+                NativeMethods.GetClassName(fg, sb, sb.Capacity);
+                string cls = sb.ToString();
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "ForegroundStaging")
+                {
+                    return;
+                }
+                if (IsShellOverlayProcess(pid)) return;
+
+                NoteAppUsed(pid);
+            }
+            catch { }
+        }
+
+        public void NoteAppUsed(uint pid)
+        {
+            if (pid == 0) return;
+            lock (_appRecency)
+            {
+                _appRecency.Remove(pid);
+                _appRecency.Insert(0, pid);
+                if (_appRecency.Count > 48) _appRecency.RemoveRange(40, _appRecency.Count - 40);
+            }
+        }
+
+        /// <summary>0 for the app in use, larger for older apps, int.MaxValue when unknown.</summary>
+        public int GetAppRecencyRank(uint pid)
+        {
+            lock (_appRecency)
+            {
+                int i = _appRecency.IndexOf(pid);
+                return i < 0 ? int.MaxValue : i;
+            }
+        }
+
+        /// <summary>
+        /// A UWP application draws inside an ApplicationFrameWindow that belongs to
+        /// ApplicationFrameHost.exe. The app the user thinks of (Settings, Photos, ...) is the
+        /// hosted CoreWindow, so resolve its pid for Alt+Tab ordering, icons and names.
+        /// </summary>
+        public static uint ResolveHostedAppPid(IntPtr hWnd, uint pid, string cls)
+        {
+            if (!string.Equals(cls, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase)) return pid;
+            try
+            {
+                IntPtr child = NativeMethods.FindWindowEx(hWnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+                if (child != IntPtr.Zero)
+                {
+                    uint cpid;
+                    NativeMethods.GetWindowThreadProcessId(child, out cpid);
+                    if (cpid != 0) return cpid;
+                }
+            }
+            catch { }
+            return pid;
+        }
+
         public List<OpenWindowEntry> GetOpenApplicationWindows()
         {
-            List<OpenWindowEntry> result = new List<OpenWindowEntry>();
+            List<uint> order = new List<uint>();
+            Dictionary<uint, OpenWindowEntry> byPid = new Dictionary<uint, OpenWindowEntry>();
+            Dictionary<uint, int> scores = new Dictionary<uint, int>();
             uint selfPid = SelfPid;
+            int currentSpace = Config.CurrentSpaceIndex;
 
             NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
             {
-                if (!NativeMethods.IsWindowVisible(hWnd)) return true;
+                // Windows on another space are hidden by this shell, but Alt+Tab must still
+                // list them; anything else that is not visible is a tray/helper window.
+                if (!NativeMethods.IsWindowVisible(hWnd) && !IsWindowHiddenBySpaces(hWnd)) return true;
 
                 int cloaked = 0;
                 NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
                 if (cloaked != 0) return true;
 
                 int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
-                if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
-                if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+                bool toolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+                bool ownedWindow = NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero;
+                // Tray helpers, tooltips and owned popups are not applications - unless they
+                // genuinely fill the monitor. Games and borderless players are commonly marked
+                // as tool windows or get a hidden owner, and Alt+Tab must still reach them.
+                if ((toolWindow || ownedWindow) && !NativeMethods.CoversWholeMonitor(hWnd)) return true;
 
-                StringBuilder sbTitle = new StringBuilder(256);
-                NativeMethods.GetWindowText(hWnd, sbTitle, sbTitle.Capacity);
-                string winTitle = sbTitle.ToString();
+                // Overlays that own the screen without being apps (snipping overlay, Start).
+                uint pidForOverlay;
+                NativeMethods.GetWindowThreadProcessId(hWnd, out pidForOverlay);
+                if (pidForOverlay != selfPid && IsShellOverlayProcess(pidForOverlay)) return true;
+
+                string winTitle = NativeMethods.GetWindowTextSafe(hWnd);
 
                 StringBuilder sbClass = new StringBuilder(128);
                 NativeMethods.GetClassName(hWnd, sbClass, sbClass.Capacity);
                 string cls = sbClass.ToString();
                 if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
-                    cls == "Windows.UI.Core.CoreWindow" || cls == "ApplicationFrameWindow" || cls == "CEF-OSC-WIDGET")
+                    cls == "Windows.UI.Core.CoreWindow" || cls == "CEF-OSC-WIDGET")
                     return true;
 
                 uint pid;
                 NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
                 if (pid == selfPid) return true;
 
+                // UWP apps live inside an ApplicationFrameWindow owned by ApplicationFrameHost;
+                // the real process (Settings, Photos, Calculator...) is the hosted CoreWindow.
+                pid = ResolveHostedAppPid(hWnd, pid, cls);
+                if (pid == selfPid) return true;
+
                 try
                 {
-                    string pn;
-                    using (Process p = Process.GetProcessById((int)pid))
-                    {
-                        pn = p.ProcessName;
-                    }
+                    string pn = NativeMethods.GetProcessNameSafe(pid);
+                    if (string.IsNullOrEmpty(pn)) return true;
                     if (string.IsNullOrEmpty(winTitle)) winTitle = pn;
                     if (string.Equals(pn, "seelen-ui", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(pn, "TextInputHost", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(pn, "SearchHost", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(pn, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(pn, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase))
+                        string.Equals(pn, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pn, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
                     {
                         return true;
                     }
@@ -2570,7 +2825,19 @@ namespace MacOSTahoe
                     bool isExplorerWindow = (cls == "CabinetWClass" || cls == "ExploreWClass");
                     ImageSource icon = isExplorerWindow ? GetIcon("finder.png") : ResolveDynamicIcon(pn, pid);
 
-                    result.Add(new OpenWindowEntry
+                    // One entry per app, and the *right* window of that app: an app may have
+                    // windows on several spaces, so prefer the one the user is looking at now
+                    // instead of whatever window happens to come first in z-order.
+                    bool hiddenBySpaces = IsWindowHiddenBySpaces(hWnd);
+                    int score = hiddenBySpaces ? 2 : 0;
+                    if (NativeMethods.IsIconic(hWnd)) score += 1;
+                    int space;
+                    if (!hiddenBySpaces && WindowSpaceMap.TryGetValue(hWnd, out space) && space != currentSpace)
+                    {
+                        score += 1;
+                    }
+
+                    OpenWindowEntry entry = new OpenWindowEntry
                     {
                         Hwnd = hWnd,
                         Pid = pid,
@@ -2579,12 +2846,27 @@ namespace MacOSTahoe
                         WindowTitle = winTitle,
                         IsMinimized = NativeMethods.IsIconic(hWnd),
                         Icon = icon
-                    });
+                    };
+
+                    int existingScore;
+                    if (!byPid.ContainsKey(pid))
+                    {
+                        order.Add(pid);
+                        byPid[pid] = entry;
+                        scores[pid] = score;
+                    }
+                    else if (scores.TryGetValue(pid, out existingScore) && score < existingScore)
+                    {
+                        byPid[pid] = entry;
+                        scores[pid] = score;
+                    }
                 }
                 catch { }
                 return true;
             }, IntPtr.Zero);
 
+            List<OpenWindowEntry> result = new List<OpenWindowEntry>(order.Count);
+            for (int i = 0; i < order.Count; i++) result.Add(byPid[order[i]]);
             return result;
         }
 

@@ -48,6 +48,7 @@ namespace MacOSTahoe
         private KeyboardHookHost _kbHook;
         private bool _winKeyDown = false;
         private bool _otherKeyWhileWin = false;
+        private bool _appSwitcherPending = false;
 
         public TopBarWindow()
         {
@@ -79,7 +80,14 @@ namespace MacOSTahoe
             _pollTimer.Interval = TimeSpan.FromMilliseconds(1000); // 1.0s instead of 200ms
             _pollTimer.Tick += OnPollTick;
             _pollTimer.Start();
-            OnPollTick(null, EventArgs.Empty);
+            // Deliberately no OnPollTick() here: the window is not shown yet, the controller
+            // has not finished assembling the shell and the fullscreen state would be acted
+            // on before the bar exists (which left the shell with no chrome at all).
+
+            Loaded += delegate
+            {
+                EverLoaded = true;
+            };
 
             // Cheap 150 ms timer just for screen corners: keeps corner response snappy
             // without paying for the full 1 s status-bar refresh.
@@ -124,8 +132,13 @@ namespace MacOSTahoe
                 int vkCode = Marshal.ReadInt32(lParam);
                 int flags = Marshal.ReadInt32(lParam, 8);
                 bool injected = (flags & 0x10) != 0;
+                // Ignore only the keys this shell injected itself (tagged in dwExtraInfo); input
+                // from AutoHotkey, PowerToys, RDP or on-screen keyboards must keep working.
+                long extraInfo = Marshal.ReadIntPtr(lParam, 16).ToInt64();
+                bool ownInjection = injected && extraInfo != 0 &&
+                                    extraInfo == (long)NativeMethods.SelfInjected.ToUInt64();
 
-                if (!injected)
+                if (!ownInjection)
                 {
                     bool isWinKey = (vkCode == 0x5B || vkCode == 0x5C);
                     bool isKeyDown = (msg == 0x0100 || msg == 0x0104);
@@ -148,8 +161,8 @@ namespace MacOSTahoe
                             _otherKeyWhileWin = false;
                             if (soloTap && ShellController.Instance.Config.InterceptWinKey)
                             {
-                                NativeMethods.keybd_event(0xFF, 0, 0, UIntPtr.Zero);
-                                NativeMethods.keybd_event(0xFF, 0, 2, UIntPtr.Zero);
+                                NativeMethods.SelfKey(0xFF, 0);
+                                NativeMethods.SelfKey(0xFF, 2);
                                 Dispatcher.BeginInvoke(new Action(delegate
                                 {
                                     ShellController.Instance.ToggleLaunchpad();
@@ -167,7 +180,7 @@ namespace MacOSTahoe
                         if (vkCode == 0x09)
                         {
                             bool isAltDown = ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
-                            if (isAltDown || (AppSwitcherWindow.Active))
+                            if (isAltDown || AppSwitcherWindow.Active || AppSwitcherWindow.UsedWithin(400))
                             {
                                 return true;
                             }
@@ -175,12 +188,15 @@ namespace MacOSTahoe
 
                         if (vkCode == 0x12 || vkCode == 0xA4 || vkCode == 0xA5)
                         {
-                            NativeMethods.keybd_event(0x12, 0, 2, UIntPtr.Zero);
-                            NativeMethods.keybd_event(0xA4, 0, 2, UIntPtr.Zero);
-                            NativeMethods.keybd_event(0xA5, 0, 2, UIntPtr.Zero);
-
-                            if (AppSwitcherWindow.Active)
+                            // Only touch the modifier state when the app switcher was involved;
+                            // injecting Alt key-ups on every plain Alt press upsets menus.
+                            // _appSwitcherPending covers a fast tap: the Tab press is queued to
+                            // the UI thread and the HUD may not be visible yet when Alt is
+                            // released, which used to leave the switcher open and not switch.
+                            if (_appSwitcherPending || AppSwitcherWindow.Active || AppSwitcherWindow.UsedWithin(400))
                             {
+                                _appSwitcherPending = false;
+                                NativeMethods.ReleaseAltKeys();
                                 Dispatcher.BeginInvoke(new Action(delegate
                                 {
                                     ShellController.Instance.CommitAppSwitcher();
@@ -321,6 +337,7 @@ namespace MacOSTahoe
                             if (isAltDown)
                             {
                                 bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                _appSwitcherPending = true;
                                 Dispatcher.BeginInvoke(new Action(delegate
                                 {
                                     ShellController.Instance.ShowAppSwitcher(isShiftDown);
@@ -430,6 +447,44 @@ namespace MacOSTahoe
                 abd.uCallbackMessage = _appBarCallbackMsg;
                 NativeMethods.SHAppBarMessage(NativeMethods.ABM_NEW, ref abd);
                 _appBarRegistered = true;
+
+                // Reserve the strip once, at registration time. Doing this on every work-area
+                // refresh meant a synchronous Explorer round-trip from the UI thread.
+                SetAppBarPosition(helper);
+            }
+            catch { }
+        }
+
+        /// <summary>Tells Explorer which screen edge the bar reserves (one call per registration).</summary>
+        private void SetAppBarPosition(WindowInteropHelper helper)
+        {
+            try
+            {
+                if (!_appBarRegistered || helper.Handle == IntPtr.Zero) return;
+                PresentationSource source = PresentationSource.FromVisual(this);
+                double dpiScale = 1.0;
+                if (source != null && source.CompositionTarget != null)
+                {
+                    dpiScale = source.CompositionTarget.TransformToDevice.M11;
+                }
+                int pixelWidth = (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScale);
+                bool showBar = ShellController.Instance == null || ShellController.Instance.Config.ShowTopBar;
+                int barPixelHeight = showBar ? (int)Math.Round(28 * dpiScale) : 0;
+
+                NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
+                abd.cbSize = Marshal.SizeOf(abd);
+                abd.hWnd = helper.Handle;
+                abd.uEdge = NativeMethods.ABE_TOP;
+                abd.rc.Left = 0;
+                abd.rc.Top = 0;
+                abd.rc.Right = pixelWidth;
+                abd.rc.Bottom = barPixelHeight;
+                NativeMethods.SHAppBarMessage(NativeMethods.ABM_QUERYPOS, ref abd);
+                abd.rc.Left = 0;
+                abd.rc.Top = 0;
+                abd.rc.Right = pixelWidth;
+                abd.rc.Bottom = barPixelHeight;
+                NativeMethods.SHAppBarMessage(NativeMethods.ABM_SETPOS, ref abd);
             }
             catch { }
         }
@@ -439,8 +494,14 @@ namespace MacOSTahoe
             EnforceWorkArea();
         }
 
+        private bool _enforcingWorkArea;
+
         private void EnforceWorkArea()
         {
+            // The appbar callback can re-enter this from Explorer's ABN_POSCHANGED while the
+            // first call is still running; recursion here used to be the start of a deadlock.
+            if (_enforcingWorkArea) return;
+            _enforcingWorkArea = true;
             try
             {
                 NativeMethods.HideNativeTaskbars();
@@ -458,23 +519,7 @@ namespace MacOSTahoe
                 bool showBar = ShellController.Instance == null || ShellController.Instance.Config.ShowTopBar;
                 int barPixelHeight = showBar ? (int)Math.Round(28 * dpiScale) : 0;
 
-                if (_appBarRegistered)
-                {
-                    NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
-                    abd.cbSize = Marshal.SizeOf(abd);
-                    abd.hWnd = helper.Handle;
-                    abd.uEdge = NativeMethods.ABE_TOP;
-                    abd.rc.Left = 0;
-                    abd.rc.Top = 0;
-                    abd.rc.Right = pixelWidth;
-                    abd.rc.Bottom = barPixelHeight;
-                    NativeMethods.SHAppBarMessage(NativeMethods.ABM_QUERYPOS, ref abd);
-                    abd.rc.Left = 0;
-                    abd.rc.Top = 0;
-                    abd.rc.Right = pixelWidth;
-                    abd.rc.Bottom = barPixelHeight;
-                    NativeMethods.SHAppBarMessage(NativeMethods.ABM_SETPOS, ref abd);
-                }
+                if (!_appBarRegistered) RegisterAppBar();
 
                 NativeMethods.RECT workRect = new NativeMethods.RECT();
                 workRect.Left = 0;
@@ -486,6 +531,8 @@ namespace MacOSTahoe
                 {
                     if (curRect.Top != workRect.Top || curRect.Bottom != workRect.Bottom || curRect.Left != workRect.Left || curRect.Right != workRect.Right)
                     {
+                        // Flags 0: apply the work area without broadcasting WM_SETTINGCHANGE,
+                        // which is synchronous and can stall on a busy application.
                         NativeMethods.SystemParametersInfoRect(0x002F, 0, ref workRect, 0);
                     }
                 }
@@ -496,9 +543,17 @@ namespace MacOSTahoe
                 NativeMethods.HideNativeTaskbars();
             }
             catch { }
+            finally
+            {
+                _enforcingWorkArea = false;
+            }
         }
 
         private bool _suspendedForFullscreen;
+
+        /// <summary>True once the window has been shown at least once; the watchdog uses it to
+        /// tell "not shown yet" apart from "was shown and lost its HWND".</summary>
+        public bool EverLoaded { get; private set; }
 
         /// <summary>
         /// Gets the bar out of the way of a fullscreen app: releases the appbar reservation so
@@ -510,16 +565,12 @@ namespace MacOSTahoe
             _suspendedForFullscreen = true;
             try
             {
-                WindowInteropHelper helper = new WindowInteropHelper(this);
-                if (_appBarRegistered && helper.Handle != IntPtr.Zero)
-                {
-                    NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
-                    abd.cbSize = Marshal.SizeOf(abd);
-                    abd.hWnd = helper.Handle;
-                    NativeMethods.SHAppBarMessage(NativeMethods.ABM_REMOVE, ref abd);
-                    _appBarRegistered = false;
-                }
-                RestoreFullWorkArea();
+                // Hiding the bar is all a fullscreen app needs. Releasing the appbar
+                // reservation and rewriting the work area via SPI_SETWORKAREA used to run
+                // here, but both are synchronous round-trips through Explorer (the work-area
+                // call also broadcasts WM_SETTINGCHANGE to every top-level window) and could
+                // freeze the whole shell for tens of seconds when another app was busy.
+                // The reservation is harmless while a fullscreen window covers the monitor.
                 Hide();
             }
             catch { }
@@ -532,7 +583,6 @@ namespace MacOSTahoe
             try
             {
                 if (!IsVisible) Show();
-                RegisterAppBar();
                 EnforceWorkArea();
             }
             catch { }
@@ -541,26 +591,6 @@ namespace MacOSTahoe
         public bool SuspendedForFullscreen
         {
             get { return _suspendedForFullscreen; }
-        }
-
-        private void RestoreFullWorkArea()
-        {
-            try
-            {
-                PresentationSource source = PresentationSource.FromVisual(this);
-                double dpiScale = 1.0;
-                if (source != null && source.CompositionTarget != null)
-                {
-                    dpiScale = source.CompositionTarget.TransformToDevice.M11;
-                }
-                NativeMethods.RECT fullRect = new NativeMethods.RECT();
-                fullRect.Left = 0;
-                fullRect.Top = 0;
-                fullRect.Right = (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScale);
-                fullRect.Bottom = (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScale);
-                NativeMethods.SystemParametersInfoRect(0x002F, 0, ref fullRect, 0);
-            }
-            catch { }
         }
 
         public void UnregisterAndRestoreWorkArea()
@@ -1030,10 +1060,10 @@ namespace MacOSTahoe
             IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
             if (h != IntPtr.Zero) NativeMethods.SetForegroundWindow(h);
             Thread.Sleep(40);
-            NativeMethods.keybd_event(0x11, 0, 0, UIntPtr.Zero);
-            NativeMethods.keybd_event(vkWithCtrl, 0, 0, UIntPtr.Zero);
-            NativeMethods.keybd_event(vkWithCtrl, 0, 2, UIntPtr.Zero);
-            NativeMethods.keybd_event(0x11, 0, 2, UIntPtr.Zero);
+            NativeMethods.SelfKey(0x11, 0);
+            NativeMethods.SelfKey(vkWithCtrl, 0);
+            NativeMethods.SelfKey(vkWithCtrl, 2);
+            NativeMethods.SelfKey(0x11, 2);
         }
 
         private List<FrameworkElement> BuildEditMenuItems()
@@ -1214,6 +1244,7 @@ namespace MacOSTahoe
         {
             if (ShellController.Instance != null)
             {
+                ShellController.Instance.NoteForegroundApp();
                 ShellController.Instance.SyncFullscreenUi();
             }
 

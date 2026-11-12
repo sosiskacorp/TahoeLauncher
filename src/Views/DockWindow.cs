@@ -49,6 +49,7 @@ namespace MacOSTahoe
         private DispatcherTimer _windowScanTimer;
         private DispatcherTimer _hoverPollTimer;
         private bool _fullscreenHidden;
+        private bool _screenshotUiActive;
 
         public void EnsureRenderingActive()
         {
@@ -148,6 +149,7 @@ namespace MacOSTahoe
                 NativeMethods.MakeToolWindow(this, true);
             };
 
+            Loaded += delegate { EverLoaded = true; };
             MouseEnter += delegate { EnsureRenderingActive(); };
             MouseMove += delegate { EnsureRenderingActive(); };
             IsVisibleChanged += delegate
@@ -161,7 +163,13 @@ namespace MacOSTahoe
             _windowScanTimer.Interval = TimeSpan.FromMilliseconds(1500); // 1.5s instead of 600ms
             _windowScanTimer.Tick += OnScanRunningWindows;
             _windowScanTimer.Start();
-            OnScanRunningWindows(null, EventArgs.Empty);
+            // Defer the first scan: enumerating every top-level window sends WM_GETTEXT to
+            // other processes and can block for seconds on a busy one. Doing that inside the
+            // constructor froze the whole shell before the desktop was even drawn.
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                OnScanRunningWindows(null, EventArgs.Empty);
+            }), DispatcherPriority.Background);
 
             // Cheap cursor poll: once the shelf is translated off-screen the window has no
             // hit-testable background, so MouseEnter/MouseMove never fire and the dock could
@@ -171,6 +179,9 @@ namespace MacOSTahoe
             _hoverPollTimer.Tick += OnHoverPollTick;
             _hoverPollTimer.Start();
         }
+
+        /// <summary>True once the window has been shown at least once; used by the watchdog.</summary>
+        public bool EverLoaded { get; private set; }
 
         /// <summary>Hides the dock completely while a fullscreen app is in the foreground.</summary>
         public void SetFullscreenHidden(bool hidden)
@@ -195,6 +206,18 @@ namespace MacOSTahoe
         private void OnHoverPollTick(object sender, EventArgs e)
         {
             if (_fullscreenHidden || ShellController.Instance == null) return;
+
+            // Win+Shift+S: the region picker owns the screen. Never slide the dock up over it,
+            // and drop a reveal that was already in progress. Coming back is driven by the
+            // same transition, so the dock returns as soon as the picker is gone.
+            bool screenshotUi = ShellController.IsScreenshotUiActive();
+            if (screenshotUi != _screenshotUiActive)
+            {
+                _screenshotUiActive = screenshotUi;
+                _dockRevealedByMouse = false;
+                EnsureRenderingActive();
+            }
+            if (screenshotUi) return;
 
             NativeMethods.POINT pt;
             if (!NativeMethods.GetCursorPos(out pt)) return;
@@ -657,7 +680,13 @@ namespace MacOSTahoe
             bool cursorWithinHorizontalBounds = (cursorScreenX >= rowStartLeft - 45.0) &&
                                                 (cursorScreenX <= rowStartLeft + unmagnifiedRowWidth + 45.0);
 
-            if (cursorScreenY >= screenH - 10.0 && cursorWithinHorizontalBounds)
+            bool screenshotUi = ShellController.IsScreenshotUiActive();
+            if (screenshotUi)
+            {
+                // The snipping overlay must stay clean and clickable: no reveal, slide away.
+                _dockRevealedByMouse = false;
+            }
+            else if (cursorScreenY >= screenH - 10.0 && cursorWithinHorizontalBounds)
             {
                 _dockRevealedByMouse = true;
             }
@@ -668,7 +697,8 @@ namespace MacOSTahoe
 
             bool popupOpen = (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen);
 
-            if (ShellController.Instance.DockAutoHide && _activeWindowIsMaximized && !_dockRevealedByMouse && !popupOpen)
+            if (screenshotUi ||
+                (ShellController.Instance.DockAutoHide && _activeWindowIsMaximized && !_dockRevealedByMouse && !popupOpen))
             {
                 _targetSlideY = baseSize + 38.0;
             }
@@ -681,7 +711,8 @@ namespace MacOSTahoe
             _currentSlideY += (_targetSlideY - _currentSlideY) * slideLerp;
             _dockSlideTransform.Y = _currentSlideY;
 
-            bool dockActiveHover = (_currentSlideY < 35.0) &&
+            bool dockActiveHover = !screenshotUi &&
+                                   (_currentSlideY < 35.0) &&
                                    cursorWithinHorizontalBounds &&
                                    (cursorScreenY >= screenH - (baseSize + 48.0)) &&
                                    (cursorScreenY <= screenH);
@@ -838,10 +869,17 @@ namespace MacOSTahoe
                     StringBuilder fgCls = new StringBuilder(128);
                     NativeMethods.GetClassName(fg, fgCls, fgCls.Capacity);
                     string c = fgCls.ToString();
-                    if (c != "Progman" && c != "WorkerW" && c != "Shell_TrayWnd")
-                    {
-                        fgMaximized = NativeMethods.IsZoomed(fg);
-                    }
+                    uint fgPid = 0;
+                    NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
+
+                    bool unusable = (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" ||
+                                     c == "Shell_SecondaryTrayWnd") ||
+                                    (fgPid != 0 && ShellController.IsShellOverlayProcess(fgPid));
+
+                    // Keep the previous verdict for shell surfaces (Start, Search, the snipping
+                    // overlay): otherwise the dock pops up over a maximized window and vanishes
+                    // again as soon as the overlay closes.
+                    fgMaximized = unusable ? _activeWindowIsMaximized : NativeMethods.IsZoomed(fg);
                 }
                 _activeWindowIsMaximized = fgMaximized;
 
@@ -854,18 +892,19 @@ namespace MacOSTahoe
                     if (cloaked != 0) return true;
 
                     int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
-                    if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
-                    if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+                    bool toolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+                    bool ownedWindow = NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero;
+                    // Same rule as Alt+Tab: tool/owned windows stay hidden unless they really
+                    // fill the monitor (games, borderless video players).
+                    if ((toolWindow || ownedWindow) && !NativeMethods.CoversWholeMonitor(hWnd)) return true;
 
-                    StringBuilder sbTitle = new StringBuilder(256);
-                    NativeMethods.GetWindowText(hWnd, sbTitle, sbTitle.Capacity);
-                    string winTitle = sbTitle.ToString();
+                    string winTitle = NativeMethods.GetWindowTextSafe(hWnd);
 
                     StringBuilder sbClass = new StringBuilder(128);
                     NativeMethods.GetClassName(hWnd, sbClass, sbClass.Capacity);
                     string cls = sbClass.ToString();
                     if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
-                        cls == "Windows.UI.Core.CoreWindow" || cls == "ApplicationFrameWindow" || cls == "CEF-OSC-WIDGET")
+                        cls == "Windows.UI.Core.CoreWindow" || cls == "CEF-OSC-WIDGET")
                         return true;
 
                     if (cls == "CabinetWClass" || cls == "ExploreWClass")
@@ -878,6 +917,8 @@ namespace MacOSTahoe
                     uint pid;
                     NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
                     if (pid == selfPid) return true;
+                    pid = ShellController.ResolveHostedAppPid(hWnd, pid, cls);
+                    if (pid == selfPid) return true;
 
                     string pn = GetFastProcessName(pid, now);
                     if (string.IsNullOrEmpty(pn)) return true;
@@ -887,7 +928,8 @@ namespace MacOSTahoe
                         string.Equals(pn, "TextInputHost", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(pn, "SearchHost", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(pn, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(pn, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase))
+                        string.Equals(pn, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(pn, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
                     {
                         return true;
                     }

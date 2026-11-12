@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -83,13 +83,13 @@ namespace MacOSTahoe
             ThreadPool.QueueUserWorkItem(delegate
             {
                 // Win + Ctrl + D creates a new virtual desktop in Windows
-                NativeMethods.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x11, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x44, 0, 0, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x5B, 0);
+                NativeMethods.SelfKey(0x11, 0);
+                NativeMethods.SelfKey(0x44, 0);
                 Thread.Sleep(50);
-                NativeMethods.keybd_event(0x44, 0, 2, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x11, 0, 2, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x44, 2);
+                NativeMethods.SelfKey(0x11, 2);
+                NativeMethods.SelfKey(0x5B, 2);
 
                 Thread.Sleep(300);
                 if (DesktopChanged != null) DesktopChanged();
@@ -101,13 +101,13 @@ namespace MacOSTahoe
             ThreadPool.QueueUserWorkItem(delegate
             {
                 // Win + Ctrl + F4 closes the current virtual desktop in Windows
-                NativeMethods.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x11, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x73, 0, 0, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x5B, 0);
+                NativeMethods.SelfKey(0x11, 0);
+                NativeMethods.SelfKey(0x73, 0);
                 Thread.Sleep(50);
-                NativeMethods.keybd_event(0x73, 0, 2, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x11, 0, 2, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x73, 2);
+                NativeMethods.SelfKey(0x11, 2);
+                NativeMethods.SelfKey(0x5B, 2);
 
                 Thread.Sleep(300);
                 if (DesktopChanged != null) DesktopChanged();
@@ -128,13 +128,13 @@ namespace MacOSTahoe
                     int toCreate = targetIndex - count + 1;
                     for (int i = 0; i < toCreate; i++)
                     {
-                        NativeMethods.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x11, 0, 0, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x44, 0, 0, UIntPtr.Zero);
+                        NativeMethods.SelfKey(0x5B, 0);
+                        NativeMethods.SelfKey(0x11, 0);
+                        NativeMethods.SelfKey(0x44, 0);
                         Thread.Sleep(50);
-                        NativeMethods.keybd_event(0x44, 0, 2, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x11, 0, 2, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                        NativeMethods.SelfKey(0x44, 2);
+                        NativeMethods.SelfKey(0x11, 2);
+                        NativeMethods.SelfKey(0x5B, 2);
                         Thread.Sleep(200);
                     }
                     if (DesktopChanged != null) DesktopChanged();
@@ -148,13 +148,13 @@ namespace MacOSTahoe
                     int steps = targetIndex - current;
                     for (int s = 0; s < steps; s++)
                     {
-                        NativeMethods.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x11, 0, 0, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x27, 0, 0, UIntPtr.Zero); // Right
+                        NativeMethods.SelfKey(0x5B, 0);
+                        NativeMethods.SelfKey(0x11, 0);
+                        NativeMethods.SelfKey(0x27, 0); // Right
                         Thread.Sleep(50);
-                        NativeMethods.keybd_event(0x27, 0, 2, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x11, 0, 2, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                        NativeMethods.SelfKey(0x27, 2);
+                        NativeMethods.SelfKey(0x11, 2);
+                        NativeMethods.SelfKey(0x5B, 2);
                         Thread.Sleep(150);
                     }
                 }
@@ -163,13 +163,13 @@ namespace MacOSTahoe
                     int steps = current - targetIndex;
                     for (int s = 0; s < steps; s++)
                     {
-                        NativeMethods.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x11, 0, 0, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x25, 0, 0, UIntPtr.Zero); // Left
+                        NativeMethods.SelfKey(0x5B, 0);
+                        NativeMethods.SelfKey(0x11, 0);
+                        NativeMethods.SelfKey(0x25, 0); // Left
                         Thread.Sleep(50);
-                        NativeMethods.keybd_event(0x25, 0, 2, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x11, 0, 2, UIntPtr.Zero);
-                        NativeMethods.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                        NativeMethods.SelfKey(0x25, 2);
+                        NativeMethods.SelfKey(0x11, 2);
+                        NativeMethods.SelfKey(0x5B, 2);
                         Thread.Sleep(150);
                     }
                 }

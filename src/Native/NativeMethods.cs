@@ -105,6 +105,33 @@ namespace MacOSTahoe
         public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam,
+            StringBuilder lParam, uint flags, uint timeout, out IntPtr result);
+
+        /// <summary>
+        /// Window caption with a hard 100 ms budget. Plain GetWindowText sends WM_GETTEXT into
+        /// the owning thread and waits for it, so one hung application could freeze whoever
+        /// enumerates the window list (the dock scan, Alt+Tab, the task switcher).
+        /// </summary>
+        public static string GetWindowTextSafe(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(512);
+                IntPtr result;
+                // SMTO_ABORTIFHUNG (2) | SMTO_BLOCK (1)
+                if (SendMessageTimeout(hWnd, 0x000D /* WM_GETTEXT */, (IntPtr)sb.Capacity, sb,
+                                       0x0003, 40, out result) == IntPtr.Zero)
+                {
+                    return "";
+                }
+                return sb.ToString();
+            }
+            catch { return ""; }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
         [DllImport("user32.dll")]
@@ -141,6 +168,67 @@ namespace MacOSTahoe
 
         [DllImport("user32.dll")]
         public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        /// <summary>
+        /// Tag stored in dwExtraInfo of every key the shell injects itself. The low-level keyboard
+        /// hook ignores exactly these events, so its own hotkeys cannot loop, while keys injected
+        /// by other tools (AutoHotkey, PowerToys, remote desktop, on-screen keyboard) still work.
+        /// </summary>
+        public static readonly UIntPtr SelfInjected = new UIntPtr(0x5441484FUL); // 'TAHO'
+
+        /// <summary>Injects a key event that the shell's own keyboard hook will recognise and ignore.</summary>
+        public static void SelfKey(byte bVk, uint dwFlags)
+        {
+            try { keybd_event(bVk, 0, dwFlags, SelfInjected); } catch { }
+        }
+
+        public const uint KEYEVENTF_KEYUP = 0x0002;
+
+        private static readonly object _procNameLock = new object();
+        private static readonly Dictionary<uint, ProcessNameEntry> _procNameCache = new Dictionary<uint, ProcessNameEntry>();
+
+        private class ProcessNameEntry
+        {
+            public string Name;
+            public DateTime Stamp;
+        }
+
+        /// <summary>
+        /// Process name for a window's pid, cached for a few seconds. Used by the per-second
+        /// foreground checks, where opening a Process handle every time would be wasteful and can
+        /// throw for protected processes.
+        /// </summary>
+        public static string GetProcessNameSafe(uint pid)
+        {
+            if (pid == 0) return "";
+            DateTime now = DateTime.UtcNow;
+
+            lock (_procNameLock)
+            {
+                ProcessNameEntry cached;
+                if (_procNameCache.TryGetValue(pid, out cached) && (now - cached.Stamp).TotalSeconds < 30.0)
+                {
+                    return cached.Name;
+                }
+            }
+
+            string name = "";
+            try
+            {
+                using (Process p = Process.GetProcessById((int)pid))
+                {
+                    name = p.ProcessName;
+                }
+            }
+            catch { }
+
+            lock (_procNameLock)
+            {
+                if (_procNameCache.Count > 256) _procNameCache.Clear();
+                _procNameCache[pid] = new ProcessNameEntry { Name = name, Stamp = now };
+            }
+            return name;
+        }
 
         [DllImport("user32.dll")]
         public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -397,14 +485,12 @@ namespace MacOSTahoe
         public static void ForceForegroundWindow(IntPtr hWnd)
         {
             if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
+            // Never resurrect a window the shell deliberately hid (another space, a hidden app).
+            if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return;
 
             if (IsIconic(hWnd))
             {
                 ShowWindow(hWnd, SW_RESTORE);
-            }
-            else
-            {
-                ShowWindow(hWnd, SW_SHOW);
             }
 
             IntPtr fgWnd = GetForegroundWindow();
@@ -413,16 +499,14 @@ namespace MacOSTahoe
             uint dummyPid = 0;
             uint fgThread = fgWnd != IntPtr.Zero ? GetWindowThreadProcessId(fgWnd, out dummyPid) : 0;
             uint curThread = GetCurrentThreadId();
+            bool attached = false;
 
             try
             {
                 if (fgThread != 0 && fgThread != curThread)
                 {
-                    AttachThreadInput(curThread, fgThread, true);
+                    attached = AttachThreadInput(curThread, fgThread, true);
                 }
-
-                SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 
                 BringWindowToTop(hWnd);
                 SetForegroundWindow(hWnd);
@@ -432,7 +516,7 @@ namespace MacOSTahoe
             catch { }
             finally
             {
-                if (fgThread != 0 && fgThread != curThread)
+                if (attached)
                 {
                     try { AttachThreadInput(curThread, fgThread, false); } catch { }
                 }
@@ -443,13 +527,25 @@ namespace MacOSTahoe
         {
             try
             {
-                keybd_event(0x12, 0, 2, UIntPtr.Zero);
-                keybd_event(0xA4, 0, 2, UIntPtr.Zero);
-                keybd_event(0xA5, 0, 2, UIntPtr.Zero);
-                keybd_event(0x5B, 0, 2, UIntPtr.Zero);
-                keybd_event(0x5C, 0, 2, UIntPtr.Zero);
-                keybd_event(0x11, 0, 2, UIntPtr.Zero);
-                keybd_event(0x10, 0, 2, UIntPtr.Zero);
+                SelfKey(0x12, KEYEVENTF_KEYUP); // Alt
+                SelfKey(0xA4, KEYEVENTF_KEYUP); // LAlt
+                SelfKey(0xA5, KEYEVENTF_KEYUP); // RAlt
+                SelfKey(0x5B, KEYEVENTF_KEYUP); // LWin
+                SelfKey(0x5C, KEYEVENTF_KEYUP); // RWin
+                SelfKey(0x11, KEYEVENTF_KEYUP); // Ctrl
+                SelfKey(0x10, KEYEVENTF_KEYUP); // Shift
+            }
+            catch { }
+        }
+
+        /// <summary>Releases only the Alt keys, leaving Ctrl/Shift/Win state alone.</summary>
+        public static void ReleaseAltKeys()
+        {
+            try
+            {
+                SelfKey(0x12, KEYEVENTF_KEYUP);
+                SelfKey(0xA4, KEYEVENTF_KEYUP);
+                SelfKey(0xA5, KEYEVENTF_KEYUP);
             }
             catch { }
         }
@@ -590,6 +686,33 @@ namespace MacOSTahoe
             catch { }
         }
 
+        /// <summary>
+        /// True when the window covers its whole monitor. Games and borderless media players
+        /// routinely hide themselves from the taskbar (WS_EX_TOOLWINDOW) or get a hidden owner
+        /// window, so style flags alone cannot tell them apart from tray helpers; their size can.
+        /// </summary>
+        public static bool CoversWholeMonitor(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return false;
+            try
+            {
+                RECT rc;
+                if (!GetWindowRect(hWnd, out rc)) return false;
+                if (rc.Right - rc.Left < 200 || rc.Bottom - rc.Top < 200) return false;
+
+                IntPtr mon = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+                if (mon == IntPtr.Zero) return false;
+                MONITORINFO mi = new MONITORINFO();
+                mi.cbSize = Marshal.SizeOf(mi);
+                if (!GetMonitorInfo(mon, ref mi)) return false;
+
+                // Allow a small tolerance: DWM can report a 1 px inset on some drivers.
+                return rc.Left <= mi.rcMonitor.Left + 2 && rc.Top <= mi.rcMonitor.Top + 2 &&
+                       rc.Right >= mi.rcMonitor.Right - 2 && rc.Bottom >= mi.rcMonitor.Bottom - 2;
+            }
+            catch { return false; }
+        }
+
         public static bool IsNativeTaskbarVisible()
         {
             try
@@ -629,13 +752,13 @@ namespace MacOSTahoe
                 {
                     ShowWindow(tray, SW_SHOWNORMAL);
                     Thread.Sleep(60);
-                    keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                    keybd_event(0x42, 0, 0, UIntPtr.Zero);
-                    keybd_event(0x42, 0, 2, UIntPtr.Zero);
-                    keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                    SelfKey(0x5B, 0);
+                    SelfKey(0x42, 0);
+                    SelfKey(0x42, KEYEVENTF_KEYUP);
+                    SelfKey(0x5B, KEYEVENTF_KEYUP);
                     Thread.Sleep(120);
-                    keybd_event(0x0D, 0, 0, UIntPtr.Zero);
-                    keybd_event(0x0D, 0, 2, UIntPtr.Zero);
+                    SelfKey(0x0D, 0);
+                    SelfKey(0x0D, KEYEVENTF_KEYUP);
                 }
             }
             catch { }

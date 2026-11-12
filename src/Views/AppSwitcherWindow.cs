@@ -27,12 +27,28 @@ namespace MacOSTahoe
         private List<OpenWindowEntry> _apps = new List<OpenWindowEntry>();
         private List<Border> _itemCards = new List<Border>();
         private int _selectedIndex = 0;
+        private int _hideToken = 0;
+        private DateTime _shownAt = DateTime.MinValue;
 
         /// <summary>
         /// Thread-safe mirror of IsVisible. The keyboard hook runs off the UI thread and must
         /// not touch dependency properties, so it reads this flag instead.
         /// </summary>
         public static volatile bool Active;
+
+        /// <summary>Environment.TickCount of the last time the panel went away; used by the hook
+        /// to swallow the matching Tab key-up so the target app never sees a stray Tab.</summary>
+        private static volatile int _lastClosedTick = 0;
+
+        public static bool UsedWithin(int milliseconds)
+        {
+            return unchecked(Environment.TickCount - _lastClosedTick) < milliseconds;
+        }
+
+        private static void MarkClosed()
+        {
+            _lastClosedTick = Environment.TickCount;
+        }
 
         public AppSwitcherWindow()
         {
@@ -42,6 +58,7 @@ namespace MacOSTahoe
             ResizeMode = ResizeMode.NoResize;
             Topmost = true;
             ShowInTaskbar = false;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = Brushes.Transparent;
             FontFamily = LiquidGlassTheme.UiFont;
             SizeToContent = SizeToContent.WidthAndHeight;
@@ -61,10 +78,11 @@ namespace MacOSTahoe
 
             Deactivated += delegate
             {
-                if (IsVisible)
-                {
-                    CommitSelection();
-                }
+                if (!IsVisible) return;
+                // Activation handshakes and focus juggling right after Show() must not close the
+                // panel; only a real "user looked elsewhere" should commit.
+                if ((DateTime.UtcNow - _shownAt).TotalMilliseconds < 250.0) return;
+                CommitSelection();
             };
         }
 
@@ -156,7 +174,27 @@ namespace MacOSTahoe
 
         public void ShowAndStep(bool backward)
         {
-            if (!IsVisible)
+            // A press during the 120 ms close animation means a new Alt+Tab session, not a
+            // step inside the old one: the old list belongs to the previous foreground app.
+            bool startNewSession = !IsVisible || _isClosing;
+
+            if (_isClosing)
+            {
+                // The panel is still fading out from the previous release. A new Alt+Tab within
+                // that ~120 ms must bring it back instead of being silently ignored, which is
+                // what made the switcher feel like it needed two presses.
+                _hideToken++;
+                _isClosing = false;
+                _shownAt = DateTime.UtcNow;
+                _glassCard.BeginAnimation(UIElement.OpacityProperty, null);
+                _glassCard.Opacity = 1.0;
+                _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                _scaleTransform.ScaleX = 1.0;
+                _scaleTransform.ScaleY = 1.0;
+            }
+
+            if (startNewSession)
             {
                 _apps = ShellController.Instance.GetOpenApplicationWindows();
                 if (_apps.Count == 0) return;
@@ -173,15 +211,16 @@ namespace MacOSTahoe
                         unique.Add(_apps[i]);
                     }
                 }
-                _apps = unique;
+                _apps = OrderByRecency(unique);
 
                 RebuildVisuals();
 
-                // Select second app (most recently used) if available, like macOS Cmd+Tab
-                _selectedIndex = (_apps.Count > 1) ? 1 : 0;
+                // Select the app that was used before the current one, like macOS Cmd+Tab.
+                _selectedIndex = PickDefaultSelection();
                 HighlightSelection();
 
                 _isClosing = false;
+                _shownAt = DateTime.UtcNow;
                 Show();
                 Activate();
                 UpdateLayout();
@@ -202,6 +241,49 @@ namespace MacOSTahoe
                 }
                 HighlightSelection();
             }
+        }
+
+        /// <summary>
+        /// Most recently used first. The window list arrives in z-order, which is only a rough
+        /// approximation of usage (topmost windows, UWP frames and overlays break it), so the
+        /// shell's foreground history decides the order the icons are shown in.
+        /// </summary>
+        private static List<OpenWindowEntry> OrderByRecency(List<OpenWindowEntry> apps)
+        {
+            List<KeyValuePair<long, OpenWindowEntry>> keyed = new List<KeyValuePair<long, OpenWindowEntry>>();
+            for (int i = 0; i < apps.Count; i++)
+            {
+                int rank = ShellController.Instance != null ? ShellController.Instance.GetAppRecencyRank(apps[i].Pid) : int.MaxValue;
+                if (rank < 0) rank = int.MaxValue;
+                if (rank > 60000) rank = 60000;
+                keyed.Add(new KeyValuePair<long, OpenWindowEntry>(((long)rank << 16) + i, apps[i]));
+            }
+            keyed.Sort(delegate(KeyValuePair<long, OpenWindowEntry> a, KeyValuePair<long, OpenWindowEntry> b)
+            {
+                return a.Key.CompareTo(b.Key);
+            });
+
+            List<OpenWindowEntry> ordered = new List<OpenWindowEntry>(keyed.Count);
+            for (int i = 0; i < keyed.Count; i++) ordered.Add(keyed[i].Value);
+            return ordered;
+        }
+
+        /// <summary>
+        /// First entry that is not the app currently in the foreground. When the foreground
+        /// window is not in the list at all (UWP host, desktop, transient shell overlay) that is
+        /// simply the most recently used app, which is exactly what Alt+Tab should pick.
+        /// </summary>
+        private int PickDefaultSelection()
+        {
+            uint fgPid = 0;
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg != IntPtr.Zero) NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
+
+            for (int i = 0; i < _apps.Count; i++)
+            {
+                if (_apps[i].Pid != fgPid) return i;
+            }
+            return 0;
         }
 
         private void RebuildVisuals()
@@ -278,34 +360,46 @@ namespace MacOSTahoe
         {
             if (_isClosing || !IsVisible) return;
             _isClosing = true;
+            int token = ++_hideToken;
             AnimationHelper.ScaleAndFadeOut(_glassCard, _scaleTransform, 0.96, 120, delegate
             {
+                // A newer Alt+Tab reopened the panel: this close is obsolete.
+                if (token != _hideToken) return;
                 Hide();
                 _isClosing = false;
+                MarkClosed();
                 if (onCompleted != null) onCompleted();
             });
         }
 
         public void CommitSelection()
         {
-            if (!IsVisible) return;
-
-            // Release any stuck Alt key states in Windows
-            NativeMethods.ClearKeyboardModifiers();
-
-            IntPtr targetHwnd = IntPtr.Zero;
-            if (_selectedIndex >= 0 && _selectedIndex < _apps.Count)
+            if (!IsVisible || _isClosing) return;
+            if (_apps.Count == 0 || _selectedIndex < 0 || _selectedIndex >= _apps.Count)
             {
-                targetHwnd = _apps[_selectedIndex].Hwnd;
+                HideAnimated(null);
+                return;
             }
 
-            HideAnimated(delegate
+            // Release the Alt keys so Windows and the target app do not see a stuck modifier.
+            NativeMethods.ReleaseAltKeys();
+
+            OpenWindowEntry selected = _apps[_selectedIndex];
+            IntPtr targetHwnd = selected.Hwnd;
+
+            HideAnimated(null);
+            if (targetHwnd != IntPtr.Zero && NativeMethods.IsWindow(targetHwnd))
             {
-                if (targetHwnd != IntPtr.Zero && NativeMethods.IsWindow(targetHwnd))
+                // Activate immediately instead of waiting for the fade-out: the HUD is
+                // topmost and used to keep keyboard focus for another 120 ms, which swallowed
+                // every quick keystroke right after Alt+Tab.
+                if (ShellController.Instance != null)
                 {
-                    NativeMethods.ForceForegroundWindow(targetHwnd);
+                    ShellController.Instance.RevealWindowForActivation(targetHwnd);
                 }
-            });
+                NativeMethods.ForceForegroundWindow(targetHwnd);
+            }
+            if (ShellController.Instance != null) ShellController.Instance.NoteAppUsed(selected.Pid);
         }
 
         public void QuitSelectedApp()
@@ -321,6 +415,7 @@ namespace MacOSTahoe
             if (_apps.Count == 0)
             {
                 Hide();
+                MarkClosed();
                 return;
             }
 
@@ -341,12 +436,17 @@ namespace MacOSTahoe
                 NativeMethods.ShowWindow(target.Hwnd, NativeMethods.SW_SHOWMINIMIZED);
             }
             Hide();
+            MarkClosed();
         }
 
         public void Cancel()
         {
+            // Drop a running close animation, then hide immediately.
+            _hideToken++;
+            _isClosing = false;
             Hide();
-            NativeMethods.ClearKeyboardModifiers();
+            MarkClosed();
+            NativeMethods.ReleaseAltKeys();
         }
     }
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Windows;
@@ -19,11 +19,11 @@ namespace MacOSTahoe
                 }
 
                 // Win + Z
-                NativeMethods.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x5A, 0, 0, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x5B, 0);
+                NativeMethods.SelfKey(0x5A, 0);
                 Thread.Sleep(40);
-                NativeMethods.keybd_event(0x5A, 0, 2, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x5A, 2);
+                NativeMethods.SelfKey(0x5B, 2);
             });
         }
 
@@ -39,11 +39,11 @@ namespace MacOSTahoe
                 }
 
                 // Win + Left
-                NativeMethods.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x25, 0, 0, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x5B, 0);
+                NativeMethods.SelfKey(0x25, 0);
                 Thread.Sleep(40);
-                NativeMethods.keybd_event(0x25, 0, 2, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x25, 2);
+                NativeMethods.SelfKey(0x5B, 2);
             });
         }
 
@@ -59,11 +59,11 @@ namespace MacOSTahoe
                 }
 
                 // Win + Right
-                NativeMethods.keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x27, 0, 0, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x5B, 0);
+                NativeMethods.SelfKey(0x27, 0);
                 Thread.Sleep(40);
-                NativeMethods.keybd_event(0x27, 0, 2, UIntPtr.Zero);
-                NativeMethods.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0x27, 2);
+                NativeMethods.SelfKey(0x5B, 2);
             });
         }
 

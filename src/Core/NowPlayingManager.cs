@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -335,8 +335,8 @@ namespace MacOSTahoe
 
             if (!CurrentInfo.HasActiveMedia)
             {
-                NativeMethods.keybd_event(0xB3, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0xB3, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0xB3, 0);
+                NativeMethods.SelfKey(0xB3, 2);
             }
             else
             {
@@ -351,8 +351,8 @@ namespace MacOSTahoe
 
             if (!CurrentInfo.HasActiveMedia)
             {
-                NativeMethods.keybd_event(0xB3, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0xB3, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0xB3, 0);
+                NativeMethods.SelfKey(0xB3, 2);
             }
             else
             {
@@ -367,8 +367,8 @@ namespace MacOSTahoe
 
             if (!CurrentInfo.HasActiveMedia)
             {
-                NativeMethods.keybd_event(0xB0, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0xB0, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0xB0, 0);
+                NativeMethods.SelfKey(0xB0, 2);
             }
             else
             {
@@ -383,8 +383,8 @@ namespace MacOSTahoe
 
             if (!CurrentInfo.HasActiveMedia)
             {
-                NativeMethods.keybd_event(0xB1, 0, 0, UIntPtr.Zero);
-                NativeMethods.keybd_event(0xB1, 0, 2, UIntPtr.Zero);
+                NativeMethods.SelfKey(0xB1, 0);
+                NativeMethods.SelfKey(0xB1, 2);
             }
             else
             {
