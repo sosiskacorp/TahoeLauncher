@@ -98,6 +98,27 @@ namespace MacOSTahoe
         /// <summary>Pids of apps in most-recently-used order; drives the Alt+Tab ordering.</summary>
         private readonly List<uint> _appRecency = new List<uint>();
 
+        /// <summary>
+        /// Last window the user actually worked in, per app. Alt+Tab must activate that window
+        /// and not whichever window of the process happens to come first in z-order.
+        /// </summary>
+        private readonly Dictionary<uint, IntPtr> _lastWindowByPid = new Dictionary<uint, IntPtr>();
+
+        // Foreground tracking: a WinEvent hook with a short settle delay. The old 1 s poll
+        // could record a background app that briefly grabbed the foreground (media apps do
+        // this on track change), after which Alt+Tab kept proposing that app instead of the
+        // one the user was actually working in.
+        private NativeMethods.WinEventDelegate _fgHookProc;
+        private IntPtr _fgHook = IntPtr.Zero;
+        private DispatcherTimer _fgSettleTimer;
+        private IntPtr _fgCandidate = IntPtr.Zero;
+
+        // Chrome reveal inside a fullscreen app (macOS shows the menu bar / Dock when the
+        // pointer touches the top or bottom edge).
+        private DispatcherTimer _fsEdgeTimer;
+        private bool _fsBarRevealed;
+        private bool _fsDockRevealed;
+
         public List<DockAppItem> DockItems = new List<DockAppItem>();
         public List<AppCatalogEntry> InstalledApps = new List<AppCatalogEntry>();
         private string _lastCatalogFingerprint = "";
@@ -115,6 +136,13 @@ namespace MacOSTahoe
         {
             get { return Config != null ? Config.DockAutoHide : true; }
             set { if (Config != null) Config.DockAutoHide = value; }
+        }
+
+        /// <summary>Option+Cmd+D on macOS: flip Dock auto-hide and remember the choice.</summary>
+        public void ToggleDockAutoHide()
+        {
+            DockAutoHide = !DockAutoHide;
+            SaveConfig();
         }
 
         public ShellController()
@@ -1307,6 +1335,91 @@ namespace MacOSTahoe
             // watchdog are allowed to touch the chrome.
             _shellReady = true;
             StartShellWatchdog();
+            InstallForegroundTracker();
+        }
+
+        // ------------------------------------------------------------ foreground order
+        /// <summary>
+        /// Watches real foreground changes instead of sampling once per second, and only
+        /// records an app once it has stayed in front for a moment. Transient focus grabs
+        /// (notification popups, media apps reacting to a track change) no longer pollute the
+        /// Alt+Tab order, which is what made the switcher propose the wrong app.
+        /// </summary>
+        private void InstallForegroundTracker()
+        {
+            if (_fgHook != IntPtr.Zero) return;
+            try
+            {
+                Dispatcher ui = Application.Current != null ? Application.Current.Dispatcher : Dispatcher.CurrentDispatcher;
+                _fgSettleTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(280), DispatcherPriority.Background, OnForegroundSettled, ui);
+                _fgSettleTimer.Stop();
+
+                _fgHookProc = new NativeMethods.WinEventDelegate(OnForegroundEvent);
+                _fgHook = NativeMethods.SetWinEventHook(
+                    NativeMethods.EVENT_SYSTEM_FOREGROUND,
+                    NativeMethods.EVENT_SYSTEM_FOREGROUND,
+                    IntPtr.Zero,
+                    _fgHookProc,
+                    0,
+                    0,
+                    NativeMethods.WINEVENT_OUTOFCONTEXT);
+            }
+            catch { _fgHook = IntPtr.Zero; }
+        }
+
+        private void OnForegroundEvent(IntPtr hook, uint ev, IntPtr hwnd,
+            int idObject, int idChild, uint thread, uint time)
+        {
+            if (ev != NativeMethods.EVENT_SYSTEM_FOREGROUND || hwnd == IntPtr.Zero) return;
+            _fgCandidate = hwnd;
+            if (_fgSettleTimer == null) return;
+            // Restart: only the window that is still in front 280 ms later counts as "used".
+            _fgSettleTimer.Stop();
+            _fgSettleTimer.Start();
+        }
+
+        private void OnForegroundSettled(object sender, EventArgs e)
+        {
+            if (_fgSettleTimer != null) _fgSettleTimer.Stop();
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg != _fgCandidate) return;
+            NoteForegroundApp();
+        }
+
+        /// <summary>
+        /// Records the app of the current foreground window if it is a real application.
+        /// Safe to call at any time; duplicates only move the app to the front of the list.
+        /// </summary>
+        public void NoteForegroundApp()
+        {
+            try
+            {
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return;
+
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                if (pid == 0 || pid == SelfPid) return;
+
+                StringBuilder sb = new StringBuilder(128);
+                NativeMethods.GetClassName(fg, sb, sb.Capacity);
+                string cls = sb.ToString();
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "ForegroundStaging")
+                {
+                    return;
+                }
+                if (IsShellOverlayProcess(pid)) return;
+
+                // Minimised windows sit off-screen; they cannot really be in use.
+                NativeMethods.RECT rc;
+                if (NativeMethods.GetWindowRect(fg, out rc) && rc.Left <= -20000) return;
+
+                pid = ResolveHostedAppPid(fg, pid, cls);
+                _lastWindowByPid[pid] = fg;
+                NoteAppUsed(pid);
+            }
+            catch { }
         }
 
         /// <summary>
@@ -2086,6 +2199,88 @@ namespace MacOSTahoe
         }
 
         /// <summary>
+        /// Top-level windows of one process, in z-order, using the same inclusion rules as
+        /// Alt+Tab. Used by Alt+` (Cmd+` on macOS) to cycle windows of the current app.
+        /// </summary>
+        public List<IntPtr> GetAppWindows(uint pid)
+        {
+            List<IntPtr> list = new List<IntPtr>();
+            if (pid == 0) return list;
+
+            NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+            {
+                if (!NativeMethods.IsWindowVisible(hWnd)) return true;
+
+                int cloaked = 0;
+                NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
+                if (cloaked != 0) return true;
+
+                uint wpid;
+                NativeMethods.GetWindowThreadProcessId(hWnd, out wpid);
+                if (wpid != pid) return true;
+
+                int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+                bool toolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+                bool ownedWindow = NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero;
+                if ((toolWindow || ownedWindow) && !NativeMethods.CoversWholeMonitor(hWnd)) return true;
+
+                StringBuilder sbClass = new StringBuilder(128);
+                NativeMethods.GetClassName(hWnd, sbClass, sbClass.Capacity);
+                string cls = sbClass.ToString();
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "Windows.UI.Core.CoreWindow" ||
+                    cls == "ApplicationFrameWindow" || cls == "CEF-OSC-WIDGET")
+                    return true;
+
+                list.Add(hWnd);
+                return true;
+            }, IntPtr.Zero);
+
+            return list;
+        }
+
+        /// <summary>
+        /// Cmd+` / Cmd+Shift+` equivalent: bring the next (or previous) window of the *current*
+        /// application to the front. Different from Alt+Tab, which switches between apps.
+        /// </summary>
+        public void CycleWindowsOfCurrentApp(bool backward)
+        {
+            try
+            {
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return;
+
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                if (pid == 0 || pid == SelfPid) return;
+
+                StringBuilder sbClass = new StringBuilder(128);
+                NativeMethods.GetClassName(fg, sbClass, sbClass.Capacity);
+                string cls = sbClass.ToString();
+                // UWP frames and browser overlay surfaces do not expose sibling top-level
+                // windows; there is nothing to cycle there.
+                if (cls == "ApplicationFrameWindow" || cls == "Windows.UI.Core.CoreWindow" ||
+                    cls == "CEF-OSC-WIDGET")
+                    return;
+
+                List<IntPtr> wins = GetAppWindows(pid);
+                if (wins.Count < 2) return;
+
+                int idx = wins.IndexOf(fg);
+                int target;
+                if (idx < 0) target = backward ? wins.Count - 1 : 0;
+                else if (backward) target = (idx - 1 + wins.Count) % wins.Count;
+                else target = (idx + 1) % wins.Count;
+
+                IntPtr hwnd = wins[target];
+                RevealWindowForActivation(hwnd);
+                NativeMethods.ForceForegroundWindow(hwnd);
+                NoteAppUsed(pid);
+            }
+            catch { }
+        }
+
+        /// <summary>
         /// Makes a window visible before it is activated: switches to its space when needed.
         /// Alt+Tab must be able to reach applications that live on another space.
         /// </summary>
@@ -2313,9 +2508,11 @@ namespace MacOSTahoe
                     if (DesktopWidgets != null && DesktopWidgets.IsVisible) DesktopWidgets.Hide();
                 }
                 catch { }
+                StartFullscreenEdgeTimer();
             }
             else
             {
+                StopFullscreenEdgeTimer();
                 _fullscreenUiHidden = false;
                 try
                 {
@@ -2325,6 +2522,73 @@ namespace MacOSTahoe
                 catch { }
                 ApplyModuleVisibility();
             }
+        }
+
+        // ------------------------------------------------- fullscreen edge reveal
+        /// <summary>
+        /// A fullscreen app hides the menu bar and the Dock, but macOS brings them back when the
+        /// pointer rests against the top or bottom edge of the screen. A 120 ms poll is enough
+        /// for an edge and far cheaper than a frame-based timer.
+        /// </summary>
+        private void StartFullscreenEdgeTimer()
+        {
+            if (_fsEdgeTimer != null) return;
+            try
+            {
+                Dispatcher ui = Application.Current != null ? Application.Current.Dispatcher : Dispatcher.CurrentDispatcher;
+                _fsEdgeTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Background, OnFullscreenEdgeTick, ui);
+            }
+            catch { _fsEdgeTimer = null; }
+        }
+
+        private void StopFullscreenEdgeTimer()
+        {
+            if (_fsEdgeTimer != null)
+            {
+                _fsEdgeTimer.Stop();
+                _fsEdgeTimer = null;
+            }
+            SetFullscreenEdgeReveal(false, false);
+        }
+
+        private void SetFullscreenEdgeReveal(bool bar, bool dock)
+        {
+            if (bar != _fsBarRevealed)
+            {
+                _fsBarRevealed = bar;
+                try { if (TopBar != null) TopBar.SetFullscreenEdgeRevealed(bar); }
+                catch { }
+            }
+            if (dock != _fsDockRevealed)
+            {
+                _fsDockRevealed = dock;
+                try { if (Dock != null) Dock.SetFullscreenEdgeRevealed(dock); }
+                catch { }
+            }
+        }
+
+        private void OnFullscreenEdgeTick(object sender, EventArgs e)
+        {
+            if (!_fullscreenUiHidden)
+            {
+                StopFullscreenEdgeTimer();
+                return;
+            }
+
+            NativeMethods.POINT pt;
+            if (!NativeMethods.GetCursorPos(out pt)) return;
+            int screenH = NativeMethods.GetSystemMetrics(1);
+            if (screenH <= 0) return;
+
+            // Once shown, stay shown while the pointer is anywhere near that edge, so moving
+            // from the very edge onto a menu item does not make the bar disappear.
+            bool wantBar = _fsBarRevealed ? (pt.Y <= 60) : (pt.Y <= 1);
+            bool wantDock = _fsDockRevealed ? (pt.Y >= screenH - 190) : (pt.Y >= screenH - 1);
+
+            // The Alt+Tab panel is a separate window; do not fight it for the edges.
+            if (AppSwitcher != null && AppSwitcher.IsVisible) { wantBar = false; wantDock = false; }
+
+            SetFullscreenEdgeReveal(wantBar, wantDock);
         }
 
         public bool IsFullscreenUiHidden
@@ -2689,32 +2953,6 @@ namespace MacOSTahoe
         /// Records the app the user is looking at, so Alt+Tab can order and preselect apps by
         /// real usage instead of guessing from the window z-order.
         /// </summary>
-        public void NoteForegroundApp()
-        {
-            try
-            {
-                IntPtr fg = NativeMethods.GetForegroundWindow();
-                if (fg == IntPtr.Zero) return;
-
-                uint pid;
-                NativeMethods.GetWindowThreadProcessId(fg, out pid);
-                if (pid == 0 || pid == SelfPid) return;
-
-                StringBuilder sb = new StringBuilder(128);
-                NativeMethods.GetClassName(fg, sb, sb.Capacity);
-                string cls = sb.ToString();
-                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
-                    cls == "Shell_SecondaryTrayWnd" || cls == "ForegroundStaging")
-                {
-                    return;
-                }
-                if (IsShellOverlayProcess(pid)) return;
-
-                NoteAppUsed(pid);
-            }
-            catch { }
-        }
-
         public void NoteAppUsed(uint pid)
         {
             if (pid == 0) return;
@@ -2836,6 +3074,13 @@ namespace MacOSTahoe
                     {
                         score += 1;
                     }
+
+                    // Tie-break inside the same score band in favour of the window the user
+                    // last worked in: Alt+Tab should reopen that one, not whichever window of
+                    // the process happens to be first in z-order.
+                    IntPtr lastForPid;
+                    bool isLastWindow = _lastWindowByPid.TryGetValue(pid, out lastForPid) && lastForPid == hWnd;
+                    score = score * 2 + (isLastWindow ? 0 : 1);
 
                     OpenWindowEntry entry = new OpenWindowEntry
                     {

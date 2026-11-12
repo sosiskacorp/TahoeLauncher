@@ -330,6 +330,22 @@ namespace MacOSTahoe
                             }
                         }
 
+                        // Hotkey: Alt + Win + D -> toggle Dock auto-hide (macOS Option+Cmd+D)
+                        if (vkCode == 0x44) // 'D'
+                        {
+                            bool isAltDown = ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
+                            bool isWinDown = _winKeyDown || ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0);
+                            if (isAltDown && isWinDown)
+                            {
+                                _otherKeyWhileWin = true;
+                                Dispatcher.BeginInvoke(new Action(delegate
+                                {
+                                    ShellController.Instance.ToggleDockAutoHide();
+                                }));
+                                return true;
+                            }
+                        }
+
                         // Hotkey: Alt + Tab -> macOS Command+Tab App Switcher HUD
                         if (vkCode == 0x09)
                         {
@@ -346,15 +362,19 @@ namespace MacOSTahoe
                             }
                         }
 
-                        // Hotkey: Alt + ~ (Tilde/Ё) -> step backwards in App Switcher HUD
+                        // Hotkey: Alt + ` (Ё) -> cycle the windows of the current app.
+                        // While the Cmd+Tab panel is open the same key steps backwards,
+                        // exactly like macOS.
                         if (vkCode == 0xC0)
                         {
                             bool isAltDown = ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
                             if (isAltDown)
                             {
+                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
                                 Dispatcher.BeginInvoke(new Action(delegate
                                 {
-                                    ShellController.Instance.ShowAppSwitcher(true);
+                                    if (AppSwitcherWindow.Active) ShellController.Instance.ShowAppSwitcher(true);
+                                    else ShellController.Instance.CycleWindowsOfCurrentApp(isShiftDown);
                                 }));
                                 return true;
                             }
@@ -584,6 +604,28 @@ namespace MacOSTahoe
             {
                 if (!IsVisible) Show();
                 EnforceWorkArea();
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Reveals or hides the menu bar while a fullscreen app is in front. macOS does this
+        /// when the pointer touches the top edge; the bar stays "suspended" either way, so the
+        /// fullscreen poll keeps ownership of the state.
+        /// </summary>
+        public void SetFullscreenEdgeRevealed(bool revealed)
+        {
+            if (!_suspendedForFullscreen) return;
+            try
+            {
+                if (revealed)
+                {
+                    if (!IsVisible) Show();
+                }
+                else
+                {
+                    if (IsVisible) Hide();
+                }
             }
             catch { }
         }
@@ -1244,7 +1286,6 @@ namespace MacOSTahoe
         {
             if (ShellController.Instance != null)
             {
-                ShellController.Instance.NoteForegroundApp();
                 ShellController.Instance.SyncFullscreenUi();
             }
 

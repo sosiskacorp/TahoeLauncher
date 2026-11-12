@@ -50,6 +50,7 @@ namespace MacOSTahoe
         private DispatcherTimer _hoverPollTimer;
         private bool _fullscreenHidden;
         private bool _screenshotUiActive;
+        private bool _edgeRevealedInFullscreen;
 
         public void EnsureRenderingActive()
         {
@@ -198,8 +199,33 @@ namespace MacOSTahoe
             }
             else
             {
+                _edgeRevealedInFullscreen = false;
                 if (!IsVisible) Show();
                 EnsureRenderingActive();
+            }
+        }
+
+        /// <summary>
+        /// Shows the dock while a fullscreen app owns the screen (cursor at the bottom edge),
+        /// without leaving the fullscreen state: the next SyncFullscreenUi must still treat the
+        /// dock as hidden unless the pointer comes back.
+        /// </summary>
+        public void SetFullscreenEdgeRevealed(bool revealed)
+        {
+            if (!_fullscreenHidden || _edgeRevealedInFullscreen == revealed) return;
+            _edgeRevealedInFullscreen = revealed;
+            if (revealed)
+            {
+                _currentSlideY = 0.0;
+                if (_dockSlideTransform != null) _dockSlideTransform.Y = 0.0;
+                if (!IsVisible) Show();
+                EnsureRenderingActive();
+            }
+            else
+            {
+                _dockRevealedByMouse = false;
+                if (IsVisible) Hide();
+                StopRendering();
             }
         }
 
@@ -698,7 +724,8 @@ namespace MacOSTahoe
             bool popupOpen = (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen);
 
             if (screenshotUi ||
-                (ShellController.Instance.DockAutoHide && _activeWindowIsMaximized && !_dockRevealedByMouse && !popupOpen))
+                (ShellController.Instance.DockAutoHide && _activeWindowIsMaximized && !_dockRevealedByMouse && !popupOpen &&
+                 !_edgeRevealedInFullscreen))
             {
                 _targetSlideY = baseSize + 38.0;
             }
