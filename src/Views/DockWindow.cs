@@ -245,6 +245,26 @@ namespace MacOSTahoe
             }
             if (screenshotUi) return;
 
+            // Fast path for the "hide in fullscreen" rule: check the active window without
+            // waiting for the 1.5 s scan (which enumerates every top-level window). Without
+            // this the dock lingered for over a second after a window was maximised.
+            IntPtr fgNow = NativeMethods.GetForegroundWindow();
+            if (fgNow != IntPtr.Zero)
+            {
+                uint fgNowPid;
+                NativeMethods.GetWindowThreadProcessId(fgNow, out fgNowPid);
+                if (fgNowPid != 0 && fgNowPid != _selfPid && !ShellController.IsShellOverlayProcess(fgNowPid))
+                {
+                    bool maximizedNow = NativeMethods.IsZoomed(fgNow) ||
+                                        NativeMethods.CoversMonitorWorkArea(fgNow);
+                    if (maximizedNow != _activeWindowIsMaximized)
+                    {
+                        _activeWindowIsMaximized = maximizedNow;
+                        EnsureRenderingActive();
+                    }
+                }
+            }
+
             NativeMethods.POINT pt;
             if (!NativeMethods.GetCursorPos(out pt)) return;
 
@@ -901,14 +921,22 @@ namespace MacOSTahoe
 
                     bool unusable = (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" ||
                                      c == "Shell_SecondaryTrayWnd") ||
-                                    (fgPid != 0 && ShellController.IsShellOverlayProcess(fgPid));
+                                    (fgPid != 0 && (fgPid == selfPid || ShellController.IsShellOverlayProcess(fgPid)));
 
                     // Keep the previous verdict for shell surfaces (Start, Search, the snipping
                     // overlay): otherwise the dock pops up over a maximized window and vanishes
                     // again as soon as the overlay closes.
-                    fgMaximized = unusable ? _activeWindowIsMaximized : NativeMethods.IsZoomed(fg);
+                    fgMaximized = unusable ? _activeWindowIsMaximized
+                        : (NativeMethods.IsZoomed(fg) || NativeMethods.CoversMonitorWorkArea(fg));
                 }
-                _activeWindowIsMaximized = fgMaximized;
+                if (fgMaximized != _activeWindowIsMaximized)
+                {
+                    _activeWindowIsMaximized = fgMaximized;
+                    // The slide animation only runs while a render frame is scheduled. Without
+                    // this the dock stayed on screen after a window became maximised while the
+                    // pointer was elsewhere (no mouse move, no hover poll change).
+                    EnsureRenderingActive();
+                }
 
                 NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
                 {

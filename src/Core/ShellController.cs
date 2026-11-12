@@ -118,6 +118,8 @@ namespace MacOSTahoe
         private DispatcherTimer _fsEdgeTimer;
         private bool _fsBarRevealed;
         private bool _fsDockRevealed;
+        private bool _fsBarArmed;
+        private bool _fsDockArmed;
 
         public List<DockAppItem> DockItems = new List<DockAppItem>();
         public List<AppCatalogEntry> InstalledApps = new List<AppCatalogEntry>();
@@ -1371,7 +1373,28 @@ namespace MacOSTahoe
             int idObject, int idChild, uint thread, uint time)
         {
             if (ev != NativeMethods.EVENT_SYSTEM_FOREGROUND || hwnd == IntPtr.Zero) return;
+
+            // Keep the "last real app" pointer fresh: fullscreen detection falls back to it
+            // when one of the shell's own windows (menu bar, dock, HUD) holds the foreground.
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
+            if (pid != 0 && pid != SelfPid)
+            {
+                StringBuilder sb = new StringBuilder(96);
+                NativeMethods.GetClassName(hwnd, sb, sb.Capacity);
+                string cls = sb.ToString();
+                if (cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd" && cls != "CEF-OSC-WIDGET")
+                {
+                    LastExternalForegroundHwnd = hwnd;
+                }
+            }
+
             _fgCandidate = hwnd;
+            // React to fullscreen changes immediately instead of waiting for the 1 s poll:
+            // entering or leaving a fullscreen app must hide/show the chrome at once.
+            Dispatcher ui = Application.Current != null ? Application.Current.Dispatcher : null;
+            if (ui != null) ui.BeginInvoke(new Action(delegate { SyncFullscreenUi(); }));
+
             if (_fgSettleTimer == null) return;
             // Restart: only the window that is still in front 280 ms later counts as "used".
             _fgSettleTimer.Stop();
@@ -2535,6 +2558,17 @@ namespace MacOSTahoe
             if (_fsEdgeTimer != null) return;
             try
             {
+                // Arm an edge only if the pointer is not already parked on it. Otherwise a
+                // cursor left at the bottom of the screen before the app went fullscreen would
+                // reveal the dock immediately and it would look like the dock never hid.
+                NativeMethods.POINT pt = new NativeMethods.POINT();
+                int screenH = NativeMethods.GetSystemMetrics(1);
+                bool haveCursor = screenH > 0 && NativeMethods.GetCursorPos(out pt);
+                _fsBarArmed = haveCursor && pt.Y > 60;
+                _fsDockArmed = haveCursor && pt.Y < screenH - 190;
+                _fsBarRevealed = false;
+                _fsDockRevealed = false;
+
                 Dispatcher ui = Application.Current != null ? Application.Current.Dispatcher : Dispatcher.CurrentDispatcher;
                 _fsEdgeTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Background, OnFullscreenEdgeTick, ui);
             }
@@ -2549,6 +2583,8 @@ namespace MacOSTahoe
                 _fsEdgeTimer = null;
             }
             SetFullscreenEdgeReveal(false, false);
+            _fsBarArmed = false;
+            _fsDockArmed = false;
         }
 
         private void SetFullscreenEdgeReveal(bool bar, bool dock)
@@ -2580,10 +2616,14 @@ namespace MacOSTahoe
             int screenH = NativeMethods.GetSystemMetrics(1);
             if (screenH <= 0) return;
 
+            // Re-arm an edge once the pointer has left its zone, so the next approach works.
+            if (!_fsBarArmed && pt.Y > 60) _fsBarArmed = true;
+            if (!_fsDockArmed && pt.Y < screenH - 190) _fsDockArmed = true;
+
             // Once shown, stay shown while the pointer is anywhere near that edge, so moving
             // from the very edge onto a menu item does not make the bar disappear.
-            bool wantBar = _fsBarRevealed ? (pt.Y <= 60) : (pt.Y <= 1);
-            bool wantDock = _fsDockRevealed ? (pt.Y >= screenH - 190) : (pt.Y >= screenH - 1);
+            bool wantBar = _fsBarArmed && (_fsBarRevealed ? (pt.Y <= 60) : (pt.Y <= 1));
+            bool wantDock = _fsDockArmed && (_fsDockRevealed ? (pt.Y >= screenH - 190) : (pt.Y >= screenH - 1));
 
             // The Alt+Tab panel is a separate window; do not fight it for the edges.
             if (AppSwitcher != null && AppSwitcher.IsVisible) { wantBar = false; wantDock = false; }

@@ -714,6 +714,33 @@ namespace MacOSTahoe
             catch { return false; }
         }
 
+        /// <summary>
+        /// True when the window fills the monitor work area (a maximised window, or a custom
+        /// borderless window that was sized to the screen by the app itself, like several
+        /// Electron messengers). Used for the "dock hides in fullscreen" rule.
+        /// </summary>
+        public static bool CoversMonitorWorkArea(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return false;
+            try
+            {
+                RECT rc;
+                if (!GetWindowRect(hWnd, out rc)) return false;
+                if (rc.Right - rc.Left < 200 || rc.Bottom - rc.Top < 200) return false;
+
+                IntPtr mon = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+                if (mon == IntPtr.Zero) return false;
+                MONITORINFO mi = new MONITORINFO();
+                mi.cbSize = Marshal.SizeOf(mi);
+                if (!GetMonitorInfo(mon, ref mi)) return false;
+
+                // The title bar may sit a few pixels above the work area on maximised windows.
+                return rc.Left <= mi.rcWork.Left + 8 && rc.Top <= mi.rcWork.Top + 8 &&
+                       rc.Right >= mi.rcWork.Right - 8 && rc.Bottom >= mi.rcWork.Bottom - 8;
+            }
+            catch { return false; }
+        }
+
         public static bool IsNativeTaskbarVisible()
         {
             try
