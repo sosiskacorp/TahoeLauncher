@@ -3155,6 +3155,13 @@ namespace MacOSTahoe
             return result;
         }
 
+        // Rapid repeat clicks on the same dock icon (double-click habit) must not undo the
+        // previous click, and a slow-starting app must not be launched twice.
+        private IntPtr _dockLastClickHwnd = IntPtr.Zero;
+        private DateTime _dockLastClickAt = DateTime.MinValue;
+        private readonly Dictionary<string, DateTime> _dockLastLaunchAt =
+            new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
         public void LaunchOrFocusDockItem(DockAppItem item)
         {
             if (item == null || item.IsSeparator) return;
@@ -3191,9 +3198,21 @@ namespace MacOSTahoe
             {
                 item.ActiveHwnd = target;
                 IntPtr fg = NativeMethods.GetForegroundWindow();
+                // People double-click dock icons (habit from the Windows taskbar). A second
+                // click on the same icon within 700 ms must not undo the first one: previously
+                // it minimised the window that had just been brought forward, so the app
+                // disappeared and only the third click showed it again.
+                bool repeatClick = _dockLastClickHwnd == target &&
+                                   (DateTime.Now - _dockLastClickAt).TotalMilliseconds <= 700.0;
+                _dockLastClickHwnd = target;
+                _dockLastClickAt = DateTime.Now;
+
                 if (fg == target && !NativeMethods.IsIconic(target))
                 {
-                    NativeMethods.ShowWindow(target, NativeMethods.SW_SHOWMINIMIZED);
+                    if (!repeatClick)
+                    {
+                        NativeMethods.ShowWindow(target, NativeMethods.SW_SHOWMINIMIZED);
+                    }
                 }
                 else
                 {
@@ -3219,6 +3238,17 @@ namespace MacOSTahoe
                 }
             }
 
+            // Slow starters (Electron) take seconds to show a window; a repeated click must not
+            // start a second copy of the app.
+            string launchKey = item.Id ?? item.LaunchCommand;
+            DateTime lastLaunch;
+            if (!string.IsNullOrEmpty(launchKey) &&
+                _dockLastLaunchAt.TryGetValue(launchKey, out lastLaunch) &&
+                (DateTime.Now - lastLaunch).TotalSeconds < 4.0)
+            {
+                return;
+            }
+            if (!string.IsNullOrEmpty(launchKey)) _dockLastLaunchAt[launchKey] = DateTime.Now;
             RunProcess(item.LaunchCommand, item.LaunchArgs);
         }
 
