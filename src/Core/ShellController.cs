@@ -3182,16 +3182,24 @@ namespace MacOSTahoe
                 return;
             }
 
-            if (item.ActiveHwnd != IntPtr.Zero && NativeMethods.IsWindow(item.ActiveHwnd))
+            // Resolve the window at click time instead of trusting item.ActiveHwnd: the dock
+            // refreshes it every 1.5 s and only sees visible windows, so the cached handle can
+            // point at a window that is minimised, hidden on another space or already closed.
+            // That made the first click after such a change do nothing while the next worked.
+            IntPtr target = ResolveDockItemWindow(item);
+            if (target != IntPtr.Zero)
             {
+                item.ActiveHwnd = target;
                 IntPtr fg = NativeMethods.GetForegroundWindow();
-                if (fg == item.ActiveHwnd && !NativeMethods.IsIconic(item.ActiveHwnd))
+                if (fg == target && !NativeMethods.IsIconic(target))
                 {
-                    NativeMethods.ShowWindow(item.ActiveHwnd, NativeMethods.SW_SHOWMINIMIZED);
+                    NativeMethods.ShowWindow(target, NativeMethods.SW_SHOWMINIMIZED);
                 }
                 else
                 {
-                    NativeMethods.ForceForegroundWindow(item.ActiveHwnd);
+                    // Bring it back to this space if it lives on another one.
+                    RevealWindowForActivation(target);
+                    NativeMethods.ForceForegroundWindow(target);
                 }
                 return;
             }
@@ -3212,6 +3220,83 @@ namespace MacOSTahoe
             }
 
             RunProcess(item.LaunchCommand, item.LaunchArgs);
+        }
+
+        /// <summary>
+        /// Finds the window a dock icon should activate, right now. Prefers the cached handle
+        /// (the window the dock dot refers to), then any visible window of the app, then a
+        /// minimised one, then one hidden by the space manager — the caller reveals that one.
+        /// </summary>
+        public IntPtr ResolveDockItemWindow(DockAppItem item)
+        {
+            if (item == null) return IntPtr.Zero;
+
+            IntPtr cached = item.ActiveHwnd;
+            if (cached != IntPtr.Zero && NativeMethods.IsWindow(cached) &&
+                (NativeMethods.IsWindowVisible(cached) || NativeMethods.IsIconic(cached)))
+            {
+                return cached;
+            }
+
+            string[] names = item.ProcessNames;
+            if (names == null || names.Length == 0) return IntPtr.Zero;
+
+            IntPtr visible = IntPtr.Zero;
+            IntPtr iconic = IntPtr.Zero;
+            IntPtr hidden = IntPtr.Zero;
+            int selfPid = (int)SelfPid;
+
+            try
+            {
+                NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+                {
+                    if (!NativeMethods.IsWindow(hWnd)) return true;
+                    if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true; // owned popup
+
+                    uint pid;
+                    NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
+                    if (pid == 0 || (int)pid == selfPid) return true;
+
+                    string pn = NativeMethods.GetProcessNameSafe(pid);
+                    if (string.IsNullOrEmpty(pn)) return true;
+
+                    bool match = false;
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        if (string.Equals(pn, names[i], StringComparison.OrdinalIgnoreCase)) { match = true; break; }
+                    }
+                    if (!match) return true;
+
+                    StringBuilder cls = new StringBuilder(96);
+                    NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
+                    string c = cls.ToString();
+                    // Desktop, taskbar and shell surfaces are not app windows.
+                    if (IsSpaceManagedClass(c)) return true;
+
+                    int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+                    if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0 &&
+                        !NativeMethods.CoversWholeMonitor(hWnd)) return true;
+
+                    if (NativeMethods.IsIconic(hWnd))
+                    {
+                        if (iconic == IntPtr.Zero) iconic = hWnd;
+                    }
+                    else if (NativeMethods.IsWindowVisible(hWnd))
+                    {
+                        if (visible == IntPtr.Zero) visible = hWnd;
+                    }
+                    else if (hidden == IntPtr.Zero)
+                    {
+                        hidden = hWnd;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+
+            if (visible != IntPtr.Zero) return visible;
+            if (iconic != IntPtr.Zero) return iconic;
+            return hidden;
         }
 
         public static void RunProcess(string cmd, string args)

@@ -51,6 +51,7 @@ namespace MacOSTahoe
         private bool _fullscreenHidden;
         private bool _screenshotUiActive;
         private bool _edgeRevealedInFullscreen;
+        private int _edgeHits;
 
         public void EnsureRenderingActive()
         {
@@ -176,7 +177,7 @@ namespace MacOSTahoe
             // hit-testable background, so MouseEnter/MouseMove never fire and the dock could
             // stay hidden until the shell restarted.
             _hoverPollTimer = new DispatcherTimer();
-            _hoverPollTimer.Interval = TimeSpan.FromMilliseconds(150);
+            _hoverPollTimer.Interval = TimeSpan.FromMilliseconds(40);
             _hoverPollTimer.Tick += OnHoverPollTick;
             _hoverPollTimer.Start();
         }
@@ -297,16 +298,33 @@ namespace MacOSTahoe
             bool atBottomEdge = cursorY >= screenH - 8.0;
             if (atBottomEdge && withinRow)
             {
-                if (!_dockRevealedByMouse || _targetSlideY > 0.0)
+                if (_edgeHits < 3) _edgeHits++;
+                if (_edgeHits >= 2 && (!_dockRevealedByMouse || _targetSlideY > 0.0))
                 {
+                    bool wasHidden = _targetSlideY > 0.0 || _currentSlideY > 0.5;
                     _dockRevealedByMouse = true;
+                    // Snap instead of animating when the dock was parked off-screen: the shelf
+                    // must already be in place when the pointer arrives on an icon, otherwise
+                    // the button press lands on empty window space and is lost.
+                    if (wasHidden)
+                    {
+                        _targetSlideY = 0.0;
+                        _currentSlideY = 0.0;
+                        if (_dockSlideTransform != null) _dockSlideTransform.Y = 0.0;
+                    }
                     EnsureRenderingActive();
                 }
             }
-            else if (_dockRevealedByMouse && !(withinRow && cursorY >= screenH - (BaseIconSize + 70.0)))
+            else
             {
-                _dockRevealedByMouse = false;
-                EnsureRenderingActive();
+                // Requiring two polls at the edge keeps a fast pass over the bottom of the
+                // screen from flashing the dock up.
+                _edgeHits = 0;
+                if (_dockRevealedByMouse && !(withinRow && cursorY >= screenH - (BaseIconSize + 70.0)))
+                {
+                    _dockRevealedByMouse = false;
+                    EnsureRenderingActive();
+                }
             }
         }
 
