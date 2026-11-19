@@ -200,12 +200,12 @@ namespace MacOSTahoe
 
         private double BaseIconSize
         {
-            get { return ShellController.Instance != null ? ShellController.Instance.Config.DockIconSize : 50.0; }
+            get { return (ShellController.Instance != null && ShellController.Instance.Config != null) ? ShellController.Instance.Config.DockIconSize : 50.0; }
         }
 
         private double MaxIconZoom
         {
-            get { return ShellController.Instance != null ? ShellController.Instance.Config.DockZoomRange : 26.0; }
+            get { return (ShellController.Instance != null && ShellController.Instance.Config != null) ? ShellController.Instance.Config.DockZoomRange : 26.0; }
         }
 
         public DockWindow()
@@ -584,6 +584,11 @@ namespace MacOSTahoe
             Content = _outerRoot;
         }
 
+        public void ApplyThemeVisuals()
+        {
+            ApplyDockThemeVisuals();
+        }
+
         private void ApplyDockThemeVisuals()
         {
             if (_glassShelf != null)
@@ -679,7 +684,7 @@ namespace MacOSTahoe
             Image img = new Image();
             img.Source = (item.CustomImageSource != null)
                 ? item.CustomImageSource
-                : ShellController.Instance.GetIcon(item.IconFile);
+                : (ShellController.Instance != null ? ShellController.Instance.GetIcon(item.IconFile) : null);
             img.Stretch = Stretch.Uniform;
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             img.Effect = _iconShadowEffect;
@@ -1677,24 +1682,25 @@ namespace MacOSTahoe
             // Smoothly gliding & fading tooltip bubble with downward pointer
             if (hoveredClosest != null && hoveredClosest.RootContainer != null && dockActiveHover && !popupOpen)
             {
+                if (_tooltipContainer.Visibility != Visibility.Visible)
+                {
+                    _tooltipContainer.Visibility = Visibility.Visible;
+                }
+
                 string tipTitle = hoveredClosest.Name ?? "";
                 if (!string.Equals(_lastTooltipText, tipTitle, StringComparison.Ordinal))
                 {
                     _lastTooltipText = tipTitle;
                     _tooltipText.Text = tipTitle;
                     _tooltipContainer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    _tooltipContainer.UpdateLayout();
                 }
                 else if (_tooltipContainer.DesiredSize.Width <= 0)
                 {
                     _tooltipContainer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 }
 
-                if (_tooltipContainer.Visibility != Visibility.Visible)
-                {
-                    _tooltipContainer.Visibility = Visibility.Visible;
-                }
-
-                double tipW = _tooltipContainer.DesiredSize.Width > 0 ? _tooltipContainer.DesiredSize.Width : _tooltipContainer.ActualWidth;
+                double tipW = _tooltipContainer.ActualWidth > 0 ? _tooltipContainer.ActualWidth : _tooltipContainer.DesiredSize.Width;
                 double iconW = hoveredClosest.RootContainer.ActualWidth > 0 ? hoveredClosest.RootContainer.ActualWidth : hoveredClosest.CurrentSize;
                 Point centerPt = hoveredClosest.RootContainer.TranslatePoint(new Point(iconW / 2.0, 0), _outerRoot);
 
@@ -1729,8 +1735,8 @@ namespace MacOSTahoe
                 _tooltipTransform.X = _tooltipCurrentX;
                 _tooltipTransform.Y = _tooltipCurrentY;
 
-                // Keep pointer aimed at the hovered icon even if bubble is near edge
-                double pointerShift = centerPt.X - (_tooltipCurrentX + tipW / 2.0);
+                // Keep pointer aimed at the hovered icon when bubble is clamped near screen edge
+                double pointerShift = desiredLeft - clampedLeft;
                 double maxPointerShift = Math.Max(0.0, (tipW / 2.0) - 14.0);
                 if (pointerShift < -maxPointerShift) pointerShift = -maxPointerShift;
                 else if (pointerShift > maxPointerShift) pointerShift = maxPointerShift;
@@ -1760,7 +1766,7 @@ namespace MacOSTahoe
             }
 
             // Idle check: if mouse is outside dock and all springs/bounces/tooltips settled, STOP rendering loop for 0% idle CPU
-            bool anyActive = dockActiveHover || _dockRevealedByMouse || (Math.Abs(_currentSlideY - _targetSlideY) > 0.4);
+            bool anyActive = dockActiveHover || (Math.Abs(_currentSlideY - _targetSlideY) > 0.4);
             bool anyItemMoving = anyBounceActive || (_tooltipOpacity > 0.01);
             if (!anyItemMoving)
             {

@@ -1079,7 +1079,7 @@ namespace MacOSTahoe
             _networkIconHost = new Border { VerticalAlignment = VerticalAlignment.Center };
             _networkBtn = CreateBarButton(_networkIconHost, delegate(object s, MouseButtonEventArgs e)
             {
-                ShellController.Instance.ToggleNetworkMenu();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleNetworkMenu();
             });
             _networkBtn.ToolTip = "Сеть и Интернет";
             UpdateNetworkIcon();
@@ -1088,7 +1088,7 @@ namespace MacOSTahoe
             _soundIconHost = new Border { VerticalAlignment = VerticalAlignment.Center };
             _soundBtn = CreateBarButton(_soundIconHost, delegate(object s, MouseButtonEventArgs e)
             {
-                ShellController.Instance.ToggleSoundMenu();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleSoundMenu();
             });
             _soundBtn.ToolTip = "Звук и аудиоустройства (колёсико — громкость)";
             _soundBtn.MouseWheel += delegate(object s, MouseWheelEventArgs e)
@@ -1107,7 +1107,7 @@ namespace MacOSTahoe
             Border bgTasksBtn = CreateBarButton(LiquidGlassTheme.CreateSfIcon("chevron-up", 14.0, Brushes.White),
                 delegate(object s, MouseButtonEventArgs e)
                 {
-                    ShellController.Instance.ToggleBackgroundTasks();
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleBackgroundTasks();
                 });
             bgTasksBtn.ToolTip = "Фоновые задачи и трей (Win+B)";
             rightStack.Children.Add(bgTasksBtn);
@@ -1115,7 +1115,7 @@ namespace MacOSTahoe
             Border searchBtn = CreateBarButton(LiquidGlassTheme.CreateSfIcon("search", 14.0, Brushes.White),
                 delegate(object s, MouseButtonEventArgs e)
                 {
-                    ShellController.Instance.ToggleSpotlight();
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleSpotlight();
                 });
             searchBtn.ToolTip = "Быстрый поиск (Alt+Пробел)";
             rightStack.Children.Add(searchBtn);
@@ -1123,7 +1123,7 @@ namespace MacOSTahoe
             Border ccBtn = CreateBarButton(CreateControlCenterIcon(),
                 delegate(object s, MouseButtonEventArgs e)
                 {
-                    ShellController.Instance.ToggleControlCenter();
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleControlCenter();
                 });
             ccBtn.ToolTip = "Пункт управления";
             rightStack.Children.Add(ccBtn);
@@ -1136,7 +1136,7 @@ namespace MacOSTahoe
             _clockText.VerticalAlignment = VerticalAlignment.Center;
             Border clockBtn = CreateBarButton(_clockText, delegate(object s, MouseButtonEventArgs e)
             {
-                ShellController.Instance.ToggleCalendarPopup();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleCalendarPopup();
             });
             clockBtn.Padding = new Thickness(8, 3, 6, 3);
             clockBtn.ToolTip = "Календарь";
@@ -1572,22 +1572,24 @@ namespace MacOSTahoe
 
         private List<FrameworkElement> BuildActiveAppMenuItems()
         {
-            string app = ShellController.Instance.ActiveAppName;
+            string app = (ShellController.Instance != null && !string.IsNullOrEmpty(ShellController.Instance.ActiveAppName))
+                ? ShellController.Instance.ActiveAppName
+                : "Рабочий стол";
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
-            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
+            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings(); }, "settings"));
+            list.Add(CreateDropdownItem("О системе", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.ShowAboutSystem(); }, "info"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Свернуть «" + app + "»", "", delegate()
             {
-                IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
+                IntPtr h = ShellController.Instance != null ? ShellController.Instance.LastExternalForegroundHwnd : IntPtr.Zero;
                 if (h != IntPtr.Zero) NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINIMIZED);
             }, "minimize"));
-            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { ShellController.Instance.ToggleLaunchpad(); }, "apps"));
-            list.Add(CreateDropdownItem("Обзор окон", "", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
+            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleLaunchpad(); }, "apps"));
+            list.Add(CreateDropdownItem("Обзор окон", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Закрыть «" + app + "»", "Alt+F4", delegate()
             {
-                IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
+                IntPtr h = ShellController.Instance != null ? ShellController.Instance.LastExternalForegroundHwnd : IntPtr.Zero;
                 if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
             }, "close"));
             return list;
@@ -1646,30 +1648,34 @@ namespace MacOSTahoe
 
         private List<FrameworkElement> BuildViewMenuItems()
         {
+            bool isDark = LiquidGlassTheme.IsDarkMode;
+            bool showWidgets = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowDesktopWidgets;
+            bool dockAutoHide = ShellController.Instance != null && ShellController.Instance.DockAutoHide;
+
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { ShellController.Instance.ToggleLaunchpad(); }, "apps"));
-            list.Add(CreateDropdownItem("Быстрый поиск", "Alt+Пробел", delegate() { ShellController.Instance.ToggleSpotlight(); }, "search"));
-            list.Add(CreateDropdownItem("Обзор активных окон", "", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
+            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleLaunchpad(); }, "apps"));
+            list.Add(CreateDropdownItem("Быстрый поиск", "Alt+Пробел", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleSpotlight(); }, "search"));
+            list.Add(CreateDropdownItem("Обзор активных окон", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem(
-                ShellController.Instance.IsDarkMode ? "Переключить на Светлую тему" : "Переключить на Тёмную тему",
+                isDark ? "Переключить на Светлую тему" : "Переключить на Тёмную тему",
                 "",
-                delegate() { ShellController.Instance.ToggleDarkMode(); },
-                ShellController.Instance.IsDarkMode ? "sun" : "moon"));
+                delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDarkMode(); },
+                isDark ? "sun" : "moon"));
             list.Add(CreateDropdownItem(
-                ShellController.Instance.Config.ShowDesktopWidgets ? "Скрыть виджеты рабочего стола" : "Показать виджеты рабочего стола",
+                showWidgets ? "Скрыть виджеты рабочего стола" : "Показать виджеты рабочего стола",
                 "",
-                delegate() { ShellController.Instance.ToggleDesktopWidgets(); }, "widgets"));
+                delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopWidgets(); }, "widgets"));
             list.Add(CreateDropdownItem(
                 NativeMethods.AreDesktopIconsVisible() ? "Скрыть значки рабочего стола" : "Показать значки рабочего стола",
                 "",
                 delegate() { NativeMethods.ToggleDesktopIcons(); }, "eye"));
             list.Add(CreateDropdownItem(
-                ShellController.Instance.DockAutoHide ? "Закрепить Dock (всегда виден)" : "Скрывать Dock в полноэкранных окнах",
+                dockAutoHide ? "Закрепить Dock (всегда виден)" : "Скрывать Dock в полноэкранных окнах",
                 "",
-                delegate() { ShellController.Instance.ToggleDockAutoHide(); }, "dock"));
+                delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDockAutoHide(); }, "dock"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
+            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings(); }, "settings"));
             return list;
         }
 
@@ -1982,7 +1988,7 @@ namespace MacOSTahoe
             }
             UpdateSpaceIndicator();
 
-            if (!_suspendedForFullscreen && _appBarRegistered && ShellController.Instance.Config.ShowTopBar && SystemParameters.WorkArea.Top < 26)
+            if (!_suspendedForFullscreen && _appBarRegistered && ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBar && SystemParameters.WorkArea.Top < 26)
             {
                 EnforceWorkArea();
             }
@@ -2015,9 +2021,12 @@ namespace MacOSTahoe
                     string clsName = fgCls.ToString();
                     if (clsName != "Shell_TrayWnd" && clsName != "Shell_SecondaryTrayWnd" && clsName != "CEF-OSC-WIDGET")
                     {
-                        ShellController.Instance.LastExternalForegroundHwnd = fg;
                         string appName = ResolveFriendlyAppName(fg, pid);
-                        ShellController.Instance.ActiveAppName = appName;
+                        if (ShellController.Instance != null)
+                        {
+                            ShellController.Instance.LastExternalForegroundHwnd = fg;
+                            ShellController.Instance.ActiveAppName = appName;
+                        }
                         _activeAppText.Text = appName;
                     }
                 }

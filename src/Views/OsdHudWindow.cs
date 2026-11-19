@@ -30,6 +30,7 @@ namespace MacOSTahoe
         private DispatcherTimer _holdTimer;
         private int _showGeneration = 0;
         private bool _isHiding = false;
+        private string _lastIconName = "info";
 
         public OsdHudWindow()
         {
@@ -187,16 +188,30 @@ namespace MacOSTahoe
             Content = _outerRoot;
         }
 
-        private void ApplyThemeVisuals()
+        public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
             _capsuleBorder.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
             _capsuleBorder.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
             _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
             _iconBadge.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+            if (!string.IsNullOrEmpty(_lastIconName))
+            {
+                _iconBadge.Child = LiquidGlassTheme.CreateSfIcon(_lastIconName, 18.0, LiquidGlassTheme.PrimaryTextBrush);
+            }
             _titleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _levelTrack.Background = dark ? _trackBrushDark : _trackBrushLight;
             _levelFill.Background = dark ? _fillBrushDark : LiquidGlassTheme.CreateAccentGradientBrush();
+        }
+
+        public void RefreshState()
+        {
+            ApplyThemeVisuals();
+        }
+
+        public void ShowAnimated()
+        {
+            ShowOsd("volume", "Громкость", 0.75);
         }
 
         public void ShowOsd(string sfIconName, string title, double level01 = -1.0)
@@ -211,10 +226,9 @@ namespace MacOSTahoe
                 _holdTimer.Start();
             }
 
-            ApplyThemeVisuals();
-
             string safeIcon = string.IsNullOrEmpty(sfIconName) ? "info" : sfIconName;
-            _iconBadge.Child = LiquidGlassTheme.CreateSfIcon(safeIcon, 18.0, LiquidGlassTheme.PrimaryTextBrush);
+            _lastIconName = safeIcon;
+            ApplyThemeVisuals();
             _titleText.Text = title ?? "";
 
             if (level01 >= 0.0)

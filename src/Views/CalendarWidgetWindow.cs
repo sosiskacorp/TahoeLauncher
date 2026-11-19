@@ -280,6 +280,11 @@ namespace MacOSTahoe
             calInner.Children.Add(_calGrid);
 
             _calCard.Child = calInner;
+            _calCard.MouseWheel += delegate(object s, MouseWheelEventArgs e)
+            {
+                e.Handled = true;
+                NavigateMonth(e.Delta > 0 ? -1 : 1);
+            };
             root.Children.Add(_calCard);
 
             _cardInner.Children.Add(root);
@@ -326,7 +331,25 @@ namespace MacOSTahoe
             return raw;
         }
 
-        private void ApplyThemeVisuals()
+        public DateTime DisplayedMonth
+        {
+            get { return _displayedMonth; }
+        }
+
+        public void NavigateMonth(int deltaMonths)
+        {
+            _displayedMonth = _displayedMonth.AddMonths(deltaMonths);
+            RebuildCalendarGrid();
+        }
+
+        public void GoToToday()
+        {
+            DateTime t = DateTime.Today;
+            _displayedMonth = new DateTime(t.Year, t.Month, 1);
+            RebuildCalendarGrid();
+        }
+
+        public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
             _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
@@ -349,6 +372,8 @@ namespace MacOSTahoe
             _nextBtn.Child = LiquidGlassTheme.CreateSfIcon("chevron-right", 12.0, LiquidGlassTheme.PrimaryTextBrush);
             _todayBtn.Background = navBg;
             _todayBtnText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+
+            RebuildCalendarGrid();
         }
 
         private void RebuildCalendarGrid()

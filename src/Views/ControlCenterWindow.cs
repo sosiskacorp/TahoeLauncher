@@ -23,6 +23,10 @@ namespace MacOSTahoe
         private static readonly Brush _coverBgLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
         private static readonly Brush _mediaChipHoverDark = FreezeBrush(Color.FromArgb(72, 255, 255, 255));
         private static readonly Brush _mediaChipHoverLight = FreezeBrush(Color.FromArgb(44, 18, 24, 38));
+        private static readonly Brush _pillSliderTrackDark = FreezeBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _pillSliderTrackLight = FreezeBrush(Color.FromArgb(46, 16, 22, 38));
+        private static readonly Brush _pillSliderRimDark = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _pillSliderRimLight = FreezeBrush(Color.FromArgb(52, 20, 26, 42));
 
         private Border _card;
         private Grid _cardInner;
@@ -80,10 +84,12 @@ namespace MacOSTahoe
         private DispatcherTimer _iconsRefreshTimer;
 
         // Liquid Glass pill sliders (Brightness + Master Volume)
+        private Border _brightnessPill;
         private Action<double> _setBrightnessVisual;
         private TextBlock _brightnessValueText;
         private bool _suppressBrightnessChange = false;
 
+        private Border _volumePill;
         private Action<double> _setVolumeVisual;
         private TextBlock _volumeValueText;
         private Border _volumeMuteBadge;
@@ -272,7 +278,7 @@ namespace MacOSTahoe
 
             Border wifiRow = CreateConnRow("Сеть", "Проверка...", "wifi", out _connWifiSub, out _connWifiDot, delegate
             {
-                ShellController.Instance.ToggleNetworkMenu();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleNetworkMenu();
             });
             connStack.Children.Add(wifiRow);
 
@@ -306,7 +312,7 @@ namespace MacOSTahoe
             StackPanel rightCol = new StackPanel();
             _darkModeTile = CreateActionTile("Оформление", "Тёмная тема", "moon", out _darkModeSub, out _darkModeDot, delegate
             {
-                ShellController.Instance.ToggleDarkMode();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleDarkMode();
                 RefreshState();
             });
             _darkModeTile.Margin = new Thickness(0, 0, 0, 8);
@@ -342,7 +348,7 @@ namespace MacOSTahoe
 
             _widgetsTile = CreateActionTile("Виджеты", "Включены", "widgets", out _widgetsSub, out _widgetsDot, delegate
             {
-                ShellController.Instance.ToggleDesktopWidgets();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopWidgets();
                 RefreshState();
             });
             Grid.SetColumn(_widgetsTile, 0);
@@ -350,7 +356,7 @@ namespace MacOSTahoe
 
             _dockHideTile = CreateActionTile("Режим Dock", "Автоскрытие", "dock", out _dockHideSub, out _dockHideDot, delegate
             {
-                ShellController.Instance.ToggleDockAutoHide();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleDockAutoHide();
                 RefreshState();
             });
             Grid.SetColumn(_dockHideTile, 2);
@@ -365,7 +371,7 @@ namespace MacOSTahoe
 
             _stageManagerTile = CreateActionTile("Постановщик", "Выключен", "stage", out _stageManagerSub, out _stageManagerDot, delegate
             {
-                ShellController.Instance.ToggleStageManager();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleStageManager();
                 RefreshState();
             });
             Grid.SetColumn(_stageManagerTile, 0);
@@ -474,7 +480,7 @@ namespace MacOSTahoe
             dispHeader.Children.Add(_brightnessValueText);
             dispStack.Children.Add(dispHeader);
 
-            Border brightnessPill = LiquidGlassTheme.CreateMacPillSlider(1.0, "sun", delegate(double v01)
+            _brightnessPill = LiquidGlassTheme.CreateMacPillSlider(1.0, "sun", delegate(double v01)
             {
                 if (_suppressBrightnessChange) return;
                 double pct = Math.Round(25.0 + v01 * 75.0);
@@ -487,7 +493,7 @@ namespace MacOSTahoe
                     ShellController.Instance.SetBrightnessOverlay(pct);
                 }
             }, out _setBrightnessVisual);
-            dispStack.Children.Add(brightnessPill);
+            dispStack.Children.Add(_brightnessPill);
             dispCard.Child = dispStack;
             root.Children.Add(dispCard);
 
@@ -543,7 +549,7 @@ namespace MacOSTahoe
             volHeader.Children.Add(_volumeMuteBadge);
             volStack.Children.Add(volHeader);
 
-            Border volumePill = LiquidGlassTheme.CreateMacPillSlider(0.75, "volume", delegate(double v01)
+            _volumePill = LiquidGlassTheme.CreateMacPillSlider(0.75, "volume", delegate(double v01)
             {
                 if (_suppressVolumeChange) return;
                 int pct = Math.Max(0, Math.Min(100, (int)Math.Round(v01 * 100.0)));
@@ -553,7 +559,7 @@ namespace MacOSTahoe
                 }
                 AudioHelper.SetMasterVolume(pct);
             }, out _setVolumeVisual);
-            volStack.Children.Add(volumePill);
+            volStack.Children.Add(_volumePill);
             volCard.Child = volStack;
             root.Children.Add(volCard);
 
@@ -934,12 +940,29 @@ namespace MacOSTahoe
             return chip;
         }
 
-        private void ApplyThemeVisuals()
+        private static void ApplyPillSliderTheme(Border pill, bool dark)
+        {
+            if (pill == null) return;
+            pill.Background = dark ? _pillSliderTrackDark : _pillSliderTrackLight;
+            Grid inner = pill.Child as Grid;
+            if (inner != null && inner.Children.Count > 0)
+            {
+                Border rim = inner.Children[inner.Children.Count - 1] as Border;
+                if (rim != null)
+                {
+                    rim.BorderBrush = dark ? _pillSliderRimDark : _pillSliderRimLight;
+                }
+            }
+        }
+
+        public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
             _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
             _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
             _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            ApplyPillSliderTheme(_brightnessPill, dark);
+            ApplyPillSliderTheme(_volumePill, dark);
 
             Brush tileBg = LiquidGlassTheme.CreateGlassTileBrush(false);
             Brush divider = LiquidGlassTheme.DividerBrush;
@@ -1112,7 +1135,7 @@ namespace MacOSTahoe
         {
             ApplyThemeVisuals();
 
-            bool dark = ShellController.Instance != null && ShellController.Instance.IsDarkMode;
+            bool dark = LiquidGlassTheme.IsDarkMode;
             _darkModeSub.Text = dark ? "Тёмная тема" : "Светлая тема";
             UpdateIconCircle(_darkModeDot, dark ? "moon" : "sun", 13.5, dark);
 
@@ -1120,7 +1143,7 @@ namespace MacOSTahoe
             _iconsSub.Text = iconsVis ? "Показаны" : "Скрыты";
             UpdateIconCircle(_iconsDot, "eye", 13.5, iconsVis);
 
-            bool widgetsVis = ShellController.Instance != null && ShellController.Instance.Config.ShowDesktopWidgets;
+            bool widgetsVis = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowDesktopWidgets;
             _widgetsSub.Text = widgetsVis ? "Показаны" : "Скрыты";
             UpdateIconCircle(_widgetsDot, "widgets", 13.5, widgetsVis);
 
@@ -1128,7 +1151,7 @@ namespace MacOSTahoe
             _dockHideSub.Text = autoHide ? "Автоскрытие" : "Всегда виден";
             UpdateIconCircle(_dockHideDot, "dock", 13.5, autoHide);
 
-            bool stageActive = ShellController.Instance != null && ShellController.Instance.Config.EnableStageManager;
+            bool stageActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.EnableStageManager;
             if (_stageManagerSub != null)
             {
                 _stageManagerSub.Text = stageActive ? "Включён" : "Выключен";

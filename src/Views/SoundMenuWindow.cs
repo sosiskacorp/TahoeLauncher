@@ -20,6 +20,10 @@ namespace MacOSTahoe
         private static readonly Brush _progressTrackLight = FreezeBrush(Color.FromArgb(34, 18, 24, 38));
         private static readonly Brush _coverBgDark = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
         private static readonly Brush _coverBgLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
+        private static readonly Brush _pillSliderTrackDark = FreezeBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _pillSliderTrackLight = FreezeBrush(Color.FromArgb(46, 16, 22, 38));
+        private static readonly Brush _pillSliderRimDark = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _pillSliderRimLight = FreezeBrush(Color.FromArgb(52, 20, 26, 42));
 
         private Border _card;
         private Grid _cardInner;
@@ -31,6 +35,7 @@ namespace MacOSTahoe
         private TextBlock _volTitle;
         private TextBlock _volLabel;
         private Border _muteBtn;
+        private Border _volPill;
         private Action<double> _setVolVisual;
         private bool _suppressVolumeEvent = false;
         private TextBlock _outHeader;
@@ -225,7 +230,7 @@ namespace MacOSTahoe
             Grid.SetColumn(_muteBtn, 0);
             sliderRow.Children.Add(_muteBtn);
 
-            Border volPill = LiquidGlassTheme.CreateMacPillSlider(0.75, "volume", delegate(double v01)
+            _volPill = LiquidGlassTheme.CreateMacPillSlider(0.75, "volume", delegate(double v01)
             {
                 if (_suppressVolumeEvent) return;
                 int val = Math.Max(0, Math.Min(100, (int)Math.Round(v01 * 100.0)));
@@ -233,8 +238,8 @@ namespace MacOSTahoe
                 UpdateMuteIcon(false, val);
                 AudioHelper.SetMasterVolume(val);
             }, out _setVolVisual);
-            Grid.SetColumn(volPill, 1);
-            sliderRow.Children.Add(volPill);
+            Grid.SetColumn(_volPill, 1);
+            sliderRow.Children.Add(_volPill);
             root.Children.Add(sliderRow);
 
             // 2. OUTPUT DEVICES SECTION
@@ -514,12 +519,25 @@ namespace MacOSTahoe
             _muteBtn.Child = LiquidGlassTheme.CreateSfIcon(icon, 14.5, LiquidGlassTheme.PrimaryTextBrush);
         }
 
-        private void ApplyThemeVisuals()
+        public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
             _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
             _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
             _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            if (_volPill != null)
+            {
+                _volPill.Background = dark ? _pillSliderTrackDark : _pillSliderTrackLight;
+                Grid inner = _volPill.Child as Grid;
+                if (inner != null && inner.Children.Count > 0)
+                {
+                    Border rim = inner.Children[inner.Children.Count - 1] as Border;
+                    if (rim != null)
+                    {
+                        rim.BorderBrush = dark ? _pillSliderRimDark : _pillSliderRimLight;
+                    }
+                }
+            }
 
             _volTitle.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _volLabel.Foreground = LiquidGlassTheme.SecondaryTextBrush;
@@ -545,6 +563,11 @@ namespace MacOSTahoe
             _soundSettingsBtn.BorderBrush = LiquidGlassTheme.DividerBrush;
             _soundSettingsText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _soundSettingsIconHost.Child = LiquidGlassTheme.CreateSfIcon("settings", 13.5, LiquidGlassTheme.SecondaryTextBrush);
+        }
+
+        public void RefreshState()
+        {
+            RefreshSound();
         }
 
         public void RefreshSound()

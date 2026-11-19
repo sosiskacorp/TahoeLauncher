@@ -14,6 +14,8 @@ namespace MacOSTahoe
         private static readonly Brush _dotInactiveLight = FreezeBrush(Color.FromArgb(28, 18, 24, 38));
         private static readonly Brush _noRadioBgDark = FreezeBrush(Color.FromArgb(40, 255, 255, 255));
         private static readonly Brush _noRadioBgLight = FreezeBrush(Color.FromArgb(24, 18, 24, 38));
+        private static readonly Brush _toggleRimDark = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _toggleRimLight = FreezeBrush(Color.FromArgb(52, 20, 26, 42));
 
         private sealed class DetailRowRefs
         {
@@ -511,7 +513,7 @@ namespace MacOSTahoe
             return b;
         }
 
-        private void ApplyThemeVisuals()
+        public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
             _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
@@ -525,6 +527,7 @@ namespace MacOSTahoe
             _wifiToggleRow.BorderBrush = divider;
             _wifiMasterTitle.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _wifiMasterSub.Foreground = LiquidGlassTheme.MutedTextBrush;
+            if (_wifiMacToggle != null) _wifiMacToggle.BorderBrush = dark ? _toggleRimDark : _toggleRimLight;
             _wifiNoRadioBadge.Background = dark ? _noRadioBgDark : _noRadioBgLight;
             _wifiNoRadioText.Foreground = LiquidGlassTheme.MutedTextBrush;
 
@@ -583,6 +586,11 @@ namespace MacOSTahoe
                 ? (Brush)LiquidGlassTheme.CreateAccentGradientBrush()
                 : (dark ? _dotInactiveDark : _dotInactiveLight);
             _wifiMasterDot.Child = LiquidGlassTheme.CreateSfIcon("wifi", 14.0, enabled ? Brushes.White : LiquidGlassTheme.PrimaryTextBrush);
+        }
+
+        public void RefreshState()
+        {
+            RefreshNetwork();
         }
 
         public void RefreshNetwork()

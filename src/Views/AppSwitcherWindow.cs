@@ -272,7 +272,7 @@ namespace MacOSTahoe
             ApplyThemeVisuals();
         }
 
-        private void ApplyThemeVisuals()
+        public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
             if (_glassCard != null)
