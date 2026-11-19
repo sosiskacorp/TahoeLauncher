@@ -1,36 +1,69 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
-using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
-using System.Windows.Shapes;
-using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
     public class SplitViewDividerWindow : Window
     {
+        // =====================================================================
+        // FROZEN SHARED BRUSHES & EFFECTS (0-allocation reuse, C# 5.0)
+        // =====================================================================
+        private static readonly Brush _trackBorderNormal = FreezeBrush(new SolidColorBrush(Color.FromArgb(62, 255, 255, 255)));
+        private static readonly Brush _trackBorderHover = FreezeBrush(new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)));
+        private static readonly Brush _pillNormalBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(205, 255, 255, 255)));
+        private static readonly Brush _pillHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)));
+        private static readonly Brush _menuDividerBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)));
+        private static readonly Brush _dangerBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 69, 58)));
+
+        private static readonly DropShadowEffect _pillNormalEffect = LiquidGlassTheme.CreateSoftShadow(8.0, 0.0, 0.45);
+        private static readonly DropShadowEffect _pillGlowEffect = CreateFrozenGlow(Color.FromRgb(255, 255, 255), 12.0, 0.88);
+        private static readonly DropShadowEffect _pillDragGlowEffect = CreateFrozenGlow(Color.FromRgb(10, 132, 255), 14.0, 0.92);
+        private static readonly DropShadowEffect _popupShadow = LiquidGlassTheme.CreateSoftShadow(20.0, 6.0, 0.55);
+
+        private static Brush FreezeBrush(Brush b)
+        {
+            if (b != null && b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static DropShadowEffect CreateFrozenGlow(Color color, double blur, double opacity)
+        {
+            DropShadowEffect e = new DropShadowEffect
+            {
+                BlurRadius = blur,
+                ShadowDepth = 0.0,
+                Opacity = opacity,
+                Color = color
+            };
+            if (e.CanFreeze) e.Freeze();
+            return e;
+        }
+
+        // =====================================================================
+        // INSTANCE FIELDS
+        // =====================================================================
         public IntPtr LeftHwnd { get; set; }
         public IntPtr RightHwnd { get; set; }
         public double SplitRatio { get; set; }
 
+        private Border _trackBorder;
+        private Border _grabPill;
+        private ScaleTransform _pillScale;
         private bool _isDragging = false;
         private Point _dragStartPoint;
         private double _startRatio;
         private double _lastCursorRatio = 0.5;
         private List<IntPtr> _isolatedMinWindows = new List<IntPtr>();
         private Popup _menuPopup;
-        private DispatcherTimer _aliveWatchdog;
+        private DispatcherTimerCompat _aliveWatchdog;
 
         public SplitViewDividerWindow()
         {
@@ -68,6 +101,19 @@ namespace MacOSTahoe
                 if (_aliveWatchdog != null) _aliveWatchdog.Stop();
             };
 
+            MouseEnter += delegate
+            {
+                SetHoverVisual(true, _isDragging);
+            };
+
+            MouseLeave += delegate
+            {
+                if (!_isDragging)
+                {
+                    SetHoverVisual(false, false);
+                }
+            };
+
             MouseLeftButtonDown += OnMouseDown;
             MouseLeftButtonUp += OnMouseUp;
             MouseMove += OnMouseMove;
@@ -79,40 +125,129 @@ namespace MacOSTahoe
                 if (e.Key == Key.Escape)
                 {
                     e.Handled = true;
-                    ShellController.Instance.ExitSplitView();
+                    if (ShellController.Instance != null)
+                    {
+                        ShellController.Instance.ExitSplitView();
+                    }
                 }
             };
         }
 
+        // Light wrapper matching DispatcherTimer without ambiguity
+        private sealed class DispatcherTimerCompat
+        {
+            private readonly System.Windows.Threading.DispatcherTimer _timer;
+
+            public DispatcherTimerCompat(int intervalMs, EventHandler onTick)
+            {
+                _timer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(intervalMs)
+                };
+                _timer.Tick += onTick;
+            }
+
+            public void Start()
+            {
+                _timer.Start();
+            }
+
+            public void Stop()
+            {
+                _timer.Stop();
+            }
+        }
+
         private void BuildUI()
         {
-            Border root = new Border
+            _trackBorder = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(240, 12, 14, 20)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)),
+                CornerRadius = new CornerRadius(5),
+                Background = LiquidGlassTheme.CreateGlassBrush(145, 185),
+                BorderBrush = _trackBorderNormal,
                 BorderThickness = new Thickness(1, 0, 1, 0),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch
             };
 
-            Border pill = new Border
+            Grid trackGrid = new Grid();
+            Border topSheen = new Border
+            {
+                Height = 60,
+                CornerRadius = new CornerRadius(4, 4, 0, 0),
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false
+            };
+            trackGrid.Children.Add(topSheen);
+
+            _grabPill = new Border
             {
                 Width = 4,
                 Height = 48,
                 CornerRadius = new CornerRadius(2),
-                Background = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)),
+                Background = _pillNormalBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                Effect = _pillNormalEffect,
+                RenderTransformOrigin = new Point(0.5, 0.5)
             };
-            pill.Effect = new DropShadowEffect
+            _pillScale = new ScaleTransform(1.0, 1.0);
+            _grabPill.RenderTransform = _pillScale;
+
+            trackGrid.Children.Add(_grabPill);
+            _trackBorder.Child = trackGrid;
+            Content = _trackBorder;
+        }
+
+        private void SetHoverVisual(bool hovered, bool dragging)
+        {
+            if (_trackBorder == null || _grabPill == null || _pillScale == null) return;
+
+            if (dragging)
             {
-                BlurRadius = 8,
-                ShadowDepth = 0,
-                Opacity = 0.5,
-                Color = Colors.Black
+                _trackBorder.Background = LiquidGlassTheme.CreateGlassBrush(208, 236);
+                _trackBorder.BorderBrush = _trackBorderHover;
+                _grabPill.Background = _pillHoverBrush;
+                _grabPill.Effect = _pillDragGlowEffect;
+                AnimatePillScale(1.45, 1.18, 110);
+            }
+            else if (hovered)
+            {
+                _trackBorder.Background = LiquidGlassTheme.CreateGlassBrush(192, 224);
+                _trackBorder.BorderBrush = _trackBorderHover;
+                _grabPill.Background = _pillHoverBrush;
+                _grabPill.Effect = _pillGlowEffect;
+                AnimatePillScale(1.35, 1.12, 130);
+            }
+            else
+            {
+                _trackBorder.Background = LiquidGlassTheme.CreateGlassBrush(145, 185);
+                _trackBorder.BorderBrush = _trackBorderNormal;
+                _grabPill.Background = _pillNormalBrush;
+                _grabPill.Effect = _pillNormalEffect;
+                AnimatePillScale(1.0, 1.0, 140);
+            }
+        }
+
+        private void AnimatePillScale(double scaleX, double scaleY, double durationMs)
+        {
+            if (_pillScale == null) return;
+            TimeSpan dur = TimeSpan.FromMilliseconds(durationMs);
+            DoubleAnimation ax = new DoubleAnimation
+            {
+                To = scaleX,
+                Duration = dur,
+                EasingFunction = AnimationHelper.DefaultEaseOut
             };
-            root.Child = pill;
-            Content = root;
+            DoubleAnimation ay = new DoubleAnimation
+            {
+                To = scaleY,
+                Duration = dur,
+                EasingFunction = AnimationHelper.DefaultEaseOut
+            };
+            _pillScale.BeginAnimation(ScaleTransform.ScaleXProperty, ax);
+            _pillScale.BeginAnimation(ScaleTransform.ScaleYProperty, ay);
         }
 
         public void StartSplitView(IntPtr leftHwnd, IntPtr rightHwnd, double ratio)
@@ -123,12 +258,12 @@ namespace MacOSTahoe
             _lastCursorRatio = SplitRatio;
 
             IsolateAndApplyLayout();
+            SetHoverVisual(false, false);
             Show();
 
             if (_aliveWatchdog == null)
             {
-                _aliveWatchdog = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-                _aliveWatchdog.Tick += delegate
+                _aliveWatchdog = new DispatcherTimerCompat(500, delegate
                 {
                     if ((LeftHwnd == IntPtr.Zero || !NativeMethods.IsWindow(LeftHwnd)) ||
                         (RightHwnd == IntPtr.Zero || !NativeMethods.IsWindow(RightHwnd)))
@@ -136,7 +271,7 @@ namespace MacOSTahoe
                         if (ShellController.Instance != null) ShellController.Instance.ExitSplitView();
                         else StopSplitView();
                     }
-                };
+                });
             }
             _aliveWatchdog.Start();
         }
@@ -153,19 +288,33 @@ namespace MacOSTahoe
             if (IsVisible) Hide();
         }
 
+        public void SwapWindows()
+        {
+            if (LeftHwnd == IntPtr.Zero || RightHwnd == IntPtr.Zero) return;
+            IntPtr temp = LeftHwnd;
+            LeftHwnd = RightHwnd;
+            RightHwnd = temp;
+            SplitRatio = Math.Max(0.20, Math.Min(0.80, 1.0 - SplitRatio));
+            _lastCursorRatio = SplitRatio;
+            ApplyLayout();
+        }
+
         public void IsolateAndApplyLayout()
         {
             _isolatedMinWindows.Clear();
-            List<OpenWindowEntry> allWins = ShellController.Instance.GetOpenApplicationWindows();
-            for (int i = 0; i < allWins.Count; i++)
+            if (ShellController.Instance != null)
             {
-                IntPtr h = allWins[i].Hwnd;
-                if (h != LeftHwnd && h != RightHwnd &&
-                    !ShellController.Instance.IsWindowHiddenBySpaces(h) &&
-                    NativeMethods.IsWindow(h) && !NativeMethods.IsIconic(h))
+                List<OpenWindowEntry> allWins = ShellController.Instance.GetOpenApplicationWindows();
+                for (int i = 0; i < allWins.Count; i++)
                 {
-                    _isolatedMinWindows.Add(h);
-                    NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINNOACTIVE);
+                    IntPtr h = allWins[i].Hwnd;
+                    if (h != LeftHwnd && h != RightHwnd &&
+                        !ShellController.Instance.IsWindowHiddenBySpaces(h) &&
+                        NativeMethods.IsWindow(h) && !NativeMethods.IsIconic(h))
+                    {
+                        _isolatedMinWindows.Add(h);
+                        NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINNOACTIVE);
+                    }
                 }
             }
             ApplyLayout();
@@ -232,6 +381,7 @@ namespace MacOSTahoe
                 _dragStartPoint = e.GetPosition(this);
                 _startRatio = SplitRatio;
                 _lastCursorRatio = SplitRatio;
+                SetHoverVisual(true, true);
                 CaptureMouse();
             }
         }
@@ -242,6 +392,7 @@ namespace MacOSTahoe
             {
                 _isDragging = false;
                 if (IsMouseCaptured) ReleaseMouseCapture();
+                SetHoverVisual(IsMouseOver, false);
 
                 if (_lastCursorRatio < 0.12 || _lastCursorRatio > 0.88)
                 {
@@ -274,7 +425,6 @@ namespace MacOSTahoe
 
         private void OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
-            // Reset to 50/50 on double click
             SplitRatio = 0.5;
             ApplyLayout();
         }
@@ -297,47 +447,82 @@ namespace MacOSTahoe
                 PlacementTarget = this,
                 Placement = PlacementMode.MousePoint,
                 StaysOpen = false,
-                PopupAnimation = PopupAnimation.Fade
+                PopupAnimation = PopupAnimation.None
             };
 
             Border card = new Border
             {
-                CornerRadius = new CornerRadius(12),
-                Background = LiquidGlassTheme.CreateGlassBrush(230, 245),
+                CornerRadius = new CornerRadius(14),
+                Background = LiquidGlassTheme.CreateGlassBrush(226, 246),
                 BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(6),
-                MinWidth = 180
+                MinWidth = 216,
+                Margin = new Thickness(6),
+                Effect = _popupShadow,
+                RenderTransformOrigin = new Point(0.5, 0.2),
+                Opacity = 0.0
             };
-            card.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black };
+            ScaleTransform cardScale = new ScaleTransform(1.0, 1.0);
+            card.RenderTransform = cardScale;
 
-            StackPanel sp = new StackPanel();
-            sp.Children.Add(CreateMenuRow("◫ 50 / 50 Пополам", delegate { SplitRatio = 0.5; ApplyLayout(); }));
-            sp.Children.Add(CreateMenuRow("◧ 70 / 30 Слева шире", delegate { SplitRatio = 0.7; ApplyLayout(); }));
-            sp.Children.Add(CreateMenuRow("◨ 30 / 70 Справа шире", delegate { SplitRatio = 0.3; ApplyLayout(); }));
-            sp.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), Margin = new Thickness(4, 3, 4, 3) });
-            sp.Children.Add(CreateMenuRow("✕ Выйти из Split View (Esc)", delegate { ShellController.Instance.ExitSplitView(); }));
+            Grid cardGrid = new Grid();
+            Border topSheen = new Border
+            {
+                Height = 24,
+                CornerRadius = new CornerRadius(13, 13, 0, 0),
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false
+            };
+            cardGrid.Children.Add(topSheen);
 
-            card.Child = sp;
+            StackPanel sp = new StackPanel { Margin = new Thickness(6) };
+            sp.Children.Add(CreateMenuRow("spaces", "50 / 50 Пополам", false, delegate { SplitRatio = 0.5; ApplyLayout(); }));
+            sp.Children.Add(CreateMenuRow("windows", "70 / 30 Слева шире", false, delegate { SplitRatio = 0.7; ApplyLayout(); }));
+            sp.Children.Add(CreateMenuRow("windows", "30 / 70 Справа шире", false, delegate { SplitRatio = 0.3; ApplyLayout(); }));
+            sp.Children.Add(new Border { Height = 1, Background = _menuDividerBrush, Margin = new Thickness(4, 4, 4, 4) });
+            sp.Children.Add(CreateMenuRow("refresh", "Поменять окна местами", false, delegate { SwapWindows(); }));
+            sp.Children.Add(new Border { Height = 1, Background = _menuDividerBrush, Margin = new Thickness(4, 4, 4, 4) });
+            sp.Children.Add(CreateMenuRow("close", "Выйти из Split View (Esc)", true, delegate
+            {
+                if (ShellController.Instance != null) ShellController.Instance.ExitSplitView();
+            }));
+
+            cardGrid.Children.Add(sp);
+            card.Child = cardGrid;
             popup.Child = card;
             _menuPopup = popup;
             popup.IsOpen = true;
+            AnimationHelper.SpringPopIn(card, cardScale, 0.90, 210);
         }
 
-        private Border CreateMenuRow(string text, Action onClick)
+        private Border CreateMenuRow(string sfIconName, string text, bool isDanger, Action onClick)
         {
             Border b = new Border
             {
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 5, 10, 5),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(10, 6, 10, 6),
                 Background = Brushes.Transparent,
                 Cursor = Cursors.Hand
             };
-            b.Child = new TextBlock { Text = text, FontSize = 12, Foreground = Brushes.White };
-            b.MouseEnter += delegate { b.Background = LiquidGlassTheme.AccentBlueBrush; };
+            StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            UIElement icon = LiquidGlassTheme.CreateSfIcon(sfIconName, 13, Brushes.White);
+            FrameworkElement iconFe = icon as FrameworkElement;
+            if (iconFe != null) iconFe.Margin = new Thickness(0, 0, 8, 0);
+            row.Children.Add(icon);
+            row.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = 12,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            b.Child = row;
+            b.MouseEnter += delegate { b.Background = isDanger ? _dangerBrush : LiquidGlassTheme.AccentBlueBrush; };
             b.MouseLeave += delegate { b.Background = Brushes.Transparent; };
             b.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
+                e.Handled = true;
                 if (_menuPopup != null) _menuPopup.IsOpen = false;
                 if (onClick != null) onClick();
             };
