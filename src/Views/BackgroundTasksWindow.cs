@@ -227,7 +227,8 @@ namespace MacOSTahoe
                     UIElement hi = LiquidGlassTheme.CreateSfIcon("cpu", 12.0, Brushes.White);
                     FrameworkElement hfe = hi as FrameworkElement;
                     if (hfe != null) hfe.Margin = new Thickness(0, 0, 5, 0);
-                    tmContent.Children[0] = hi;
+                    tmContent.Children.RemoveAt(0);
+                    tmContent.Children.Insert(0, hi);
                 }
                 _taskmgrText.Foreground = Brushes.White;
             };
@@ -240,7 +241,8 @@ namespace MacOSTahoe
                     UIElement ri = LiquidGlassTheme.CreateSfIcon("cpu", 12.0, LiquidGlassTheme.PrimaryTextBrush);
                     FrameworkElement rfe = ri as FrameworkElement;
                     if (rfe != null) rfe.Margin = new Thickness(0, 0, 5, 0);
-                    tmContent.Children[0] = ri;
+                    tmContent.Children.RemoveAt(0);
+                    tmContent.Children.Insert(0, ri);
                 }
                 _taskmgrText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             };
@@ -508,7 +510,8 @@ namespace MacOSTahoe
                     UIElement icon = LiquidGlassTheme.CreateSfIcon("cpu", 12.0, LiquidGlassTheme.PrimaryTextBrush);
                     FrameworkElement fe = icon as FrameworkElement;
                     if (fe != null) fe.Margin = new Thickness(0, 0, 5, 0);
-                    tm.Children[0] = icon;
+                    tm.Children.RemoveAt(0);
+                    tm.Children.Insert(0, icon);
                 }
             }
             if (_taskmgrText != null) _taskmgrText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
@@ -531,7 +534,8 @@ namespace MacOSTahoe
                     UIElement icon = LiquidGlassTheme.CreateSfIcon("settings", 12.0, LiquidGlassTheme.PrimaryTextBrush);
                     FrameworkElement fe = icon as FrameworkElement;
                     if (fe != null) fe.Margin = new Thickness(0, 0, 5, 0);
-                    st.Children[0] = icon;
+                    st.Children.RemoveAt(0);
+                    st.Children.Insert(0, icon);
                 }
             }
             if (_settingsTrayText != null) _settingsTrayText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
@@ -547,7 +551,8 @@ namespace MacOSTahoe
                     UIElement icon = LiquidGlassTheme.CreateSfIcon(_footerIcons[i], 11.0, LiquidGlassTheme.SecondaryTextBrush);
                     FrameworkElement fe = icon as FrameworkElement;
                     if (fe != null) fe.Margin = new Thickness(0, 0, 4, 0);
-                    fp.Children[0] = icon;
+                    fp.Children.RemoveAt(0);
+                    fp.Children.Insert(0, icon);
                 }
             }
             for (int i = 0; i < _footerTexts.Count; i++)

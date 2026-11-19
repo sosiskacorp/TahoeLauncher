@@ -573,9 +573,11 @@ namespace MacOSTahoe
                 StackPanel contentPanel = _settingsChip.Child as StackPanel;
                 if (contentPanel != null && contentPanel.Children.Count > 0)
                 {
-                    contentPanel.Children[0] = LiquidGlassTheme.CreateSfIcon("settings", 12.0, LiquidGlassTheme.PrimaryTextBrush);
-                    FrameworkElement fe = contentPanel.Children[0] as FrameworkElement;
+                    UIElement settingsIco = LiquidGlassTheme.CreateSfIcon("settings", 12.0, LiquidGlassTheme.PrimaryTextBrush);
+                    FrameworkElement fe = settingsIco as FrameworkElement;
                     if (fe != null) fe.Margin = new Thickness(0, 0, 5, 0);
+                    contentPanel.Children.RemoveAt(0);
+                    contentPanel.Children.Insert(0, settingsIco);
                 }
             }
             if (_settingsChipText != null) _settingsChipText.Foreground = LiquidGlassTheme.PrimaryTextBrush;

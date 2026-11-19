@@ -1418,7 +1418,8 @@ namespace MacOSTahoe
                     UIElement hoverIcon = LiquidGlassTheme.CreateSfIcon(sfIconName, 12.5, Brushes.White);
                     FrameworkElement hoverFe = hoverIcon as FrameworkElement;
                     if (hoverFe != null && !string.IsNullOrEmpty(text)) hoverFe.Margin = new Thickness(0, 0, 6, 0);
-                    content.Children[0] = hoverIcon;
+                    content.Children.RemoveAt(0);
+                    content.Children.Insert(0, hoverIcon);
                 }
                 if (labelBlock != null) labelBlock.Foreground = Brushes.White;
             };
@@ -1431,7 +1432,8 @@ namespace MacOSTahoe
                     UIElement restIcon = LiquidGlassTheme.CreateSfIcon(sfIconName, 12.5, normalFg);
                     FrameworkElement restFe = restIcon as FrameworkElement;
                     if (restFe != null && !string.IsNullOrEmpty(text)) restFe.Margin = new Thickness(0, 0, 6, 0);
-                    content.Children[0] = restIcon;
+                    content.Children.RemoveAt(0);
+                    content.Children.Insert(0, restIcon);
                 }
                 if (labelBlock != null) labelBlock.Foreground = normalFg;
             };
