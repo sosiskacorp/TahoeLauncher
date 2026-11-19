@@ -1,31 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
-using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Data;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
-using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
 using System.Windows.Threading;
-using Microsoft.Win32;
-using IOPath = System.IO.Path;
-using WpfPath = System.Windows.Shapes.Path;
 
 namespace MacOSTahoe
 {
@@ -35,7 +19,70 @@ namespace MacOSTahoe
         private const int RowsPerPage = 4;
         private const int AppsPerPage = ColumnsPerPage * RowsPerPage;
 
+        private sealed class TileVisual
+        {
+            public Border Box;
+            public Grid IconWrap;
+            public ScaleTransform IconScale;
+            public AppCatalogEntry Entry;
+            public bool IsHovered;
+        }
+
+        // Frozen shared brushes & effects (dark-frosted surface -> white/light text in all modes)
+        private static readonly Brush _backdropBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(202, 10, 12, 20)));
+        private static readonly Brush _searchBorderDefault = CreateDarkSpecularBorder();
+        private static readonly Brush _searchBorderFocused = FreezeBrush(new SolidColorBrush(Color.FromArgb(205, 90, 178, 255)));
+        private static readonly Brush _headerBtnBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)));
+        private static readonly Brush _headerBtnHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(88, 10, 132, 255)));
+        private static readonly Brush _headerBtnBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)));
+        private static readonly Brush _pillInactiveBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)));
+        private static readonly Brush _pillHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)));
+        private static readonly Brush _pillInactiveBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)));
+        private static readonly Brush _pillActiveBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(175, 255, 255, 255)));
+        private static readonly Brush _tileHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)));
+        private static readonly Brush _tileHoverBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(105, 255, 255, 255)));
+        private static readonly Brush _tileSelectedBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(50, 10, 132, 255)));
+        private static readonly Brush _tileSelectedBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(180, 110, 192, 255)));
+        private static readonly Brush _favBadgeBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(232, 255, 195, 10)));
+        private static readonly Brush _favStarGold = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 214, 10)));
+        private static readonly Brush _dotInactiveBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(92, 255, 255, 255)));
+        private static readonly Brush _dotHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(170, 255, 255, 255)));
+        private static readonly Brush _arrowEnabledBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)));
+        private static readonly Brush _arrowHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(84, 255, 255, 255)));
+        private static readonly Brush _arrowDisabledBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)));
+        private static readonly Brush _clearBtnBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(54, 255, 255, 255)));
+        private static readonly Brush _clearBtnHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(96, 255, 255, 255)));
+        private static readonly Brush _lightMutedText = FreezeBrush(new SolidColorBrush(Color.FromArgb(150, 235, 235, 245)));
+        private static readonly Brush _subtleWhiteIcon = FreezeBrush(new SolidColorBrush(Color.FromArgb(215, 245, 247, 255)));
+        private static readonly Brush _disabledWhiteIcon = FreezeBrush(new SolidColorBrush(Color.FromArgb(85, 255, 255, 255)));
+        private static readonly Brush _menuSeparatorBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)));
+
+        private static readonly DropShadowEffect _searchShadow = LiquidGlassTheme.CreateSoftShadow(18.0, 4.0, 0.35);
+        private static readonly DropShadowEffect _tileIconShadow = LiquidGlassTheme.CreateSoftShadow(14.0, 5.0, 0.48);
+        private static readonly DropShadowEffect _tileGlowShadow = FreezeShadow(new DropShadowEffect
+        {
+            BlurRadius = 20.0,
+            ShadowDepth = 0.0,
+            Opacity = 0.42,
+            Color = Color.FromRgb(115, 190, 255)
+        });
+        private static readonly DropShadowEffect _dotGlowShadow = FreezeShadow(new DropShadowEffect
+        {
+            BlurRadius = 10.0,
+            ShadowDepth = 0.0,
+            Opacity = 0.92,
+            Color = Colors.White
+        });
+        private static readonly DropShadowEffect _menuShadow = LiquidGlassTheme.CreateSoftShadow(22.0, 6.0, 0.58);
+
+        private Grid _root;
+        private Border _searchBorder;
+        private Grid _searchClipHost;
+        private Border _clearFilterBtn;
         private UniformGrid _gridPanel;
+        private Grid _gridHost;
+        private StackPanel _emptyStatePanel;
+        private Border _gridViewport;
         private TranslateTransform _gridTranslate;
         private TextBox _filterBox;
         private TextBlock _placeholderText;
@@ -47,11 +94,23 @@ namespace MacOSTahoe
         private string _activeCategory = "Все";
         private int _currentPage = 0;
         private int _totalPages = 1;
-        private List<AppCatalogEntry> _filteredApps = new List<AppCatalogEntry>();
+        private int _selectedOnPage = 0;
+        private int _desiredSelectedOnPage = 0;
+        private bool _gridNavActive = false;
+        private bool _isClosing = false;
+        private int _animGeneration = 0;
 
-        private static readonly string[] Categories = new string[]
+        private readonly List<AppCatalogEntry> _filteredApps = new List<AppCatalogEntry>();
+        private readonly List<TileVisual> _pageTiles = new List<TileVisual>();
+
+        private static readonly string[] CategoryIds = new string[]
         {
-            "Все", "★ Избранное", "Игры", "Разработка", "Интернет", "Медиа и Офис", "Система", "Программы"
+            "Все", "Избранное", "Игры", "Разработка", "Интернет", "Медиа и Офис", "Система", "Программы"
+        };
+
+        private static readonly string[] CategorySfIcons = new string[]
+        {
+            "apps", "star-filled", "play", "terminal", "web", "music", "settings", "folder"
         };
 
         public LaunchpadWindow()
@@ -66,7 +125,7 @@ namespace MacOSTahoe
             Top = 0;
             Width = SystemParameters.PrimaryScreenWidth;
             Height = SystemParameters.PrimaryScreenHeight;
-            Background = new SolidColorBrush(Color.FromArgb(198, 12, 12, 20));
+            Background = _backdropBrush;
             FontFamily = LiquidGlassTheme.UiFont;
 
             Visibility = Visibility.Collapsed;
@@ -92,27 +151,43 @@ namespace MacOSTahoe
             PreviewMouseWheel += OnPreviewMouseWheel;
         }
 
+        private static Brush FreezeBrush(Brush b)
+        {
+            if (b != null && b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static Brush CreateDarkSpecularBorder()
+        {
+            LinearGradientBrush b = new LinearGradientBrush();
+            b.StartPoint = new Point(0, 0);
+            b.EndPoint = new Point(0.25, 1);
+            b.GradientStops.Add(new GradientStop(Color.FromArgb(148, 255, 255, 255), 0.0));
+            b.GradientStops.Add(new GradientStop(Color.FromArgb(58, 220, 232, 255), 0.35));
+            b.GradientStops.Add(new GradientStop(Color.FromArgb(30, 255, 255, 255), 1.0));
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static DropShadowEffect FreezeShadow(DropShadowEffect e)
+        {
+            if (e != null && e.CanFreeze) e.Freeze();
+            return e;
+        }
+
         private void BuildUI()
         {
-            Grid root = new Grid();
-            root.Background = Brushes.Transparent;
+            _root = new Grid();
+            _root.Background = Brushes.Transparent;
             _scaleTransform = new ScaleTransform(1.0, 1.0, Width / 2.0, Height / 2.0);
-            root.RenderTransform = _scaleTransform;
+            _root.RenderTransform = _scaleTransform;
 
             StackPanel container = new StackPanel();
             container.HorizontalAlignment = HorizontalAlignment.Center;
             container.VerticalAlignment = VerticalAlignment.Top;
             container.Margin = new Thickness(0, 44, 0, 0);
 
-            root.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                if (e.OriginalSource == root || e.OriginalSource == container || e.OriginalSource == _gridPanel)
-                {
-                    HideWithAnimation();
-                }
-            };
-
-            // Top Header Row: Search Input + Quick Actions
+            // Top Header Row: Liquid Glass Search Pill + Quick Actions
             StackPanel topHeaderRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -120,29 +195,55 @@ namespace MacOSTahoe
                 Margin = new Thickness(0, 0, 0, 14)
             };
 
-            Border searchBorder = new Border
+            _searchBorder = new Border
             {
-                Width = 360,
-                Height = 38,
-                CornerRadius = new CornerRadius(12),
-                Background = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)),
+                Width = 390,
+                Height = 40,
+                CornerRadius = new CornerRadius(20),
+                Background = LiquidGlassTheme.CreateGlassBrush(126, 152),
+                BorderBrush = _searchBorderDefault,
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 4, 12, 4)
+                Effect = _searchShadow
             };
 
-            Grid searchGrid = new Grid();
+            _searchClipHost = new Grid();
+            _searchClipHost.SizeChanged += delegate
+            {
+                double w = _searchClipHost.ActualWidth;
+                double h = _searchClipHost.ActualHeight;
+                if (w > 0.0 && h > 0.0)
+                {
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 19.0, 19.0);
+                    if (clip.CanFreeze) clip.Freeze();
+                    _searchClipHost.Clip = clip;
+                }
+            };
+
+            Border searchSheen = new Border
+            {
+                Height = 16,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                IsHitTestVisible = false
+            };
+            _searchClipHost.Children.Add(searchSheen);
+
+            Grid searchGrid = new Grid
+            {
+                Margin = new Thickness(14, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            TextBlock searchIcon = new TextBlock
+            UIElement searchIcon = LiquidGlassTheme.CreateSfIcon("search", 15.0, _subtleWhiteIcon);
+            FrameworkElement searchIconFe = searchIcon as FrameworkElement;
+            if (searchIconFe != null)
             {
-                Text = "🔍",
-                FontSize = 13,
-                Foreground = new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
-            };
+                searchIconFe.VerticalAlignment = VerticalAlignment.Center;
+                searchIconFe.Margin = new Thickness(0, 0, 9, 0);
+            }
             Grid.SetColumn(searchIcon, 0);
             searchGrid.Children.Add(searchIcon);
 
@@ -150,7 +251,7 @@ namespace MacOSTahoe
             {
                 Text = "Поиск приложений...",
                 FontSize = 14,
-                Foreground = new SolidColorBrush(Color.FromArgb(140, 235, 235, 245)),
+                Foreground = _lightMutedText,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
@@ -162,33 +263,78 @@ namespace MacOSTahoe
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Foreground = Brushes.White,
-                CaretBrush = Brushes.White,
+                CaretBrush = LiquidGlassTheme.AccentBlueBrush,
                 FontSize = 14,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            _filterBox.GotKeyboardFocus += delegate
+            {
+                _searchBorder.BorderBrush = _searchBorderFocused;
+            };
+            _filterBox.LostKeyboardFocus += delegate
+            {
+                _searchBorder.BorderBrush = _searchBorderDefault;
+            };
             _filterBox.TextChanged += delegate
             {
-                _placeholderText.Visibility = string.IsNullOrEmpty(_filterBox.Text) ? Visibility.Visible : Visibility.Hidden;
+                bool isEmpty = string.IsNullOrEmpty(_filterBox.Text);
+                _placeholderText.Visibility = isEmpty ? Visibility.Visible : Visibility.Hidden;
+                if (_clearFilterBtn != null)
+                {
+                    _clearFilterBtn.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
+                }
                 _currentPage = 0;
-                RenderAppGrid(_filterBox.Text.Trim(), 0);
+                _desiredSelectedOnPage = 0;
+                _gridNavActive = false;
+                RenderAppGrid(_filterBox.Text.Trim(), 0, false);
             };
             Grid.SetColumn(_filterBox, 1);
             searchGrid.Children.Add(_filterBox);
-            searchBorder.Child = searchGrid;
-            topHeaderRow.Children.Add(searchBorder);
 
-            Border settingsBtn = CreateHeaderActionButton("⚙ Настройки лаунчера", delegate
+            _clearFilterBtn = new Border
             {
-                HideWithAnimation();
-                ShellController.Instance.ShowLauncherSettings();
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                Background = _clearBtnBg,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                Cursor = Cursors.Hand,
+                Visibility = Visibility.Collapsed,
+                ToolTip = "Очистить поиск"
+            };
+            _clearFilterBtn.Child = LiquidGlassTheme.CreateSfIcon("close", 10.0, Brushes.White);
+            _clearFilterBtn.MouseEnter += delegate { _clearFilterBtn.Background = _clearBtnHoverBg; };
+            _clearFilterBtn.MouseLeave += delegate { _clearFilterBtn.Background = _clearBtnBg; };
+            _clearFilterBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                _filterBox.Text = "";
+                _filterBox.Focus();
+            };
+            Grid.SetColumn(_clearFilterBtn, 2);
+            searchGrid.Children.Add(_clearFilterBtn);
+
+            _searchClipHost.Children.Add(searchGrid);
+            _searchBorder.Child = _searchClipHost;
+            topHeaderRow.Children.Add(_searchBorder);
+
+            Border settingsBtn = CreateHeaderActionButton("settings", "Настройки лаунчера", delegate
+            {
+                HideWithAnimationCore(delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings();
+                });
             });
             settingsBtn.Margin = new Thickness(12, 0, 0, 0);
             topHeaderRow.Children.Add(settingsBtn);
 
-            Border winOverviewBtn = CreateHeaderActionButton("🗔 Активные окна", delegate
+            Border winOverviewBtn = CreateHeaderActionButton("windows", "Активные окна", delegate
             {
-                HideWithAnimation();
-                ShellController.Instance.ToggleWindowSwitcher();
+                HideWithAnimationCore(delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleWindowSwitcher();
+                });
             });
             winOverviewBtn.Margin = new Thickness(8, 0, 0, 0);
             topHeaderRow.Children.Add(winOverviewBtn);
@@ -205,18 +351,73 @@ namespace MacOSTahoe
             container.Children.Add(_categoryPanel);
             RebuildCategoryPills();
 
-            // 8x4 UniformGrid
+            // 8x4 UniformGrid inside clipped viewport for silky horizontal page slides
+            double gridW = Math.Min(1280, Math.Max(640, Width - 120));
+            double gridH = Math.Min(560, Math.Max(340, Height - 275));
+
+            _gridViewport = new Border
+            {
+                Width = gridW,
+                Height = gridH,
+                ClipToBounds = true,
+                Background = Brushes.Transparent,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
             _gridPanel = new UniformGrid
             {
                 Columns = ColumnsPerPage,
                 Rows = RowsPerPage,
-                Width = Math.Min(1280, Width - 120),
-                Height = Math.Min(560, Height - 275),
+                Width = gridW,
+                Height = gridH,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
             _gridTranslate = new TranslateTransform(0, 0);
             _gridPanel.RenderTransform = _gridTranslate;
-            container.Children.Add(_gridPanel);
+
+            _emptyStatePanel = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            UIElement emptyIcon = LiquidGlassTheme.CreateSfIcon("search", 34.0, _lightMutedText);
+            FrameworkElement emptyIconFe = emptyIcon as FrameworkElement;
+            if (emptyIconFe != null) emptyIconFe.Margin = new Thickness(0, 0, 0, 10);
+            _emptyStatePanel.Children.Add(emptyIcon);
+            _emptyStatePanel.Children.Add(new TextBlock
+            {
+                Text = "Ничего не найдено",
+                FontSize = 16,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            _emptyStatePanel.Children.Add(new TextBlock
+            {
+                Text = "Попробуйте изменить запрос или категорию",
+                FontSize = 12.5,
+                Foreground = _lightMutedText,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 14)
+            });
+            Border resetBtn = CreateHeaderActionButton("refresh", "Сбросить фильтр", delegate
+            {
+                _activeCategory = "Все";
+                _filterBox.Text = "";
+                RebuildCategoryPills();
+                RenderAppGrid("", 0, true);
+                _filterBox.Focus();
+            });
+            resetBtn.HorizontalAlignment = HorizontalAlignment.Center;
+            _emptyStatePanel.Children.Add(resetBtn);
+
+            _gridHost = new Grid { Background = Brushes.Transparent };
+            _gridHost.Children.Add(_gridPanel);
+            _gridHost.Children.Add(_emptyStatePanel);
+
+            _gridViewport.Child = _gridHost;
+            container.Children.Add(_gridViewport);
 
             // Page Dots & Navigation Bar
             _dotsPanel = new StackPanel
@@ -227,34 +428,67 @@ namespace MacOSTahoe
             };
             container.Children.Add(_dotsPanel);
 
-            root.Children.Add(container);
-            Content = root;
+            _root.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (e.OriginalSource == _root || e.OriginalSource == container ||
+                    e.OriginalSource == _gridViewport || e.OriginalSource == _gridHost || e.OriginalSource == _gridPanel)
+                {
+                    HideWithAnimation();
+                }
+            };
 
-            RenderAppGrid("", 0);
+            _root.Children.Add(container);
+            Content = _root;
+
+            RenderAppGrid("", 0, false);
         }
 
-        private Border CreateHeaderActionButton(string label, Action onClick)
+        private Border CreateHeaderActionButton(string sfIconName, string label, Action onClick)
         {
             Border b = new Border
             {
-                Height = 38,
-                CornerRadius = new CornerRadius(12),
-                Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)),
+                Height = 40,
+                CornerRadius = new CornerRadius(20),
+                Background = _headerBtnBg,
+                BorderBrush = _headerBtnBorder,
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(14, 0, 14, 0),
+                Padding = new Thickness(14, 0, 15, 0),
                 Cursor = Cursors.Hand
             };
-            b.Child = new TextBlock
+
+            StackPanel sp = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            UIElement ico = LiquidGlassTheme.CreateSfIcon(sfIconName, 14.0, Brushes.White);
+            FrameworkElement icoFe = ico as FrameworkElement;
+            if (icoFe != null)
+            {
+                icoFe.VerticalAlignment = VerticalAlignment.Center;
+                icoFe.Margin = new Thickness(0, 0, 7, 0);
+            }
+            sp.Children.Add(ico);
+            sp.Children.Add(new TextBlock
             {
                 Text = label,
                 FontSize = 12.5,
                 FontWeight = FontWeights.Medium,
                 Foreground = Brushes.White,
                 VerticalAlignment = VerticalAlignment.Center
+            });
+            b.Child = sp;
+
+            b.MouseEnter += delegate
+            {
+                b.Background = _headerBtnHoverBg;
+                b.BorderBrush = _pillActiveBorder;
             };
-            b.MouseEnter += delegate { b.Background = new SolidColorBrush(Color.FromArgb(75, 10, 132, 255)); };
-            b.MouseLeave += delegate { b.Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)); };
+            b.MouseLeave += delegate
+            {
+                b.Background = _headerBtnBg;
+                b.BorderBrush = _headerBtnBorder;
+            };
             b.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
@@ -267,37 +501,69 @@ namespace MacOSTahoe
         {
             if (_categoryPanel == null) return;
             _categoryPanel.Children.Clear();
-            for (int i = 0; i < Categories.Length; i++)
+
+            for (int i = 0; i < CategoryIds.Length; i++)
             {
-                string cat = Categories[i];
+                string cat = CategoryIds[i];
+                string sfIcon = CategorySfIcons[i];
                 bool active = string.Equals(cat, _activeCategory, StringComparison.OrdinalIgnoreCase);
+
                 Border pill = new Border
                 {
-                    CornerRadius = new CornerRadius(14),
-                    Background = active
-                        ? LiquidGlassTheme.AccentBlueBrush
-                        : new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(active ? (byte)150 : (byte)45, 255, 255, 255)),
+                    CornerRadius = new CornerRadius(15),
+                    Background = active ? LiquidGlassTheme.CreateGlassTileBrush(true) : _pillInactiveBg,
+                    BorderBrush = active ? _pillActiveBorder : _pillInactiveBorder,
                     BorderThickness = new Thickness(1),
-                    Padding = new Thickness(14, 5, 14, 5),
+                    Padding = new Thickness(13, 6, 14, 6),
                     Margin = new Thickness(4, 0, 4, 0),
                     Cursor = Cursors.Hand
                 };
-                pill.Child = new TextBlock
+
+                StackPanel sp = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Brush iconBrush = active
+                    ? Brushes.White
+                    : (string.Equals(cat, "Избранное", StringComparison.Ordinal) ? _favStarGold : _subtleWhiteIcon);
+                UIElement iconElem = LiquidGlassTheme.CreateSfIcon(sfIcon, 12.5, iconBrush);
+                FrameworkElement iconFe = iconElem as FrameworkElement;
+                if (iconFe != null)
+                {
+                    iconFe.VerticalAlignment = VerticalAlignment.Center;
+                    iconFe.Margin = new Thickness(0, 0, 6, 0);
+                }
+                sp.Children.Add(iconElem);
+                sp.Children.Add(new TextBlock
                 {
                     Text = cat,
                     FontSize = 12.5,
                     FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium,
-                    Foreground = Brushes.White
-                };
+                    Foreground = Brushes.White,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                pill.Child = sp;
+
                 string capturedCat = cat;
+                bool capturedActive = active;
+                Border capturedPill = pill;
+                pill.MouseEnter += delegate
+                {
+                    if (!capturedActive) capturedPill.Background = _pillHoverBg;
+                };
+                pill.MouseLeave += delegate
+                {
+                    if (!capturedActive) capturedPill.Background = _pillInactiveBg;
+                };
                 pill.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
                 {
                     e.Handled = true;
                     _activeCategory = capturedCat;
                     _currentPage = 0;
+                    _desiredSelectedOnPage = 0;
                     RebuildCategoryPills();
-                    RenderAppGrid(_filterBox.Text.Trim(), 0);
+                    RenderAppGrid(_filterBox.Text.Trim(), 0, true);
                 };
                 _categoryPanel.Children.Add(pill);
             }
@@ -308,34 +574,143 @@ namespace MacOSTahoe
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;
-                HideWithAnimation();
+                if (_appContextMenuPopup != null && _appContextMenuPopup.IsOpen)
+                {
+                    _appContextMenuPopup.IsOpen = false;
+                }
+                else
+                {
+                    HideWithAnimation();
+                }
+                return;
             }
-            else if (e.Key == Key.Enter)
+
+            if (e.Key == Key.Enter)
             {
-                if (_filteredApps.Count > 0)
+                if (_pageTiles.Count > 0)
                 {
                     e.Handled = true;
-                    int pageStart = _currentPage * AppsPerPage;
-                    int targetIdx = (pageStart >= 0 && pageStart < _filteredApps.Count) ? pageStart : 0;
-                    AppCatalogEntry first = _filteredApps[targetIdx];
-                    HideWithAnimation();
-                    ShellController.RunProcess(first.Cmd, first.Args);
+                    int idx = Math.Max(0, Math.Min(_selectedOnPage, _pageTiles.Count - 1));
+                    AppCatalogEntry target = _pageTiles[idx].Entry;
+                    LaunchEntry(target);
                 }
+                return;
             }
-            else if (e.Key == Key.PageDown || (e.Key == Key.Right && string.IsNullOrEmpty(_filterBox.Text)))
+
+            if (e.Key == Key.PageDown)
             {
                 if (_currentPage < _totalPages - 1)
                 {
                     e.Handled = true;
-                    SwitchToPage(_currentPage + 1, 1);
+                    SwitchToPage(_currentPage + 1, 1, 0);
                 }
+                return;
             }
-            else if (e.Key == Key.PageUp || (e.Key == Key.Left && string.IsNullOrEmpty(_filterBox.Text)))
+
+            if (e.Key == Key.PageUp)
             {
                 if (_currentPage > 0)
                 {
                     e.Handled = true;
-                    SwitchToPage(_currentPage - 1, -1);
+                    SwitchToPage(_currentPage - 1, -1, 0);
+                }
+                return;
+            }
+
+            if (e.Key == Key.Down)
+            {
+                if (_pageTiles.Count > 0)
+                {
+                    e.Handled = true;
+                    _gridNavActive = true;
+                    int next = _selectedOnPage + ColumnsPerPage;
+                    if (next < _pageTiles.Count)
+                    {
+                        _selectedOnPage = next;
+                        UpdateTileVisualStates();
+                    }
+                    else
+                    {
+                        int curRow = _selectedOnPage / ColumnsPerPage;
+                        int lastRow = (_pageTiles.Count - 1) / ColumnsPerPage;
+                        if (curRow < lastRow)
+                        {
+                            _selectedOnPage = _pageTiles.Count - 1;
+                            UpdateTileVisualStates();
+                        }
+                        else if (_currentPage < _totalPages - 1)
+                        {
+                            SwitchToPage(_currentPage + 1, 1, _selectedOnPage % ColumnsPerPage);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (e.Key == Key.Up)
+            {
+                if (_pageTiles.Count > 0)
+                {
+                    e.Handled = true;
+                    _gridNavActive = true;
+                    int prev = _selectedOnPage - ColumnsPerPage;
+                    if (prev >= 0)
+                    {
+                        _selectedOnPage = prev;
+                        UpdateTileVisualStates();
+                    }
+                    else if (_currentPage > 0)
+                    {
+                        int targetOnPrev = (RowsPerPage - 1) * ColumnsPerPage + (_selectedOnPage % ColumnsPerPage);
+                        SwitchToPage(_currentPage - 1, -1, targetOnPrev);
+                    }
+                }
+                return;
+            }
+
+            if (e.Key == Key.Right)
+            {
+                bool allowGridRight = !_filterBox.IsKeyboardFocusWithin ||
+                    string.IsNullOrEmpty(_filterBox.Text) ||
+                    _gridNavActive ||
+                    (_filterBox.SelectionLength == 0 && _filterBox.CaretIndex >= _filterBox.Text.Length);
+
+                if (allowGridRight && _pageTiles.Count > 0)
+                {
+                    e.Handled = true;
+                    _gridNavActive = true;
+                    if (_selectedOnPage + 1 < _pageTiles.Count)
+                    {
+                        _selectedOnPage++;
+                        UpdateTileVisualStates();
+                    }
+                    else if (_currentPage < _totalPages - 1)
+                    {
+                        SwitchToPage(_currentPage + 1, 1, 0);
+                    }
+                }
+                return;
+            }
+
+            if (e.Key == Key.Left)
+            {
+                bool allowGridLeft = !_filterBox.IsKeyboardFocusWithin ||
+                    string.IsNullOrEmpty(_filterBox.Text) ||
+                    _gridNavActive;
+
+                if (allowGridLeft && _pageTiles.Count > 0)
+                {
+                    e.Handled = true;
+                    _gridNavActive = true;
+                    if (_selectedOnPage > 0)
+                    {
+                        _selectedOnPage--;
+                        UpdateTileVisualStates();
+                    }
+                    else if (_currentPage > 0)
+                    {
+                        SwitchToPage(_currentPage - 1, -1, AppsPerPage - 1);
+                    }
                 }
             }
         }
@@ -344,30 +719,39 @@ namespace MacOSTahoe
         {
             if (e.Delta < 0 && _currentPage < _totalPages - 1)
             {
-                SwitchToPage(_currentPage + 1, 1);
+                SwitchToPage(_currentPage + 1, 1, 0);
             }
             else if (e.Delta > 0 && _currentPage > 0)
             {
-                SwitchToPage(_currentPage - 1, -1);
+                SwitchToPage(_currentPage - 1, -1, 0);
             }
         }
 
-        private void SwitchToPage(int newPage, int direction)
+        private void SwitchToPage(int newPage, int direction, int targetSelectedOnPage)
         {
             if (newPage < 0 || newPage >= _totalPages || newPage == _currentPage) return;
             _currentPage = newPage;
-            RenderAppGrid(_filterBox.Text.Trim(), direction);
+            _desiredSelectedOnPage = targetSelectedOnPage;
+            RenderAppGrid(_filterBox.Text.Trim(), direction, false);
         }
 
         public void OnCatalogUpdated()
         {
-            RenderAppGrid(_filterBox.Text.Trim(), 0);
+            RenderAppGrid(_filterBox.Text.Trim(), 0, false);
         }
 
-        private void RenderAppGrid(string filter, int slideDirection)
+        private void LaunchEntry(AppCatalogEntry entry)
+        {
+            if (entry == null) return;
+            HideWithAnimation();
+            ShellController.RunProcess(entry.Cmd, entry.Args);
+        }
+
+        private void RenderAppGrid(string filter, int slideDirection, bool animateStagger)
         {
             _gridPanel.Children.Clear();
             _filteredApps.Clear();
+            _pageTiles.Clear();
 
             List<AppCatalogEntry> allApps = ShellController.Instance != null
                 ? ShellController.Instance.InstalledApps
@@ -386,9 +770,9 @@ namespace MacOSTahoe
                 }
                 else if (_activeCategory != "Все")
                 {
-                    if (_activeCategory == "★ Избранное")
+                    if (_activeCategory == "Избранное")
                     {
-                        if (!ShellController.Instance.IsFavoriteApp(entry.Title)) continue;
+                        if (ShellController.Instance == null || !ShellController.Instance.IsFavoriteApp(entry.Title)) continue;
                     }
                     else if (!string.Equals(entry.Category, _activeCategory, StringComparison.OrdinalIgnoreCase))
                     {
@@ -405,6 +789,8 @@ namespace MacOSTahoe
             int startIdx = _currentPage * AppsPerPage;
             int endIdx = Math.Min(startIdx + AppsPerPage, _filteredApps.Count);
 
+            List<UIElement> staggerItems = animateStagger ? new List<UIElement>(endIdx - startIdx) : null;
+
             for (int i = startIdx; i < endIdx; i++)
             {
                 AppCatalogEntry entry = _filteredApps[i];
@@ -413,8 +799,10 @@ namespace MacOSTahoe
                 Border itemBox = new Border
                 {
                     Margin = new Thickness(6, 4, 6, 4),
-                    CornerRadius = new CornerRadius(16),
+                    CornerRadius = new CornerRadius(18),
                     Background = Brushes.Transparent,
+                    BorderBrush = Brushes.Transparent,
+                    BorderThickness = new Thickness(1),
                     Cursor = Cursors.Hand
                 };
 
@@ -424,17 +812,26 @@ namespace MacOSTahoe
                     VerticalAlignment = VerticalAlignment.Center
                 };
 
-                Grid iconWrap = new Grid { Width = 78, Height = 78 };
+                ScaleTransform iconScale = new ScaleTransform(1.0, 1.0);
+                Grid iconWrap = new Grid
+                {
+                    Width = 78,
+                    Height = 78,
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = iconScale
+                };
+
+                ImageSource fallbackIcon = ShellController.Instance != null ? ShellController.Instance.GetIcon("finder.png") : null;
                 Image img = new Image
                 {
-                    Source = entry.IconSource ?? ShellController.Instance.GetIcon("finder.png"),
+                    Source = entry.IconSource ?? fallbackIcon,
                     Width = 72,
                     Height = 72,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Effect = _tileIconShadow
                 };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                img.Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 5, Opacity = 0.48, Color = Colors.Black };
                 iconWrap.Children.Add(img);
 
                 if (isFav)
@@ -444,20 +841,12 @@ namespace MacOSTahoe
                         Width = 18,
                         Height = 18,
                         CornerRadius = new CornerRadius(9),
-                        Background = new SolidColorBrush(Color.FromArgb(210, 255, 195, 0)),
+                        Background = _favBadgeBg,
                         HorizontalAlignment = HorizontalAlignment.Right,
                         VerticalAlignment = VerticalAlignment.Top,
                         Margin = new Thickness(0, 2, 2, 0)
                     };
-                    starBadge.Child = new TextBlock
-                    {
-                        Text = "★",
-                        FontSize = 10,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = Brushes.Black,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
+                    starBadge.Child = LiquidGlassTheme.CreateSfIcon("star-filled", 10.5, Brushes.Black);
                     iconWrap.Children.Add(starBadge);
                 }
                 sp.Children.Add(iconWrap);
@@ -478,73 +867,163 @@ namespace MacOSTahoe
 
                 itemBox.Child = sp;
 
-                AppCatalogEntry cap = entry;
-                Border capBox = itemBox;
+                TileVisual tv = new TileVisual
+                {
+                    Box = itemBox,
+                    IconWrap = iconWrap,
+                    IconScale = iconScale,
+                    Entry = entry,
+                    IsHovered = false
+                };
+                _pageTiles.Add(tv);
+
+                TileVisual capTv = tv;
                 itemBox.MouseEnter += delegate
                 {
-                    img.Width = 78;
-                    img.Height = 78;
-                    capBox.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+                    capTv.IsHovered = true;
+                    UpdateSingleTileVisual(capTv, _pageTiles.IndexOf(capTv) == _selectedOnPage);
                 };
                 itemBox.MouseLeave += delegate
                 {
-                    img.Width = 72;
-                    img.Height = 72;
-                    capBox.Background = Brushes.Transparent;
+                    capTv.IsHovered = false;
+                    UpdateSingleTileVisual(capTv, _pageTiles.IndexOf(capTv) == _selectedOnPage);
                 };
                 itemBox.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
                 {
                     e.Handled = true;
-                    HideWithAnimation();
-                    ShellController.RunProcess(cap.Cmd, cap.Args);
+                    LaunchEntry(capTv.Entry);
                 };
                 itemBox.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e)
                 {
                     e.Handled = true;
-                    ShowAppContextMenu(capBox, cap);
+                    ShowAppContextMenu(capTv.Box, capTv.Entry);
                 };
 
                 _gridPanel.Children.Add(itemBox);
+                if (staggerItems != null) staggerItems.Add(itemBox);
             }
 
-            _dotsPanel.Children.Clear();
-            if (_totalPages > 1)
+            if (_pageTiles.Count > 0)
             {
-                Border prevBtn = CreatePageArrow("‹", _currentPage > 0, delegate { SwitchToPage(_currentPage - 1, -1); });
-                _dotsPanel.Children.Add(prevBtn);
-
-                for (int p = 0; p < _totalPages; p++)
-                {
-                    int pageIndex = p;
-                    bool active = (p == _currentPage);
-                    Border dot = new Border
-                    {
-                        Width = active ? 20 : 8,
-                        Height = 8,
-                        CornerRadius = new CornerRadius(4),
-                        Background = active
-                            ? Brushes.White
-                            : new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
-                        Margin = new Thickness(5, 0, 5, 0),
-                        Cursor = Cursors.Hand
-                    };
-                    dot.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-                    {
-                        e.Handled = true;
-                        SwitchToPage(pageIndex, pageIndex > _currentPage ? 1 : -1);
-                    };
-                    _dotsPanel.Children.Add(dot);
-                }
-
-                Border nextBtn = CreatePageArrow("›", _currentPage < _totalPages - 1, delegate { SwitchToPage(_currentPage + 1, 1); });
-                _dotsPanel.Children.Add(nextBtn);
+                if (_emptyStatePanel != null) _emptyStatePanel.Visibility = Visibility.Collapsed;
+                _selectedOnPage = Math.Max(0, Math.Min(_desiredSelectedOnPage, _pageTiles.Count - 1));
+                UpdateTileVisualStates();
             }
+            else
+            {
+                _selectedOnPage = 0;
+                if (_emptyStatePanel != null) _emptyStatePanel.Visibility = Visibility.Visible;
+            }
+            _desiredSelectedOnPage = 0;
+
+            RebuildPageDots();
 
             if (slideDirection != 0 && _gridTranslate != null)
             {
-                DoubleAnimation slideAnim = new DoubleAnimation(slideDirection * 48.0, 0.0, TimeSpan.FromMilliseconds(160));
+                _gridPanel.Opacity = 0.25;
+                AnimationHelper.AnimateOpacity(_gridPanel, 1.0, 180);
+                DoubleAnimation slideAnim = new DoubleAnimation
+                {
+                    From = slideDirection * 120.0,
+                    To = 0.0,
+                    Duration = TimeSpan.FromMilliseconds(240),
+                    EasingFunction = AnimationHelper.ExpoEaseOut
+                };
                 _gridTranslate.BeginAnimation(TranslateTransform.XProperty, slideAnim);
             }
+            else
+            {
+                _gridTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+                _gridTranslate.X = 0.0;
+                _gridPanel.BeginAnimation(UIElement.OpacityProperty, null);
+                _gridPanel.Opacity = 1.0;
+
+                if (staggerItems != null && staggerItems.Count > 0)
+                {
+                    AnimationHelper.StaggerFadeSlideIn(staggerItems, 9.0, 10.0, 200.0);
+                }
+            }
+        }
+
+        private void UpdateTileVisualStates()
+        {
+            for (int i = 0; i < _pageTiles.Count; i++)
+            {
+                UpdateSingleTileVisual(_pageTiles[i], i == _selectedOnPage);
+            }
+        }
+
+        private void UpdateSingleTileVisual(TileVisual tv, bool isSelected)
+        {
+            if (tv == null || tv.Box == null || tv.IconScale == null) return;
+
+            if (tv.IsHovered)
+            {
+                tv.Box.Background = _tileHoverBg;
+                tv.Box.BorderBrush = _tileHoverBorder;
+                tv.Box.Effect = _tileGlowShadow;
+                AnimationHelper.AnimateScale(tv.IconScale, 1.12, 130);
+            }
+            else if (isSelected)
+            {
+                tv.Box.Background = _tileSelectedBg;
+                tv.Box.BorderBrush = _tileSelectedBorder;
+                tv.Box.Effect = _tileGlowShadow;
+                AnimationHelper.AnimateScale(tv.IconScale, 1.05, 130);
+            }
+            else
+            {
+                tv.Box.Background = Brushes.Transparent;
+                tv.Box.BorderBrush = Brushes.Transparent;
+                tv.Box.Effect = null;
+                AnimationHelper.AnimateScale(tv.IconScale, 1.0, 150);
+            }
+        }
+
+        private void RebuildPageDots()
+        {
+            _dotsPanel.Children.Clear();
+            if (_totalPages <= 1) return;
+
+            Border prevBtn = CreatePageArrow(true, _currentPage > 0, delegate
+            {
+                SwitchToPage(_currentPage - 1, -1, 0);
+            });
+            _dotsPanel.Children.Add(prevBtn);
+
+            for (int p = 0; p < _totalPages; p++)
+            {
+                int pageIndex = p;
+                bool active = (p == _currentPage);
+                Border dot = new Border
+                {
+                    Width = active ? 22 : 8,
+                    Height = 8,
+                    CornerRadius = new CornerRadius(4),
+                    Background = active ? Brushes.White : _dotInactiveBg,
+                    Effect = active ? _dotGlowShadow : null,
+                    Margin = new Thickness(5, 0, 5, 0),
+                    Cursor = Cursors.Hand
+                };
+                if (!active)
+                {
+                    Border capDot = dot;
+                    dot.MouseEnter += delegate { capDot.Background = _dotHoverBg; };
+                    dot.MouseLeave += delegate { capDot.Background = _dotInactiveBg; };
+                }
+                dot.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+                {
+                    e.Handled = true;
+                    SwitchToPage(pageIndex, pageIndex > _currentPage ? 1 : -1, 0);
+                };
+                _dotsPanel.Children.Add(dot);
+            }
+
+            Border nextBtn = CreatePageArrow(false, _currentPage < _totalPages - 1, delegate
+            {
+                SwitchToPage(_currentPage + 1, 1, 0);
+            });
+            _dotsPanel.Children.Add(nextBtn);
         }
 
         private void ShowAppContextMenu(FrameworkElement anchor, AppCatalogEntry app)
@@ -572,29 +1051,32 @@ namespace MacOSTahoe
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(14),
                 Padding = new Thickness(5),
-                MinWidth = 225,
-                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.58, Color = Colors.Black }
+                MinWidth = 235,
+                Effect = _menuShadow
             };
 
             StackPanel stack = new StackPanel();
-            stack.Children.Add(CreateMenuRow("▶  Открыть «" + app.Title + "»", delegate
+            stack.Children.Add(CreateMenuRow("play", Brushes.White, "Открыть «" + app.Title + "»", delegate
             {
                 popup.IsOpen = false;
                 HideWithAnimation();
                 ShellController.RunProcess(app.Cmd, app.Args);
             }));
 
-            stack.Children.Add(CreateMenuRow("🛡  Запустить от имени администратора", delegate
+            stack.Children.Add(CreateMenuRow("shield", Brushes.White, "Запустить от имени администратора", delegate
             {
                 popup.IsOpen = false;
                 HideWithAnimation();
                 ShellController.RunProcessEx(app.Cmd, app.Args, true);
             }));
 
-            bool pinned = ShellController.Instance.IsAppPinnedInDock(app.Cmd) || ShellController.Instance.IsAppPinnedInDock(app.Title);
-            stack.Children.Add(CreateMenuRow(pinned ? "❌  Открепить из Dock" : "📌  Закрепить в Dock", delegate
+            bool pinned = ShellController.Instance != null &&
+                (ShellController.Instance.IsAppPinnedInDock(app.Cmd) || ShellController.Instance.IsAppPinnedInDock(app.Title));
+            stack.Children.Add(CreateMenuRow(pinned ? "close" : "pin", Brushes.White,
+                pinned ? "Открепить из Dock" : "Закрепить в Dock", delegate
             {
                 popup.IsOpen = false;
+                if (ShellController.Instance == null) return;
                 if (pinned)
                 {
                     string unpinKey = (!string.IsNullOrEmpty(app.Cmd) && !string.Equals(app.Cmd, "explorer.exe", StringComparison.OrdinalIgnoreCase))
@@ -608,17 +1090,21 @@ namespace MacOSTahoe
                 }
             }));
 
-            bool isFav = ShellController.Instance.IsFavoriteApp(app.Title);
-            stack.Children.Add(CreateMenuRow(isFav ? "☆  Убрать из Избранного" : "★  Добавить в Избранное", delegate
+            bool isFav = ShellController.Instance != null && ShellController.Instance.IsFavoriteApp(app.Title);
+            stack.Children.Add(CreateMenuRow(isFav ? "star" : "star-filled", isFav ? Brushes.White : _favStarGold,
+                isFav ? "Убрать из Избранного" : "Добавить в Избранное", delegate
             {
                 popup.IsOpen = false;
-                ShellController.Instance.ToggleFavoriteApp(app.Title);
-                RenderAppGrid(_filterBox.Text.Trim(), 0);
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.ToggleFavoriteApp(app.Title);
+                }
+                RenderAppGrid(_filterBox.Text.Trim(), 0, false);
             }));
 
             if (!string.IsNullOrEmpty(app.Cmd) && app.Cmd.IndexOf('\\') >= 0 && File.Exists(app.Cmd))
             {
-                stack.Children.Add(CreateMenuRow("📂  Открыть расположение файла", delegate
+                stack.Children.Add(CreateMenuRow("folder", Brushes.White, "Открыть расположение файла", delegate
                 {
                     popup.IsOpen = false;
                     HideWithAnimation();
@@ -629,14 +1115,17 @@ namespace MacOSTahoe
             stack.Children.Add(new Border
             {
                 Height = 1,
-                Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+                Background = _menuSeparatorBrush,
                 Margin = new Thickness(8, 4, 8, 4)
             });
 
-            stack.Children.Add(CreateMenuRow("👁  Скрыть из лаунчера", delegate
+            stack.Children.Add(CreateMenuRow("eye", _subtleWhiteIcon, "Скрыть из лаунчера", delegate
             {
                 popup.IsOpen = false;
-                ShellController.Instance.HideAppFromCatalog(app.Title);
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.HideAppFromCatalog(app.Title);
+                }
             }));
 
             outer.Child = stack;
@@ -645,21 +1134,38 @@ namespace MacOSTahoe
             popup.IsOpen = true;
         }
 
-        private FrameworkElement CreateMenuRow(string text, Action onClick)
+        private FrameworkElement CreateMenuRow(string sfIconName, Brush iconBrush, string text, Action onClick)
         {
             Border row = new Border
             {
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(10, 5, 10, 5),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 6, 10, 6),
                 Background = Brushes.Transparent,
                 Cursor = Cursors.Hand
             };
-            row.Child = new TextBlock
+
+            StackPanel sp = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Border icoSlot = new Border
+            {
+                Width = 20,
+                Height = 16,
+                Margin = new Thickness(0, 0, 8, 0),
+                Child = LiquidGlassTheme.CreateSfIcon(sfIconName, 13.0, iconBrush)
+            };
+            sp.Children.Add(icoSlot);
+            sp.Children.Add(new TextBlock
             {
                 Text = text,
                 FontSize = 13,
-                Foreground = Brushes.White
-            };
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            row.Child = sp;
+
             row.MouseEnter += delegate { row.Background = LiquidGlassTheme.AccentBlueBrush; };
             row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
             row.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
@@ -670,29 +1176,26 @@ namespace MacOSTahoe
             return row;
         }
 
-        private Border CreatePageArrow(string text, bool enabled, Action onClick)
+        private Border CreatePageArrow(bool isLeft, bool enabled, Action onClick)
         {
             Border b = new Border
             {
-                Width = 26,
-                Height = 26,
-                CornerRadius = new CornerRadius(13),
-                Background = new SolidColorBrush(Color.FromArgb(enabled ? (byte)42 : (byte)15, 255, 255, 255)),
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(14),
+                Background = enabled ? _arrowEnabledBg : _arrowDisabledBg,
                 Margin = new Thickness(10, 0, 10, 0),
                 Cursor = enabled ? Cursors.Hand : Cursors.Arrow
             };
-            b.Child = new TextBlock
-            {
-                Text = text,
-                FontSize = 16,
-                FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromArgb(enabled ? (byte)240 : (byte)80, 255, 255, 255)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, -2, 0, 0)
-            };
+            b.Child = LiquidGlassTheme.CreateSfIcon(
+                isLeft ? "chevron-left" : "chevron-right",
+                12.5,
+                enabled ? _subtleWhiteIcon : _disabledWhiteIcon);
+
             if (enabled)
             {
+                b.MouseEnter += delegate { b.Background = _arrowHoverBg; };
+                b.MouseLeave += delegate { b.Background = _arrowEnabledBg; };
                 b.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
                 {
                     e.Handled = true;
@@ -704,35 +1207,100 @@ namespace MacOSTahoe
 
         public void ShowWithAnimation()
         {
+            _animGeneration++;
+            _isClosing = false;
+
             Left = 0;
             Top = 0;
             Width = SystemParameters.PrimaryScreenWidth;
             Height = SystemParameters.PrimaryScreenHeight;
+            _scaleTransform.CenterX = Width / 2.0;
+            _scaleTransform.CenterY = Height / 2.0;
+
             if (ShellController.Instance != null)
             {
                 ShellController.Instance.RefreshInstalledAppsAsync(true);
             }
+
             _filterBox.Text = "";
             _placeholderText.Visibility = Visibility.Visible;
+            if (_clearFilterBtn != null) _clearFilterBtn.Visibility = Visibility.Collapsed;
             _currentPage = 0;
+            _desiredSelectedOnPage = 0;
+            _gridNavActive = false;
+
             RebuildCategoryPills();
-            RenderAppGrid("", 0);
+            RenderAppGrid("", 0, true);
+
+            _root.BeginAnimation(UIElement.OpacityProperty, null);
+            _root.Opacity = 0.0;
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _scaleTransform.ScaleX = 1.07;
+            _scaleTransform.ScaleY = 1.07;
+
             Show();
             Activate();
             _filterBox.Focus();
-            DoubleAnimation anim = new DoubleAnimation(1.06, 1.0, TimeSpan.FromMilliseconds(170));
-            _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
-            _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+            Keyboard.Focus(_filterBox);
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
+            {
+                if (IsVisible && !_isClosing)
+                {
+                    Activate();
+                    _filterBox.Focus();
+                    Keyboard.Focus(_filterBox);
+                }
+            }));
+
+            AnimationHelper.FadeIn(_root, 200);
+            DoubleAnimation scaleAnim = new DoubleAnimation
+            {
+                From = 1.07,
+                To = 1.0,
+                Duration = TimeSpan.FromMilliseconds(230),
+                EasingFunction = AnimationHelper.ExpoEaseOut
+            };
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
         }
 
         public void HideWithAnimation()
         {
+            HideWithAnimationCore(null);
+        }
+
+        private void HideWithAnimationCore(Action onCompleted)
+        {
             if (_appContextMenuPopup != null) _appContextMenuPopup.IsOpen = false;
-            Hide();
+            if (!IsVisible || _isClosing)
+            {
+                if (!IsVisible && onCompleted != null) onCompleted();
+                return;
+            }
+
+            _isClosing = true;
+            int gen = _animGeneration;
+
+            AnimationHelper.FadeOut(_root, 150, delegate
+            {
+                if (_animGeneration == gen && _isClosing)
+                {
+                    _isClosing = false;
+                    Hide();
+                    if (onCompleted != null) onCompleted();
+                }
+            });
+
+            DoubleAnimation scaleOut = new DoubleAnimation
+            {
+                From = _scaleTransform.ScaleX,
+                To = 1.05,
+                Duration = TimeSpan.FromMilliseconds(150),
+                EasingFunction = AnimationHelper.DefaultEaseIn
+            };
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleOut);
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleOut);
         }
     }
-
-    // =========================================================================
-    // 7. WINDOW SWITCHER / MISSION CONTROL (Обзор активных окон)
-    // =========================================================================
 }
