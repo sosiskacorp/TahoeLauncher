@@ -1,47 +1,81 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Data;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
 using System.Windows.Threading;
-using Microsoft.Win32;
 using IOPath = System.IO.Path;
-using WpfPath = System.Windows.Shapes.Path;
 
 namespace MacOSTahoe
 {
     public class DesktopWidgetsWindow : Window
     {
+        private static readonly Brush _ramAccentBrush = CreateFrozenLinearBrush(
+            Color.FromRgb(48, 162, 255), Color.FromRgb(10, 132, 255));
+        private static readonly Brush _diskAccentBrush = CreateFrozenLinearBrush(
+            Color.FromRgb(64, 224, 108), Color.FromRgb(48, 209, 88));
+        private static readonly Brush _appsAccentBrush = CreateFrozenLinearBrush(
+            Color.FromRgb(212, 118, 255), Color.FromRgb(191, 90, 242));
+
+        private static readonly Brush _ramIconBrush = CreateFrozenBrush(Color.FromRgb(10, 132, 255));
+        private static readonly Brush _diskIconBrush = CreateFrozenBrush(Color.FromRgb(48, 209, 88));
+        private static readonly Brush _appsIconBrush = CreateFrozenBrush(Color.FromRgb(191, 90, 242));
+        private static readonly Brush _goldBrush = CreateFrozenBrush(Color.FromRgb(255, 204, 0));
+
+        private static readonly Brush _trackBrushDark = CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _trackBrushLight = CreateFrozenBrush(Color.FromArgb(34, 20, 26, 40));
+
+        private static readonly Brush _noteWellDark = CreateFrozenBrush(Color.FromArgb(36, 0, 0, 0));
+        private static readonly Brush _noteWellLight = CreateFrozenBrush(Color.FromArgb(145, 255, 255, 255));
+
+        private static readonly CultureInfo _ruCulture = new CultureInfo("ru-RU");
+
+        private readonly List<Border> _widgetCards = new List<Border>();
+        private readonly List<Border> _cardSheens = new List<Border>();
+
         private TextBlock _timeText;
         private TextBlock _dateText;
+        private Border _settingsChip;
+        private TextBlock _settingsChipText;
+
+        private Border _ramTrack;
         private Border _ramFillBar;
+        private TextBlock _ramTitleText;
         private TextBlock _ramLabel;
+
+        private Border _diskTrack;
         private Border _diskFillBar;
+        private TextBlock _diskTitleText;
         private TextBlock _diskLabel;
+
+        private Border _appsTrack;
         private Border _appsFillBar;
+        private TextBlock _appsTitleText;
         private TextBlock _appsLabel;
+
+        private TextBlock _favTitleText;
+        private Border _allAppsPill;
+        private TextBlock _allAppsText;
         private WrapPanel _favWrap;
+
+        private TextBlock _noteTitleText;
+        private TextBlock _noteStatusText;
+        private Border _noteWell;
         private TextBox _noteBox;
+
         private DispatcherTimer _timer;
         private DispatcherTimer _noteSaveTimer;
+
+        private double _lastRamBarWidth = -1.0;
+        private double _lastDiskBarWidth = -1.0;
+        private double _lastAppsBarWidth = -1.0;
+        private bool _lastDarkMode = true;
 
         public DesktopWidgetsWindow()
         {
@@ -51,13 +85,14 @@ namespace MacOSTahoe
             ResizeMode = ResizeMode.NoResize;
             Topmost = false;
             ShowInTaskbar = false;
-            Width = 340;
-            Height = 640;
+            Width = 346;
+            SizeToContent = SizeToContent.Height;
             Left = Math.Max(10, SystemParameters.PrimaryScreenWidth - Width - 18);
             Top = 44;
             Background = Brushes.Transparent;
             FontFamily = LiquidGlassTheme.UiFont;
 
+            _lastDarkMode = LiquidGlassTheme.IsDarkMode;
             BuildUI();
 
             SourceInitialized += delegate
@@ -88,6 +123,24 @@ namespace MacOSTahoe
             OnTick(null, EventArgs.Empty);
         }
 
+        private static Brush CreateFrozenBrush(Color color)
+        {
+            SolidColorBrush b = new SolidColorBrush(color);
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static Brush CreateFrozenLinearBrush(Color c1, Color c2)
+        {
+            LinearGradientBrush b = new LinearGradientBrush();
+            b.StartPoint = new Point(0, 0);
+            b.EndPoint = new Point(1, 0);
+            b.GradientStops.Add(new GradientStop(c1, 0.0));
+            b.GradientStops.Add(new GradientStop(c2, 1.0));
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
         public void UpdateDimensionsForScreen()
         {
             try
@@ -99,12 +152,20 @@ namespace MacOSTahoe
             catch { }
         }
 
+        private static string FormatLocalizedDate(DateTime now)
+        {
+            string raw = now.ToString("dddd, d MMMM", _ruCulture);
+            if (string.IsNullOrEmpty(raw)) return raw;
+            return char.ToUpper(raw[0], _ruCulture) + raw.Substring(1);
+        }
+
         private void BuildUI()
         {
             StackPanel root = new StackPanel();
 
             // WIDGET 1: Clock & System Telemetry Card
-            Border clockCard = CreateWidgetCard();
+            StackPanel clockStack = new StackPanel();
+            Border clockCard = CreateWidgetCard(clockStack);
             clockCard.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 if (e.ButtonState == MouseButtonState.Pressed)
@@ -113,7 +174,6 @@ namespace MacOSTahoe
                 }
             };
 
-            StackPanel clockStack = new StackPanel();
             Grid headerRow = new Grid();
             headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -123,114 +183,228 @@ namespace MacOSTahoe
                 Text = DateTime.Now.ToString("HH:mm"),
                 FontSize = 38,
                 FontWeight = FontWeights.Light,
-                Foreground = Brushes.White
+                Foreground = LiquidGlassTheme.PrimaryTextBrush
             };
             Grid.SetColumn(_timeText, 0);
             headerRow.Children.Add(_timeText);
 
-            Border settingsChip = new Border
+            _settingsChip = new Border
             {
-                CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)),
-                Padding = new Thickness(9, 4, 9, 4),
+                CornerRadius = new CornerRadius(11),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(9, 5, 10, 5),
                 VerticalAlignment = VerticalAlignment.Top,
                 Cursor = Cursors.Hand,
                 ToolTip = "Открыть Настройки лаунчера"
             };
-            settingsChip.Child = new TextBlock { Text = "⚙ Лаунчер", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
-            settingsChip.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            StackPanel settingsChipContent = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            UIElement settingsIcon = LiquidGlassTheme.CreateSfIcon("settings", 12.0, LiquidGlassTheme.PrimaryTextBrush);
+            FrameworkElement settingsIconFe = settingsIcon as FrameworkElement;
+            if (settingsIconFe != null) settingsIconFe.Margin = new Thickness(0, 0, 5, 0);
+            settingsChipContent.Children.Add(settingsIcon);
+            _settingsChipText = new TextBlock
+            {
+                Text = "Лаунчер",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            settingsChipContent.Children.Add(_settingsChipText);
+            _settingsChip.Child = settingsChipContent;
+
+            _settingsChip.MouseEnter += delegate
+            {
+                _settingsChip.Background = LiquidGlassTheme.CreateHoverPillBrush();
+            };
+            _settingsChip.MouseLeave += delegate
+            {
+                _settingsChip.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+            };
+            _settingsChip.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
-                ShellController.Instance.ShowLauncherSettings();
+                if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings();
             };
-            Grid.SetColumn(settingsChip, 1);
-            headerRow.Children.Add(settingsChip);
+            Grid.SetColumn(_settingsChip, 1);
+            headerRow.Children.Add(_settingsChip);
             clockStack.Children.Add(headerRow);
 
-            CultureInfo ru = new CultureInfo("ru-RU");
             _dateText = new TextBlock
             {
-                Text = DateTime.Now.ToString("dddd, d MMMM", ru),
+                Text = FormatLocalizedDate(DateTime.Now),
                 FontSize = 12.5,
                 FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Color.FromArgb(185, 235, 235, 245)),
-                Margin = new Thickness(0, 0, 0, 12)
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                Margin = new Thickness(1, 0, 0, 12)
             };
             clockStack.Children.Add(_dateText);
 
-            clockStack.Children.Add(CreateMetricBar("Память ОЗУ", out _ramLabel, out _ramFillBar, Color.FromRgb(10, 132, 255)));
-            clockStack.Children.Add(CreateMetricBar("Диск C:", out _diskLabel, out _diskFillBar, Color.FromRgb(48, 209, 88)));
-            clockStack.Children.Add(CreateMetricBar("Активные окна", out _appsLabel, out _appsFillBar, Color.FromRgb(191, 90, 242)));
+            clockStack.Children.Add(CreateMetricBar(
+                "memory", _ramIconBrush, "Память ОЗУ",
+                out _ramTitleText, out _ramLabel, out _ramTrack, out _ramFillBar, _ramAccentBrush));
+            clockStack.Children.Add(CreateMetricBar(
+                "disk", _diskIconBrush, "Диск C:",
+                out _diskTitleText, out _diskLabel, out _diskTrack, out _diskFillBar, _diskAccentBrush));
+            clockStack.Children.Add(CreateMetricBar(
+                "windows", _appsIconBrush, "Активные окна",
+                out _appsTitleText, out _appsLabel, out _appsTrack, out _appsFillBar, _appsAccentBrush));
 
-            clockCard.Child = clockStack;
             root.Children.Add(clockCard);
 
             // WIDGET 2: Quick Launch / Favorites Card
-            Border favCard = CreateWidgetCard();
             StackPanel favStack = new StackPanel();
-            Grid favHeader = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            Border favCard = CreateWidgetCard(favStack);
+
+            Grid favHeader = new Grid { Margin = new Thickness(0, 0, 0, 9) };
             favHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             favHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            favHeader.Children.Add(new TextBlock
+            StackPanel favTitleRow = new StackPanel
             {
-                Text = "★ Быстрый запуск",
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            UIElement starIcon = LiquidGlassTheme.CreateSfIcon("star-filled", 13.0, _goldBrush);
+            FrameworkElement starFe = starIcon as FrameworkElement;
+            if (starFe != null) starFe.Margin = new Thickness(0, 0, 6, 0);
+            favTitleRow.Children.Add(starIcon);
+
+            _favTitleText = new TextBlock
+            {
+                Text = "Быстрый запуск",
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White
-            });
-
-            TextBlock allAppsLink = new TextBlock
-            {
-                Text = "Все →",
-                FontSize = 11.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(100, 210, 255)),
-                Cursor = Cursors.Hand
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
-            allAppsLink.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            favTitleRow.Children.Add(_favTitleText);
+            Grid.SetColumn(favTitleRow, 0);
+            favHeader.Children.Add(favTitleRow);
+
+            _allAppsPill = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = Brushes.Transparent,
+                Padding = new Thickness(7, 3, 6, 3),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            StackPanel allAppsRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _allAppsText = new TextBlock
+            {
+                Text = "Все",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.AccentBlueBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            allAppsRow.Children.Add(_allAppsText);
+            UIElement chevronIcon = LiquidGlassTheme.CreateSfIcon("chevron-right", 11.0, LiquidGlassTheme.AccentBlueBrush);
+            FrameworkElement chevFe = chevronIcon as FrameworkElement;
+            if (chevFe != null) chevFe.Margin = new Thickness(3, 1, 0, 0);
+            allAppsRow.Children.Add(chevronIcon);
+            _allAppsPill.Child = allAppsRow;
+            _allAppsPill.MouseEnter += delegate { _allAppsPill.Background = LiquidGlassTheme.CreateHoverPillBrush(); };
+            _allAppsPill.MouseLeave += delegate { _allAppsPill.Background = Brushes.Transparent; };
+            _allAppsPill.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
-                ShellController.Instance.ToggleLaunchpad();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleLaunchpad();
             };
-            Grid.SetColumn(allAppsLink, 1);
-            favHeader.Children.Add(allAppsLink);
+            Grid.SetColumn(_allAppsPill, 1);
+            favHeader.Children.Add(_allAppsPill);
             favStack.Children.Add(favHeader);
 
             _favWrap = new WrapPanel();
             favStack.Children.Add(_favWrap);
-            favCard.Child = favStack;
             root.Children.Add(favCard);
 
             // WIDGET 3: Quick Notes Card
-            Border noteCard = CreateWidgetCard();
             StackPanel noteStack = new StackPanel();
-            noteStack.Children.Add(new TextBlock
+            Border noteCard = CreateWidgetCard(noteStack);
+
+            Grid noteHeader = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            noteHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            noteHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel noteTitleRow = new StackPanel
             {
-                Text = "📝 Заметки рабочего стола",
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            UIElement noteIcon = LiquidGlassTheme.CreateSfIcon("note", 13.0, _goldBrush);
+            FrameworkElement noteFe = noteIcon as FrameworkElement;
+            if (noteFe != null) noteFe.Margin = new Thickness(0, 0, 6, 0);
+            noteTitleRow.Children.Add(noteIcon);
+
+            _noteTitleText = new TextBlock
+            {
+                Text = "Заметки рабочего стола",
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
-                Margin = new Thickness(0, 0, 0, 6)
-            });
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            noteTitleRow.Children.Add(_noteTitleText);
+            Grid.SetColumn(noteTitleRow, 0);
+            noteHeader.Children.Add(noteTitleRow);
+
+            _noteStatusText = new TextBlock
+            {
+                Text = "Автосохранение",
+                FontSize = 10.0,
+                Foreground = LiquidGlassTheme.MutedTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_noteStatusText, 1);
+            noteHeader.Children.Add(_noteStatusText);
+            noteStack.Children.Add(noteHeader);
+
+            string initialNote = "";
+            if (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.QuickNoteText != null)
+            {
+                initialNote = ShellController.Instance.Config.QuickNoteText;
+            }
+
+            _noteWell = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Background = LiquidGlassTheme.IsDarkMode ? _noteWellDark : _noteWellLight,
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1)
+            };
 
             _noteBox = new TextBox
             {
-                Text = ShellController.Instance.Config.QuickNoteText ?? "",
+                Text = initialNote,
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
-                Height = 86,
-                Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
-                BorderThickness = new Thickness(1),
-                Foreground = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)),
-                CaretBrush = Brushes.White,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Height = 84,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                CaretBrush = LiquidGlassTheme.PrimaryTextBrush,
+                SelectionBrush = LiquidGlassTheme.AccentBlueBrush,
                 FontSize = 12,
-                Padding = new Thickness(8, 6, 8, 6)
+                Padding = new Thickness(10, 8, 10, 8)
             };
             _noteBox.TextChanged += delegate
             {
                 if (ShellController.Instance == null || ShellController.Instance.Config == null) return;
                 ShellController.Instance.Config.QuickNoteText = _noteBox.Text;
+                if (_noteStatusText != null) _noteStatusText.Text = "Сохранение...";
                 if (_noteSaveTimer == null)
                 {
                     _noteSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
@@ -238,76 +412,201 @@ namespace MacOSTahoe
                     {
                         _noteSaveTimer.Stop();
                         if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+                        if (_noteStatusText != null) _noteStatusText.Text = "Сохранено";
                     };
                 }
                 _noteSaveTimer.Stop();
                 _noteSaveTimer.Start();
             };
-            noteStack.Children.Add(_noteBox);
-            noteCard.Child = noteStack;
+            _noteWell.Child = _noteBox;
+            noteStack.Children.Add(_noteWell);
             root.Children.Add(noteCard);
 
             Content = root;
             RefreshFavorites();
         }
 
-        private Border CreateWidgetCard()
+        private Border CreateWidgetCard(UIElement innerContent)
         {
-            return new Border
+            const double cardRadius = 22.0;
+
+            Border card = new Border
             {
-                Margin = new Thickness(8, 6, 8, 6),
-                CornerRadius = new CornerRadius(20),
-                Background = LiquidGlassTheme.CreateGlassBrush(185, 210),
+                Margin = new Thickness(10, 5, 10, 7),
+                CornerRadius = new CornerRadius(cardRadius),
+                Background = LiquidGlassTheme.CreateCardGlassBrush(false),
                 BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(14, 12, 14, 12),
-                Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 6, Opacity = 0.45, Color = Colors.Black }
+                Effect = LiquidGlassTheme.CreateSoftShadow(22.0, 6.0, 0.42)
             };
+
+            Grid clippedHost = new Grid();
+            clippedHost.SizeChanged += delegate
+            {
+                double w = clippedHost.ActualWidth;
+                double h = clippedHost.ActualHeight;
+                if (w > 0.0 && h > 0.0)
+                {
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), cardRadius - 1.0, cardRadius - 1.0);
+                    if (clip.CanFreeze) clip.Freeze();
+                    clippedHost.Clip = clip;
+                }
+            };
+
+            Border topSheen = new Border
+            {
+                Height = 32.0,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                IsHitTestVisible = false
+            };
+            clippedHost.Children.Add(topSheen);
+
+            Border pad = new Border
+            {
+                Padding = new Thickness(15, 13, 15, 13),
+                Child = innerContent
+            };
+            clippedHost.Children.Add(pad);
+
+            card.Child = clippedHost;
+            _widgetCards.Add(card);
+            _cardSheens.Add(topSheen);
+            return card;
         }
 
-        private FrameworkElement CreateMetricBar(string title, out TextBlock valBlock, out Border fillBorder, Color accent)
+        private FrameworkElement CreateMetricBar(
+            string sfIconName,
+            Brush iconBrush,
+            string title,
+            out TextBlock titleBlock,
+            out TextBlock valBlock,
+            out Border trackBorder,
+            out Border fillBorder,
+            Brush fillBrush)
         {
-            StackPanel sp = new StackPanel { Margin = new Thickness(0, 4, 0, 4) };
+            StackPanel sp = new StackPanel { Margin = new Thickness(0, 4, 0, 5) };
+
             Grid row = new Grid();
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            row.Children.Add(new TextBlock
+            StackPanel titleRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            UIElement icon = LiquidGlassTheme.CreateSfIcon(sfIconName, 12.0, iconBrush);
+            FrameworkElement iconFe = icon as FrameworkElement;
+            if (iconFe != null) iconFe.Margin = new Thickness(0, 0, 6, 0);
+            titleRow.Children.Add(icon);
+
+            titleBlock = new TextBlock
             {
                 Text = title,
-                FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromArgb(190, 235, 235, 245))
-            });
+                FontSize = 11.5,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            titleRow.Children.Add(titleBlock);
+            Grid.SetColumn(titleRow, 0);
+            row.Children.Add(titleRow);
+
             valBlock = new TextBlock
             {
                 Text = "0%",
-                FontSize = 11,
+                FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(valBlock, 1);
             row.Children.Add(valBlock);
             sp.Children.Add(row);
 
-            Border track = new Border
+            trackBorder = new Border
             {
-                Height = 6,
-                CornerRadius = new CornerRadius(3),
-                Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
-                Margin = new Thickness(0, 3, 0, 0),
+                Height = 6.5,
+                CornerRadius = new CornerRadius(3.25),
+                Background = LiquidGlassTheme.IsDarkMode ? _trackBrushDark : _trackBrushLight,
+                Margin = new Thickness(0, 4, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
             fillBorder = new Border
             {
-                Height = 6,
-                Width = 80,
-                CornerRadius = new CornerRadius(3),
-                Background = new SolidColorBrush(accent),
+                Height = 6.5,
+                Width = 10.0,
+                CornerRadius = new CornerRadius(3.25),
+                Background = fillBrush,
                 HorizontalAlignment = HorizontalAlignment.Left
             };
-            track.Child = fillBorder;
-            sp.Children.Add(track);
+            trackBorder.Child = fillBorder;
+            sp.Children.Add(trackBorder);
             return sp;
+        }
+
+        private void ApplyThemeVisuals()
+        {
+            bool dark = LiquidGlassTheme.IsDarkMode;
+            _lastDarkMode = dark;
+
+            Brush cardBg = LiquidGlassTheme.CreateCardGlassBrush(false);
+            Brush specRim = LiquidGlassTheme.CreateSpecularBorderBrush();
+            Brush topSheen = LiquidGlassTheme.CreateTopSheenBrush();
+
+            for (int i = 0; i < _widgetCards.Count; i++)
+            {
+                _widgetCards[i].Background = cardBg;
+                _widgetCards[i].BorderBrush = specRim;
+            }
+            for (int i = 0; i < _cardSheens.Count; i++)
+            {
+                _cardSheens[i].Background = topSheen;
+            }
+
+            if (_timeText != null) _timeText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_dateText != null) _dateText.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            if (_settingsChip != null)
+            {
+                _settingsChip.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+                _settingsChip.BorderBrush = LiquidGlassTheme.DividerBrush;
+                StackPanel contentPanel = _settingsChip.Child as StackPanel;
+                if (contentPanel != null && contentPanel.Children.Count > 0)
+                {
+                    contentPanel.Children[0] = LiquidGlassTheme.CreateSfIcon("settings", 12.0, LiquidGlassTheme.PrimaryTextBrush);
+                    FrameworkElement fe = contentPanel.Children[0] as FrameworkElement;
+                    if (fe != null) fe.Margin = new Thickness(0, 0, 5, 0);
+                }
+            }
+            if (_settingsChipText != null) _settingsChipText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+
+            if (_ramTitleText != null) _ramTitleText.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            if (_ramLabel != null) _ramLabel.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_ramTrack != null) _ramTrack.Background = dark ? _trackBrushDark : _trackBrushLight;
+
+            if (_diskTitleText != null) _diskTitleText.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            if (_diskLabel != null) _diskLabel.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_diskTrack != null) _diskTrack.Background = dark ? _trackBrushDark : _trackBrushLight;
+
+            if (_appsTitleText != null) _appsTitleText.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            if (_appsLabel != null) _appsLabel.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_appsTrack != null) _appsTrack.Background = dark ? _trackBrushDark : _trackBrushLight;
+
+            if (_favTitleText != null) _favTitleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_noteTitleText != null) _noteTitleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_noteStatusText != null) _noteStatusText.Foreground = LiquidGlassTheme.MutedTextBrush;
+            if (_noteWell != null)
+            {
+                _noteWell.Background = dark ? _noteWellDark : _noteWellLight;
+                _noteWell.BorderBrush = LiquidGlassTheme.DividerBrush;
+            }
+            if (_noteBox != null)
+            {
+                _noteBox.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+                _noteBox.CaretBrush = LiquidGlassTheme.PrimaryTextBrush;
+            }
+
+            RefreshFavorites();
         }
 
         public void RefreshFavorites()
@@ -335,17 +634,25 @@ namespace MacOSTahoe
                 if (matched == null) continue;
 
                 AppCatalogEntry cap = matched;
+                ScaleTransform chipScale = new ScaleTransform(1.0, 1.0);
+                TranslateTransform chipLift = new TranslateTransform(0.0, 0.0);
+                TransformGroup chipTransform = new TransformGroup();
+                chipTransform.Children.Add(chipScale);
+                chipTransform.Children.Add(chipLift);
+
                 Border chip = new Border
                 {
                     Width = 92,
-                    Height = 66,
+                    Height = 70,
                     Margin = new Thickness(3),
-                    CornerRadius = new CornerRadius(12),
-                    Background = new SolidColorBrush(Color.FromArgb(32, 255, 255, 255)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+                    CornerRadius = new CornerRadius(14),
+                    Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                    BorderBrush = LiquidGlassTheme.DividerBrush,
                     BorderThickness = new Thickness(1),
                     Cursor = Cursors.Hand,
-                    ToolTip = "Открыть " + cap.Title
+                    ToolTip = "Открыть " + cap.Title,
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = chipTransform
                 };
 
                 StackPanel sp = new StackPanel
@@ -365,24 +672,80 @@ namespace MacOSTahoe
                 {
                     Text = cap.Title,
                     FontSize = 10.5,
-                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = LiquidGlassTheme.PrimaryTextBrush,
                     TextAlignment = TextAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxWidth = 84,
-                    Margin = new Thickness(0, 4, 0, 0)
+                    MaxWidth = 82,
+                    Margin = new Thickness(0, 5, 0, 0)
                 });
                 chip.Child = sp;
 
-                chip.MouseEnter += delegate { chip.Background = new SolidColorBrush(Color.FromArgb(65, 10, 132, 255)); };
-                chip.MouseLeave += delegate { chip.Background = new SolidColorBrush(Color.FromArgb(32, 255, 255, 255)); };
+                chip.MouseEnter += delegate
+                {
+                    chip.Background = LiquidGlassTheme.CreateHoverPillBrush();
+                    chip.BorderBrush = LiquidGlassTheme.AccentBlueBrush;
+                    AnimationHelper.AnimateScale(chipScale, 1.05, 160);
+                    DoubleAnimation liftAnim = new DoubleAnimation
+                    {
+                        To = -2.5,
+                        Duration = TimeSpan.FromMilliseconds(160),
+                        EasingFunction = AnimationHelper.SpringEaseOut
+                    };
+                    chipLift.BeginAnimation(TranslateTransform.YProperty, liftAnim);
+                };
+                chip.MouseLeave += delegate
+                {
+                    chip.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+                    chip.BorderBrush = LiquidGlassTheme.DividerBrush;
+                    AnimationHelper.AnimateScale(chipScale, 1.0, 160);
+                    DoubleAnimation dropAnim = new DoubleAnimation
+                    {
+                        To = 0.0,
+                        Duration = TimeSpan.FromMilliseconds(160),
+                        EasingFunction = AnimationHelper.DefaultEaseOut
+                    };
+                    chipLift.BeginAnimation(TranslateTransform.YProperty, dropAnim);
+                };
                 chip.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
                 {
                     e.Handled = true;
+                    AnimationHelper.AnimateScale(chipScale, 0.96, 80);
                     ShellController.RunProcess(cap.Cmd, cap.Args);
+                };
+                chip.MouseLeftButtonUp += delegate
+                {
+                    AnimationHelper.AnimateScale(chipScale, chip.IsMouseOver ? 1.05 : 1.0, 120);
                 };
 
                 _favWrap.Children.Add(chip);
                 shown++;
+            }
+
+            if (shown == 0)
+            {
+                _favWrap.Children.Add(new TextBlock
+                {
+                    Text = "Добавьте избранные приложения через ПКМ в меню «Приложения»",
+                    FontSize = 11,
+                    Foreground = LiquidGlassTheme.MutedTextBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(2, 4, 2, 4)
+                });
+            }
+        }
+
+        private void AnimateBarIfChanged(Border fillBar, Border trackBar, double ratio01, ref double lastWidth)
+        {
+            if (fillBar == null) return;
+            double trackWidth = (trackBar != null && trackBar.ActualWidth > 20.0) ? trackBar.ActualWidth : 292.0;
+            double clamped = Math.Max(0.0, Math.Min(1.0, ratio01));
+            double targetWidth = Math.Max(10.0, Math.Min(trackWidth, trackWidth * clamped));
+
+            if (Math.Abs(targetWidth - lastWidth) > 0.5)
+            {
+                lastWidth = targetWidth;
+                AnimationHelper.AnimateWidth(fillBar, targetWidth, 320);
             }
         }
 
@@ -391,11 +754,15 @@ namespace MacOSTahoe
             if (!IsVisible) return;
             if (!IsActive) NativeMethods.SendWindowToBottom(this);
 
-            CultureInfo ru = new CultureInfo("ru-RU");
-            _timeText.Text = DateTime.Now.ToString("HH:mm");
-            _dateText.Text = DateTime.Now.ToString("dddd, d MMMM", ru);
+            if (LiquidGlassTheme.IsDarkMode != _lastDarkMode)
+            {
+                ApplyThemeVisuals();
+            }
 
-            double trackWidth = 280.0;
+            DateTime now = DateTime.Now;
+            _timeText.Text = now.ToString("HH:mm");
+            _dateText.Text = FormatLocalizedDate(now);
+
             NativeMethods.MEMORYSTATUSEX mem = new NativeMethods.MEMORYSTATUSEX();
             mem.dwLength = (uint)Marshal.SizeOf(mem);
             if (NativeMethods.GlobalMemoryStatusEx(ref mem))
@@ -403,7 +770,7 @@ namespace MacOSTahoe
                 double usedGb = (mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0);
                 double totalGb = mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
                 _ramLabel.Text = string.Format("{0:0.0} / {1:0} ГБ ({2}%)", usedGb, totalGb, mem.dwMemoryLoad);
-                _ramFillBar.Width = Math.Max(10, trackWidth * (mem.dwMemoryLoad / 100.0));
+                AnimateBarIfChanged(_ramFillBar, _ramTrack, mem.dwMemoryLoad / 100.0, ref _lastRamBarWidth);
             }
 
             try
@@ -415,9 +782,9 @@ namespace MacOSTahoe
                 {
                     double freeGb = di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
                     double totalGb = di.TotalSize / (1024.0 * 1024.0 * 1024.0);
-                    double usedPct = ((totalGb - freeGb) / totalGb) * 100.0;
+                    double usedRatio = totalGb > 0.0 ? ((totalGb - freeGb) / totalGb) : 0.0;
                     _diskLabel.Text = string.Format("Свободно {0:0} ГБ", freeGb);
-                    _diskFillBar.Width = Math.Max(10, trackWidth * (usedPct / 100.0));
+                    AnimateBarIfChanged(_diskFillBar, _diskTrack, usedRatio, ref _lastDiskBarWidth);
                 }
             }
             catch { }
@@ -426,12 +793,8 @@ namespace MacOSTahoe
             {
                 int winCount = ShellController.Instance.GetOpenApplicationWindows().Count;
                 _appsLabel.Text = string.Format("{0} активных", winCount);
-                _appsFillBar.Width = Math.Max(12, Math.Min(trackWidth, trackWidth * (winCount / 14.0)));
+                AnimateBarIfChanged(_appsFillBar, _appsTrack, winCount / 14.0, ref _lastAppsBarWidth);
             }
         }
     }
-
-    // =========================================================================
-    // 4. CONTROL CENTER WINDOW (Пункт управления)
-    // =========================================================================
 }
