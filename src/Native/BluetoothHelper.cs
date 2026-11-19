@@ -9,20 +9,21 @@ namespace MacOSTahoe
     public static class BluetoothHelper
     {
         public static bool IsBluetoothEnabled { get; private set; }
+        public static bool HasBluetoothRadio { get; private set; }
         public static event Action StateChanged;
 
-        private static bool _initialized = false;
-        private static bool _isToggling = false;
+        private static int _initialized = 0;
+        private static int _toggling = 0;
 
         static BluetoothHelper()
         {
-            IsBluetoothEnabled = true; // default optimistic
+            IsBluetoothEnabled = true; // optimistic until first radio poll completes
+            HasBluetoothRadio = true;
         }
 
         public static void Initialize()
         {
-            if (_initialized) return;
-            _initialized = true;
+            if (Interlocked.CompareExchange(ref _initialized, 1, 0) != 0) return;
             RefreshStateAsync();
         }
 
@@ -35,26 +36,29 @@ namespace MacOSTahoe
                     string scriptPath = GetScriptPath();
                     if (!File.Exists(scriptPath)) EnsureScriptExists(scriptPath);
 
-                    ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Kind Bluetooth -Action Get")
-                    {
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        StandardOutputEncoding = Encoding.UTF8
-                    };
+                    string outStr;
+                    int exitCode;
+                    bool ok = NativeMethods.RunHiddenProcess(
+                        "powershell.exe",
+                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Kind Bluetooth -Action Get",
+                        4500, out outStr, out exitCode);
+                    if (!ok) return;
 
-                    using (Process p = Process.Start(psi))
+                    if (outStr.Contains("RADIO_NOT_FOUND"))
                     {
-                        string outStr = p.StandardOutput.ReadToEnd();
-                        p.WaitForExit(3000);
-                        // Output format: RADIO_STATE|Bluetooth|On or Off
-                        if (outStr.Contains("RADIO_STATE|Bluetooth|"))
-                        {
-                            bool on = outStr.Contains("|On");
-                            IsBluetoothEnabled = on;
-                            if (StateChanged != null) StateChanged();
-                        }
+                        HasBluetoothRadio = false;
+                        IsBluetoothEnabled = false;
+                        if (StateChanged != null) StateChanged();
+                        return;
+                    }
+
+                    // Output format: RADIO_STATE|Bluetooth|On or Off
+                    if (outStr.Contains("RADIO_STATE|Bluetooth|"))
+                    {
+                        HasBluetoothRadio = true;
+                        bool on = outStr.Contains("|On");
+                        IsBluetoothEnabled = on;
+                        if (StateChanged != null) StateChanged();
                     }
                 }
                 catch { }
@@ -63,13 +67,14 @@ namespace MacOSTahoe
 
         public static void ToggleBluetooth()
         {
+            if (!HasBluetoothRadio) return;
             SetBluetoothEnabled(!IsBluetoothEnabled);
         }
 
         public static void SetBluetoothEnabled(bool enable)
         {
-            if (_isToggling) return;
-            _isToggling = true;
+            if (!HasBluetoothRadio) return;
+            if (Interlocked.CompareExchange(ref _toggling, 1, 0) != 0) return;
             IsBluetoothEnabled = enable;
             if (StateChanged != null) StateChanged();
 
@@ -81,24 +86,17 @@ namespace MacOSTahoe
                     if (!File.Exists(scriptPath)) EnsureScriptExists(scriptPath);
 
                     string act = enable ? "On" : "Off";
-                    ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Kind Bluetooth -Action " + act)
-                    {
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        StandardOutputEncoding = Encoding.UTF8
-                    };
-
-                    using (Process p = Process.Start(psi))
-                    {
-                        p.WaitForExit(4000);
-                    }
+                    string outStr;
+                    int exitCode;
+                    NativeMethods.RunHiddenProcess(
+                        "powershell.exe",
+                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Kind Bluetooth -Action " + act,
+                        5000, out outStr, out exitCode);
                 }
                 catch { }
                 finally
                 {
-                    _isToggling = false;
+                    Interlocked.Exchange(ref _toggling, 0);
                     RefreshStateAsync();
                 }
             });
@@ -121,6 +119,7 @@ namespace MacOSTahoe
     [string]$Kind = ""Bluetooth"",
     [string]$Action = ""Get""
 )
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($winRtTask, $resultType) {
@@ -132,7 +131,7 @@ function Await($winRtTask, $resultType) {
 [Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
 $op = [Windows.Devices.Radios.Radio]::GetRadiosAsync()
 $radios = Await $op ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
-$r = $radios | Where-Object { $_.Kind -eq $Kind }
+$r = @($radios | Where-Object { $_.Kind -eq $Kind }) | Select-Object -First 1
 if (-not $r) {
     Write-Host ""RADIO_NOT_FOUND""
     exit

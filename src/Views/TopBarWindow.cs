@@ -39,6 +39,9 @@ namespace MacOSTahoe
         private TextBlock _langText;
         private TextBlock _cpuMemText;
         private Popup _activeMenuPopup;
+        private FrameworkElement _lastMenuClosedTarget;
+        private DateTime _lastMenuClosedAt = DateTime.MinValue;
+        private HwndSource _hwndSource;
         private bool _appBarRegistered = false;
         private uint _appBarCallbackMsg = 0;
         private DispatcherTimer _pollTimer;
@@ -48,7 +51,25 @@ namespace MacOSTahoe
         private KeyboardHookHost _kbHook;
         private bool _winKeyDown = false;
         private bool _otherKeyWhileWin = false;
-        private bool _appSwitcherPending = false;
+        private volatile bool _appSwitcherPending = false;
+        private volatile bool _swallowNextTabUp = false;
+
+        public bool HasOpenMenu
+        {
+            get { return _activeMenuPopup != null && _activeMenuPopup.IsOpen; }
+        }
+
+        private void OnNetworkStatusChanged()
+        {
+            try
+            {
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate { UpdateNetworkIcon(); }));
+                }
+            }
+            catch { }
+        }
 
         public TopBarWindow()
         {
@@ -66,6 +87,9 @@ namespace MacOSTahoe
             FontFamily = LiquidGlassTheme.UiFont;
 
             BuildUI();
+
+            NetworkHelper.StatusUpdated += OnNetworkStatusChanged;
+            NetworkHelper.WifiStateChanged += OnNetworkStatusChanged;
 
             SourceInitialized += OnSourceInitialized;
             Closed += OnClosed;
@@ -114,13 +138,24 @@ namespace MacOSTahoe
             EnforceWorkArea();
 
             WindowInteropHelper helper = new WindowInteropHelper(this);
-            HwndSource src = HwndSource.FromHwnd(helper.Handle);
-            if (src != null) src.AddHook(WndProc);
-            // Register Win+Shift+A (9002) for Settings Hub (Alt+Space handled in low-level hook)
-            NativeMethods.RegisterHotKey(helper.Handle, 9002, 0x0008 | 0x0004, 0x41);
+            _hwndSource = HwndSource.FromHwnd(helper.Handle);
+            if (_hwndSource != null) _hwndSource.AddHook(WndProc);
 
             _kbHook = new KeyboardHookHost(KeyboardHookCallback);
             _kbHook.Start();
+        }
+
+        private static bool IsPhysicalWinDown()
+        {
+            return ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0) ||
+                   ((NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0);
+        }
+
+        private static bool IsPhysicalAltDown()
+        {
+            return ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) ||
+                   ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) ||
+                   ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
         }
 
         /// <summary>Runs on the dedicated hook thread; returns true to swallow the key.</summary>
@@ -148,7 +183,8 @@ namespace MacOSTahoe
                     {
                         if (isKeyDown)
                         {
-                            if (!_winKeyDown)
+                            bool thisWinAlreadyDown = (NativeMethods.GetAsyncKeyState(vkCode) & 0x8000) != 0;
+                            if (!_winKeyDown || !thisWinAlreadyDown)
                             {
                                 _winKeyDown = true;
                                 _otherKeyWhileWin = false;
@@ -170,258 +206,347 @@ namespace MacOSTahoe
                             }
                         }
                     }
-                    else if (isKeyUp)
+                    else
                     {
-                        if (_winKeyDown)
+                        if (_winKeyDown && !IsPhysicalWinDown())
                         {
-                            _otherKeyWhileWin = true;
+                            // Win KEYUP was swallowed by a privileged/system surface (e.g. Win+Tab Task View,
+                            // Win+L, Win+Shift+S, UAC). Reconcile immediately with kernel key state.
+                            _winKeyDown = false;
+                            _otherKeyWhileWin = false;
                         }
 
-                        if (vkCode == 0x09)
+                        if (isKeyUp)
                         {
-                            bool isAltDown = ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
-                            if (isAltDown || AppSwitcherWindow.Active || AppSwitcherWindow.UsedWithin(400))
-                            {
-                                return true;
-                            }
-                        }
-
-                        if (vkCode == 0x12 || vkCode == 0xA4 || vkCode == 0xA5)
-                        {
-                            // Only touch the modifier state when the app switcher was involved;
-                            // injecting Alt key-ups on every plain Alt press upsets menus.
-                            // _appSwitcherPending covers a fast tap: the Tab press is queued to
-                            // the UI thread and the HUD may not be visible yet when Alt is
-                            // released, which used to leave the switcher open and not switch.
-                            if (_appSwitcherPending || AppSwitcherWindow.Active || AppSwitcherWindow.UsedWithin(400))
-                            {
-                                _appSwitcherPending = false;
-                                NativeMethods.ReleaseAltKeys();
-                                Dispatcher.BeginInvoke(new Action(delegate
-                                {
-                                    ShellController.Instance.CommitAppSwitcher();
-                                }));
-                            }
-                        }
-                    }
-                    else if (isKeyDown)
-                    {
-                        if (_winKeyDown)
-                        {
-                            _otherKeyWhileWin = true;
-                        }
-
-                        // Hotkey: Win + Shift + A -> Launcher Settings Hub
-                        if (vkCode == 0x41) // 'A'
-                        {
-                            bool isWinDown = _winKeyDown || ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0);
-                            bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-
-                            if (isWinDown && isShiftDown)
+                            if (_winKeyDown)
                             {
                                 _otherKeyWhileWin = true;
-                                Dispatcher.BeginInvoke(new Action(delegate
-                                {
-                                    ShellController.Instance.ShowLauncherSettings();
-                                }));
-                                return true;
                             }
-                        }
 
-                        // Hotkey: Alt + Space -> Quick Spotlight Search
-                        if (vkCode == 0x20) // Space
-                        {
-                            bool isWinDown = _winKeyDown || ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0);
-                            if (isWinDown)
+                            if (vkCode == 0x09)
                             {
-                                // Win + Space is Windows language switching: NEVER intercept, let it pass to Windows!
-                                _otherKeyWhileWin = true;
-                            }
-                            else
-                            {
-                                // Must actually have Alt pressed down (WM_SYSKEYDOWN 0x0104 or LLKHF_ALTDOWN 0x20)
-                                bool altFlag = (msg == 0x0104) || ((flags & 0x20) != 0);
-                                bool isAltDown = altFlag && (((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0));
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0);
-
-                                if (isAltDown && !isCtrlDown)
+                                bool isAltDown = ((flags & 0x20) != 0) || IsPhysicalAltDown();
+                                if (_swallowNextTabUp || _appSwitcherPending || isAltDown || AppSwitcherWindow.Active)
                                 {
-                                    NativeMethods.ClearKeyboardModifiers();
+                                    _swallowNextTabUp = false;
+                                    return true;
+                                }
+                            }
+
+                            if (vkCode == 0x12 || vkCode == 0xA4 || vkCode == 0xA5)
+                            {
+                                // Only commit when an Alt+Tab session is pending or active. Let the
+                                // physical Alt key-up pass through cleanly instead of injecting
+                                // synthetic Alt/Ctrl/Shift releases that break rapid follow-up chords.
+                                if (_appSwitcherPending || AppSwitcherWindow.Active)
+                                {
+                                    _appSwitcherPending = false;
                                     Dispatcher.BeginInvoke(new Action(delegate
                                     {
-                                        ShellController.Instance.ToggleSpotlight();
+                                        ShellController.Instance.CommitAppSwitcher();
+                                    }));
+                                }
+                            }
+                        }
+                        else if (isKeyDown)
+                        {
+                            if (_winKeyDown)
+                            {
+                                _otherKeyWhileWin = true;
+                            }
+
+                            if ((_appSwitcherPending || _swallowNextTabUp) && !AppSwitcherWindow.Active)
+                            {
+                                bool altContextDown = (msg == 0x0104) || ((flags & 0x20) != 0) || IsPhysicalAltDown();
+                                if (!altContextDown)
+                                {
+                                    _appSwitcherPending = false;
+                                    if (vkCode != 0x09) _swallowNextTabUp = false;
+                                }
+                            }
+
+                            // Hotkey: Win + Shift + A -> Launcher Settings Hub
+                            if (vkCode == 0x41) // 'A'
+                            {
+                                bool isWinDown = IsPhysicalWinDown();
+                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+
+                                if (isWinDown && isShiftDown)
+                                {
+                                    _otherKeyWhileWin = true;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ShowLauncherSettings();
                                     }));
                                     return true;
                                 }
                             }
-                        }
 
-                        // Hotkey: Win + B -> Background Tasks & System Tray
-                        if (vkCode == 0x42)
-                        {
-                            bool isWinDown = _winKeyDown || ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0);
-                            if (isWinDown)
+                            // Hotkey: Alt + Space -> Quick Spotlight Search
+                            if (vkCode == 0x20) // Space
                             {
-                                _otherKeyWhileWin = true;
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isWinDown)
                                 {
-                                    ShellController.Instance.ToggleBackgroundTasks();
-                                }));
-                                return true;
-                            }
-                        }
-
-                        // Hotkey: F3 -> Mission Control
-                        if (vkCode == 0x72)
-                        {
-                            Dispatcher.BeginInvoke(new Action(delegate
-                            {
-                                ShellController.Instance.ToggleWindowSwitcher();
-                            }));
-                            return true;
-                        }
-
-                        // Hotkey: Ctrl + Up -> Mission Control (macOS Standard)
-                        if (vkCode == 0x26)
-                        {
-                            bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0);
-                            bool isWinDown = _winKeyDown || ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0);
-                            if (isCtrlDown && !isWinDown)
-                            {
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                    // Win + Space is Windows language switching: NEVER intercept, let it pass to Windows!
+                                    _otherKeyWhileWin = true;
+                                }
+                                else
                                 {
-                                    ShellController.Instance.ToggleWindowSwitcher();
-                                }));
-                                return true;
-                            }
-                        }
+                                    // Must actually have Alt pressed down (WM_SYSKEYDOWN 0x0104 or LLKHF_ALTDOWN 0x20)
+                                    bool altFlag = (msg == 0x0104) || ((flags & 0x20) != 0);
+                                    bool isAltDown = altFlag && (((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0));
+                                    bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0);
 
-                        // Hotkey: Ctrl + Down -> App Exposé (macOS Standard)
-                        if (vkCode == 0x28)
-                        {
-                            bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0);
-                            if (isCtrlDown)
+                                    if (isAltDown && !isCtrlDown)
+                                    {
+                                        Dispatcher.BeginInvoke(new Action(delegate
+                                        {
+                                            NativeMethods.ClearKeyboardModifiers();
+                                            ShellController.Instance.ToggleSpotlight();
+                                        }));
+                                        return true;
+                                    }
+                                }
+                            }
+
+                            // Hotkey: Win + B -> Background Tasks & System Tray
+                            if (vkCode == 0x42)
                             {
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isWinDown)
                                 {
-                                    ShellController.Instance.ToggleAppExpose();
-                                }));
-                                return true;
+                                    _otherKeyWhileWin = true;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ToggleBackgroundTasks();
+                                    }));
+                                    return true;
+                                }
                             }
-                        }
 
-                        // Hotkey: Ctrl + Left / Right -> Switch Spaces
-                        if (vkCode == 0x25 || vkCode == 0x27)
-                        {
-                            bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0);
-                            bool isWinDown = _winKeyDown || ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0);
-                            if (isCtrlDown && !isWinDown)
+                            // Hotkey: Win + Ctrl + D -> Create new Space
+                            //         Win + Alt + D -> Toggle Dock auto-hide
+                            if (vkCode == 0x44) // 'D'
                             {
-                                int diff = (vkCode == 0x27) ? 1 : -1;
-                                Dispatcher.BeginInvoke(new Action(delegate
-                                {
-                                    LauncherConfig cfg = ShellController.Instance.Config;
-                                    int current = cfg.CurrentSpaceIndex < 0 ? 0 : cfg.CurrentSpaceIndex;
-                                    int target = current + diff;
-                                    if (target < 0) return;
-                                    ShellController.Instance.SwitchToSpace(target);
-                                }));
-                                return true;
-                            }
-                        }
-
-                        // Hotkey: Alt + Win + D -> toggle Dock auto-hide (macOS Option+Cmd+D)
-                        if (vkCode == 0x44) // 'D'
-                        {
-                            bool isAltDown = ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
-                            bool isWinDown = _winKeyDown || ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0);
-                            if (isAltDown && isWinDown)
-                            {
-                                _otherKeyWhileWin = true;
-                                Dispatcher.BeginInvoke(new Action(delegate
-                                {
-                                    ShellController.Instance.ToggleDockAutoHide();
-                                }));
-                                return true;
-                            }
-                        }
-
-                        // Hotkey: Alt + Tab -> macOS Command+Tab App Switcher HUD
-                        if (vkCode == 0x09)
-                        {
-                            bool isAltDown = ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
-                            if (isAltDown)
-                            {
+                                bool isAltDown = IsPhysicalAltDown();
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
                                 bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                _appSwitcherPending = true;
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isWinDown && isCtrlDown && !isAltDown && !isShiftDown)
                                 {
-                                    ShellController.Instance.ShowAppSwitcher(isShiftDown);
-                                }));
-                                return true;
+                                    _otherKeyWhileWin = true;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.CreateNewSpace();
+                                    }));
+                                    return true;
+                                }
+                                if (isAltDown && isWinDown && !isCtrlDown)
+                                {
+                                    _otherKeyWhileWin = true;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ToggleDockAutoHide();
+                                    }));
+                                    return true;
+                                }
                             }
-                        }
 
-                        // Hotkey: Alt + ` (Ё) -> cycle the windows of the current app.
-                        // While the Cmd+Tab panel is open the same key steps backwards,
-                        // exactly like macOS.
-                        if (vkCode == 0xC0)
-                        {
-                            bool isAltDown = ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
-                            if (isAltDown)
+                            // Hotkey: Win + Ctrl + F4 -> Close current Space
+                            if (vkCode == 0x73) // F4
                             {
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isAltDown = IsPhysicalAltDown();
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isWinDown && isCtrlDown && !isAltDown)
+                                {
+                                    _otherKeyWhileWin = true;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.CloseSpace(ShellController.Instance.Config.CurrentSpaceIndex);
+                                    }));
+                                    return true;
+                                }
+                            }
+
+                            // Hotkey: Unmodified F3 -> Mission Control (disabled inside fullscreen apps)
+                            if (vkCode == 0x72)
+                            {
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isAltDown = IsPhysicalAltDown();
                                 bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (!isCtrlDown && !isAltDown && !isShiftDown && !isWinDown && !ShellController.Instance.IsFullscreenUiHidden)
                                 {
-                                    if (AppSwitcherWindow.Active) ShellController.Instance.ShowAppSwitcher(true);
-                                    else ShellController.Instance.CycleWindowsOfCurrentApp(isShiftDown);
-                                }));
-                                return true;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ToggleWindowSwitcher();
+                                    }));
+                                    return true;
+                                }
                             }
-                        }
 
-                        // When App Switcher HUD is open: Q quits, H hides, Esc cancels
-                        if (AppSwitcherWindow.Active)
-                        {
-                            if (vkCode == 0x25) // Left arrow -> step back
+                            // Hotkey: Ctrl + Alt + Up -> Mission Control
+                            if (vkCode == 0x26)
                             {
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isAltDown = IsPhysicalAltDown();
+                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
                                 {
-                                    ShellController.Instance.ShowAppSwitcher(true);
-                                }));
-                                return true;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ToggleWindowSwitcher();
+                                    }));
+                                    return true;
+                                }
                             }
-                            if (vkCode == 0x27) // Right arrow -> step forward
+
+                            // Hotkey: Ctrl + Alt + Down -> App Exposé
+                            if (vkCode == 0x28)
                             {
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isAltDown = IsPhysicalAltDown();
+                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
                                 {
-                                    ShellController.Instance.ShowAppSwitcher(false);
-                                }));
-                                return true;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ToggleAppExpose();
+                                    }));
+                                    return true;
+                                }
                             }
-                            if (vkCode == 0x51) // 'Q'
+
+                            // Hotkey: Win + Ctrl + Left/Right or Ctrl + Alt + Left/Right -> Switch Spaces
+                            if (vkCode == 0x25 || vkCode == 0x27)
                             {
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isAltDown = IsPhysicalAltDown();
+                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                bool isWinDown = IsPhysicalWinDown();
+                                bool winCtrlCombo = isCtrlDown && isWinDown && !isAltDown && !isShiftDown;
+                                bool ctrlAltCombo = isCtrlDown && isAltDown && !isWinDown && !isShiftDown;
+                                if (winCtrlCombo || ctrlAltCombo)
                                 {
-                                    ShellController.Instance.AppSwitcherQuit();
-                                }));
-                                return true;
+                                    if (isWinDown) _otherKeyWhileWin = true;
+                                    int diff = (vkCode == 0x27) ? 1 : -1;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        LauncherConfig cfg = ShellController.Instance.Config;
+                                        int current = cfg.CurrentSpaceIndex < 0 ? 0 : cfg.CurrentSpaceIndex;
+                                        int target = current + diff;
+                                        if (target < 0) return;
+                                        ShellController.Instance.SwitchToSpace(target);
+                                    }));
+                                    return true;
+                                }
                             }
-                            if (vkCode == 0x48) // 'H'
+
+                            // Hotkey: Alt + Tab -> macOS Command+Tab App Switcher HUD
+                            if (vkCode == 0x09)
                             {
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isAltDown = (msg == 0x0104) || ((flags & 0x20) != 0) || IsPhysicalAltDown();
+                                if (isAltDown)
                                 {
-                                    ShellController.Instance.AppSwitcherHide();
-                                }));
-                                return true;
+                                    bool isWinDown = IsPhysicalWinDown();
+                                    if (!isWinDown)
+                                    {
+                                        bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                        _appSwitcherPending = true;
+                                        _swallowNextTabUp = true;
+                                        Dispatcher.BeginInvoke(new Action(delegate
+                                        {
+                                            ShellController.Instance.ShowAppSwitcher(isShiftDown, true);
+                                        }));
+                                        return true;
+                                    }
+                                    KeyboardHookHost.TraceAsync("Alt+Tab passed through because Win down (msg=0x" + msg.ToString("X") + " flags=0x" + flags.ToString("X") + ")");
+                                }
                             }
-                            if (vkCode == 0x1B) // Esc
+
+                            // Hotkey: Alt + ` (Ё) -> cycle the windows of the current app.
+                            // While the Cmd+Tab panel is open the same key steps backwards,
+                            // exactly like macOS.
+                            if (vkCode == 0xC0)
                             {
-                                Dispatcher.BeginInvoke(new Action(delegate
+                                bool isAltDown = (msg == 0x0104) || ((flags & 0x20) != 0) || IsPhysicalAltDown();
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isAltDown && !isCtrlDown && !isWinDown)
                                 {
-                                    ShellController.Instance.CancelAppSwitcher();
-                                }));
-                                return true;
+                                    bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        if (AppSwitcherWindow.Active) ShellController.Instance.ShowAppSwitcher(true, true);
+                                        else ShellController.Instance.CycleWindowsOfCurrentApp(isShiftDown);
+                                    }));
+                                    return true;
+                                }
+                            }
+
+                            // When App Switcher HUD is open: arrows step, Enter confirms, Q quits, H hides, Esc cancels
+                            if (AppSwitcherWindow.Active)
+                            {
+                                if (vkCode == 0x25) // Left arrow -> step back
+                                {
+                                    bool holdAlt = _appSwitcherPending;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ShowAppSwitcher(true, holdAlt);
+                                    }));
+                                    return true;
+                                }
+                                if (vkCode == 0x27) // Right arrow -> step forward
+                                {
+                                    bool holdAlt = _appSwitcherPending;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ShowAppSwitcher(false, holdAlt);
+                                    }));
+                                    return true;
+                                }
+                                if (vkCode == 0x0D) // Enter -> commit
+                                {
+                                    _appSwitcherPending = false;
+                                    _swallowNextTabUp = false;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.CommitAppSwitcher();
+                                    }));
+                                    return true;
+                                }
+                                if (vkCode == 0x51) // 'Q'
+                                {
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.AppSwitcherQuit();
+                                    }));
+                                    return true;
+                                }
+                                if (vkCode == 0x48) // 'H'
+                                {
+                                    _appSwitcherPending = false;
+                                    _swallowNextTabUp = false;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.AppSwitcherHide();
+                                    }));
+                                    return true;
+                                }
+                                if (vkCode == 0x1B) // Esc
+                                {
+                                    _appSwitcherPending = false;
+                                    _swallowNextTabUp = false;
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.CancelAppSwitcher();
+                                    }));
+                                    return true;
+                                }
                             }
                         }
                     }
@@ -432,16 +557,7 @@ namespace MacOSTahoe
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == 0x0312)
-            {
-                int id = wParam.ToInt32();
-                if (id == 9002)
-                {
-                    ShellController.Instance.ShowLauncherSettings();
-                    handled = true;
-                }
-            }
-            else if (_appBarCallbackMsg != 0 && (uint)msg == _appBarCallbackMsg)
+            if (_appBarCallbackMsg != 0 && (uint)msg == _appBarCallbackMsg)
             {
                 if (wParam.ToInt32() == 1)
                 {
@@ -449,6 +565,24 @@ namespace MacOSTahoe
                 }
             }
             return IntPtr.Zero;
+        }
+
+        public void UpdateDimensionsForScreen()
+        {
+            try
+            {
+                Left = 0;
+                Top = 0;
+                Width = SystemParameters.PrimaryScreenWidth;
+                Height = 28;
+                WindowInteropHelper helper = new WindowInteropHelper(this);
+                if (helper.Handle != IntPtr.Zero)
+                {
+                    if (_appBarRegistered) SetAppBarPosition(helper);
+                    if (!_suspendedForFullscreen) EnforceWorkArea();
+                }
+            }
+            catch { }
         }
 
         private void RegisterAppBar()
@@ -662,6 +796,19 @@ namespace MacOSTahoe
 
         private void OnClosed(object sender, EventArgs e)
         {
+            try
+            {
+                NetworkHelper.StatusUpdated -= OnNetworkStatusChanged;
+                NetworkHelper.WifiStateChanged -= OnNetworkStatusChanged;
+                if (_pollTimer != null) _pollTimer.Stop();
+                if (_hotCornerTimer != null) _hotCornerTimer.Stop();
+                if (_hwndSource != null)
+                {
+                    _hwndSource.RemoveHook(WndProc);
+                    _hwndSource = null;
+                }
+            }
+            catch { }
             UnregisterAndRestoreWorkArea();
             NativeMethods.RestoreNativeTaskbars();
         }
@@ -913,12 +1060,20 @@ namespace MacOSTahoe
         {
             if (_activeMenuPopup != null && _activeMenuPopup.IsOpen)
             {
+                FrameworkElement prevTarget = _activeMenuPopup.PlacementTarget as FrameworkElement;
                 _activeMenuPopup.IsOpen = false;
-                if (_activeMenuPopup.PlacementTarget == anchor)
+                if (prevTarget == anchor)
                 {
                     _activeMenuPopup = null;
                     return;
                 }
+            }
+
+            if (anchor != null && anchor == _lastMenuClosedTarget &&
+                (DateTime.UtcNow - _lastMenuClosedAt).TotalMilliseconds < 220.0)
+            {
+                _lastMenuClosedTarget = null;
+                return;
             }
 
             Popup popup = new Popup();
@@ -928,6 +1083,15 @@ namespace MacOSTahoe
             popup.VerticalOffset = 3;
             popup.StaysOpen = false;
             popup.PopupAnimation = PopupAnimation.Fade;
+            popup.Closed += delegate
+            {
+                _lastMenuClosedTarget = anchor;
+                _lastMenuClosedAt = DateTime.UtcNow;
+                if (ReferenceEquals(_activeMenuPopup, popup))
+                {
+                    _activeMenuPopup = null;
+                }
+            };
 
             Border outer = new Border();
             outer.Margin = new Thickness(10, 4, 10, 14);
@@ -1038,9 +1202,30 @@ namespace MacOSTahoe
                 if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
             }));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Спящий режим", "", delegate() { ShellController.RunProcess("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"); }));
-            list.Add(CreateDropdownItem("Перезагрузка...", "", delegate() { ShellController.RunProcess("shutdown.exe", "/r /t 0"); }));
-            list.Add(CreateDropdownItem("Выключение...", "", delegate() { ShellController.RunProcess("shutdown.exe", "/s /t 0"); }));
+            list.Add(CreateDropdownItem("Спящий режим", "", delegate()
+            {
+                NativeMethods.SetSuspendState(false, false, false);
+            }));
+            list.Add(CreateDropdownItem("Перезагрузка...", "", delegate()
+            {
+                if (MessageBox.Show(this, "Перезагрузить компьютер сейчас?", "Перезагрузка",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                {
+                    ShellController.Instance.IsCleanShutdown = true;
+                    NativeMethods.RestoreAllNativeShell();
+                    ShellController.RunProcess("shutdown.exe", "/r /t 0");
+                }
+            }));
+            list.Add(CreateDropdownItem("Выключение...", "", delegate()
+            {
+                if (MessageBox.Show(this, "Выключить компьютер сейчас?", "Выключение",
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+                {
+                    ShellController.Instance.IsCleanShutdown = true;
+                    NativeMethods.RestoreAllNativeShell();
+                    ShellController.RunProcess("shutdown.exe", "/s /t 0");
+                }
+            }));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Заблокировать экран", "Win+L", delegate() { NativeMethods.LockWorkStation(); }));
             list.Add(CreateDropdownItem("Выход из лаунчера", "", delegate() { ShellController.Instance.ShutdownAndRestoreWindows(); }));
@@ -1087,7 +1272,7 @@ namespace MacOSTahoe
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Очистить Корзину...", "", delegate()
             {
-                NativeMethods.SHEmptyRecycleBin(IntPtr.Zero, null, 0);
+                NativeMethods.EmptyRecycleBinAsync();
             }));
             list.Add(CreateDropdownItem("Закрыть окно", "Alt+F4", delegate()
             {
@@ -1135,12 +1320,7 @@ namespace MacOSTahoe
             list.Add(CreateDropdownItem(
                 ShellController.Instance.Config.ShowDesktopWidgets ? "Скрыть виджеты рабочего стола" : "Показать виджеты рабочего стола",
                 "",
-                delegate()
-                {
-                    ShellController.Instance.Config.ShowDesktopWidgets = !ShellController.Instance.Config.ShowDesktopWidgets;
-                    ShellController.Instance.SaveConfig();
-                    ShellController.Instance.ApplyModuleVisibility();
-                }));
+                delegate() { ShellController.Instance.ToggleDesktopWidgets(); }));
             list.Add(CreateDropdownItem(
                 NativeMethods.AreDesktopIconsVisible() ? "Скрыть значки рабочего стола" : "Показать значки рабочего стола",
                 "",
@@ -1148,11 +1328,7 @@ namespace MacOSTahoe
             list.Add(CreateDropdownItem(
                 ShellController.Instance.DockAutoHide ? "Закрепить Dock (всегда виден)" : "Скрывать Dock в полноэкранных окнах",
                 "",
-                delegate()
-                {
-                    ShellController.Instance.DockAutoHide = !ShellController.Instance.DockAutoHide;
-                    ShellController.Instance.SaveConfig();
-                }));
+                delegate() { ShellController.Instance.ToggleDockAutoHide(); }));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }));
             return list;
@@ -1237,17 +1413,61 @@ namespace MacOSTahoe
         private void SwitchKeyboardLayout()
         {
             IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
-            if (h == IntPtr.Zero) h = NativeMethods.GetForegroundWindow();
-            if (h != IntPtr.Zero)
+            if (h == IntPtr.Zero || !NativeMethods.IsWindow(h)) h = NativeMethods.GetForegroundWindow();
+
+            bool useWinSpaceFallback = (h == IntPtr.Zero || NativeMethods.IsDesktopWindow(h));
+            if (!useWinSpaceFallback)
             {
+                StringBuilder cls = new StringBuilder(96);
+                NativeMethods.GetClassName(h, cls, cls.Capacity);
+                string c = cls.ToString();
+                if (c == "ApplicationFrameWindow" || c == "Windows.UI.Core.CoreWindow")
+                {
+                    useWinSpaceFallback = true;
+                }
+            }
+
+            if (h != IntPtr.Zero && !useWinSpaceFallback)
+            {
+                uint pid;
+                uint tidBefore = NativeMethods.GetWindowThreadProcessId(h, out pid);
+                IntPtr before = NativeMethods.GetKeyboardLayout(tidBefore);
                 NativeMethods.PostMessage(h, NativeMethods.WM_INPUTLANGCHANGEREQUEST, (IntPtr)2, IntPtr.Zero);
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    Thread.Sleep(70);
+                    IntPtr after = NativeMethods.GetKeyboardLayout(tidBefore);
+                    if (after == before)
+                    {
+                        SendWinSpaceLayoutSwitch();
+                    }
+                });
+            }
+            else
+            {
+                ThreadPool.QueueUserWorkItem(delegate { SendWinSpaceLayoutSwitch(); });
             }
         }
 
+        private static void SendWinSpaceLayoutSwitch()
+        {
+            try
+            {
+                NativeMethods.SelfKey(0x5B, 0);
+                NativeMethods.SelfKey(0x20, 0);
+                Thread.Sleep(40);
+            }
+            finally
+            {
+                NativeMethods.SelfKey(0x20, NativeMethods.KEYEVENTF_KEYUP);
+                NativeMethods.SelfKey(0x5B, NativeMethods.KEYEVENTF_KEYUP);
+            }
+        }
 
         private void UpdateNetworkIcon()
         {
-            NetworkStatusInfo info = NetworkHelper.GetCurrentStatus();
+            NetworkStatusInfo info = NetworkHelper.CachedStatus;
+            if (info == null) return;
             if (info.Kind != _lastNetworkKind || _networkIconHost.Child == null)
             {
                 _lastNetworkKind = info.Kind;
@@ -1290,12 +1510,13 @@ namespace MacOSTahoe
             }
 
             _networkPollCounter++;
-            if (_networkPollCounter % 4 == 0)
+            if (_networkPollCounter % 8 == 0)
             {
+                NetworkHelper.RefreshStatusAsync();
                 UpdateNetworkIcon();
             }
 
-            if (_appBarRegistered && ShellController.Instance.Config.ShowTopBar && SystemParameters.WorkArea.Top < 26)
+            if (!_suspendedForFullscreen && _appBarRegistered && ShellController.Instance.Config.ShowTopBar && SystemParameters.WorkArea.Top < 26)
             {
                 EnforceWorkArea();
             }
@@ -1319,8 +1540,23 @@ namespace MacOSTahoe
                 uint pid;
                 uint tid = NativeMethods.GetWindowThreadProcessId(fg, out pid);
                 IntPtr hkl = NativeMethods.GetKeyboardLayout(tid);
-                int langId = hkl.ToInt32() & 0xFFFF;
-                _langText.Text = (langId == 0x0419) ? "RU" : "EN";
+                int langId = (int)(hkl.ToInt64() & 0xFFFF);
+                string langCode = "EN";
+                if (langId == 0x0419) langCode = "RU";
+                else if (langId == 0x0409 || langId == 0x0809) langCode = "EN";
+                else if (langId > 0)
+                {
+                    try
+                    {
+                        CultureInfo ci = CultureInfo.GetCultureInfo(langId);
+                        if (!string.IsNullOrEmpty(ci.TwoLetterISOLanguageName))
+                        {
+                            langCode = ci.TwoLetterISOLanguageName.ToUpperInvariant();
+                        }
+                    }
+                    catch { }
+                }
+                _langText.Text = langCode;
 
                 if (pid != _selfPid && _selfPid != 0)
                 {
@@ -1352,7 +1588,7 @@ namespace MacOSTahoe
                 StringBuilder cls = new StringBuilder(128);
                 NativeMethods.GetClassName(hwnd, cls, cls.Capacity);
                 string clsName = cls.ToString();
-                if (clsName == "Progman" || clsName == "WorkerW" || clsName == "Shell_TrayWnd")
+                if (clsName == "Progman" || clsName == "WorkerW" || clsName == "Shell_TrayWnd" || clsName == "Shell_SecondaryTrayWnd")
                 {
                     return "Рабочий стол";
                 }
@@ -1361,17 +1597,16 @@ namespace MacOSTahoe
                     return "Проводник";
                 }
 
+                pid = ShellController.ResolveHostedAppPid(hwnd, pid, clsName);
+
                 CachedAppNameEntry cached;
                 if (_appNameCache.TryGetValue(pid, out cached))
                 {
                     if ((DateTime.Now - cached.Time).TotalSeconds < 15.0) return cached.Name;
                 }
 
-                string pn = "";
-                using (Process p = Process.GetProcessById((int)pid))
-                {
-                    pn = p.ProcessName;
-                }
+                string pn = NativeMethods.GetProcessNameSafe(pid);
+                if (string.IsNullOrEmpty(pn)) return "Приложение";
 
                 string friendly = pn;
                 if (string.Equals(pn, "explorer", StringComparison.OrdinalIgnoreCase)) friendly = "Проводник";
@@ -1383,6 +1618,11 @@ namespace MacOSTahoe
                 else if (pn.IndexOf("steam", StringComparison.OrdinalIgnoreCase) >= 0) friendly = "Steam";
                 else if (string.Equals(pn, "WindowsTerminal", StringComparison.OrdinalIgnoreCase) || string.Equals(pn, "powershell", StringComparison.OrdinalIgnoreCase)) friendly = "Терминал";
                 else if (string.Equals(pn, "SystemSettings", StringComparison.OrdinalIgnoreCase)) friendly = "Параметры";
+                else if (string.Equals(pn, "CalculatorApp", StringComparison.OrdinalIgnoreCase) || string.Equals(pn, "calc", StringComparison.OrdinalIgnoreCase)) friendly = "Калькулятор";
+                else if (string.Equals(pn, "Microsoft.Photos", StringComparison.OrdinalIgnoreCase)) friendly = "Фотографии";
+                else if (string.Equals(pn, "Notepad", StringComparison.OrdinalIgnoreCase)) friendly = "Блокнот";
+                else if (string.Equals(pn, "mspaint", StringComparison.OrdinalIgnoreCase)) friendly = "Paint";
+                else if (string.Equals(pn, "ScreenSketch", StringComparison.OrdinalIgnoreCase)) friendly = "Ножницы";
                 else if (string.Equals(pn, "Taskmgr", StringComparison.OrdinalIgnoreCase)) friendly = "Диспетчер задач";
                 else if (string.Equals(pn, "Code", StringComparison.OrdinalIgnoreCase)) friendly = "VS Code";
 

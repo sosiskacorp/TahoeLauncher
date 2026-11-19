@@ -27,26 +27,62 @@ namespace MacOSTahoe
         public string Ssid = "";
         public string SignalStrength = "";
         public bool IsWifiEnabled = true;
+        public bool HasWifiRadio = true;
     }
 
     public static class NetworkHelper
     {
         public static bool IsWifiEnabled { get; private set; }
+        public static bool HasWifiRadio { get; private set; }
         public static event Action WifiStateChanged;
+        public static event Action StatusUpdated;
 
-        private static bool _initialized = false;
-        private static bool _isToggling = false;
+        private static int _initialized = 0;
+        private static int _toggling = 0;
+        private static int _statusRefreshing = 0;
+        private static volatile NetworkStatusInfo _cachedStatus = new NetworkStatusInfo();
+
+        public static NetworkStatusInfo CachedStatus
+        {
+            get { return _cachedStatus; }
+        }
 
         static NetworkHelper()
         {
             IsWifiEnabled = true;
+            HasWifiRadio = true;
         }
 
         public static void Initialize()
         {
-            if (_initialized) return;
-            _initialized = true;
+            if (Interlocked.CompareExchange(ref _initialized, 1, 0) != 0) return;
+            try
+            {
+                NetworkChange.NetworkAddressChanged += delegate { RefreshStatusAsync(); };
+                NetworkChange.NetworkAvailabilityChanged += delegate { RefreshStatusAsync(); };
+            }
+            catch { }
             RefreshWifiStateAsync();
+            RefreshStatusAsync();
+        }
+
+        public static void RefreshStatusAsync()
+        {
+            if (Interlocked.CompareExchange(ref _statusRefreshing, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    NetworkStatusInfo info = GetCurrentStatus();
+                    _cachedStatus = info;
+                    if (StatusUpdated != null) StatusUpdated();
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _statusRefreshing, 0);
+                }
+            });
         }
 
         public static void RefreshWifiStateAsync()
@@ -58,25 +94,30 @@ namespace MacOSTahoe
                     string scriptPath = GetScriptPath();
                     if (!File.Exists(scriptPath)) EnsureScriptExists(scriptPath);
 
-                    ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Kind WiFi -Action Get")
-                    {
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        StandardOutputEncoding = Encoding.UTF8
-                    };
+                    string outStr;
+                    int exitCode;
+                    bool ok = NativeMethods.RunHiddenProcess(
+                        "powershell.exe",
+                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Kind WiFi -Action Get",
+                        4500, out outStr, out exitCode);
+                    if (!ok) return;
 
-                    using (Process p = Process.Start(psi))
+                    if (outStr.Contains("RADIO_NOT_FOUND"))
                     {
-                        string outStr = p.StandardOutput.ReadToEnd();
-                        p.WaitForExit(3000);
-                        if (outStr.Contains("RADIO_STATE|WiFi|"))
-                        {
-                            bool on = outStr.Contains("|On");
-                            IsWifiEnabled = on;
-                            if (WifiStateChanged != null) WifiStateChanged();
-                        }
+                        HasWifiRadio = false;
+                        IsWifiEnabled = false;
+                        if (WifiStateChanged != null) WifiStateChanged();
+                        RefreshStatusAsync();
+                        return;
+                    }
+
+                    if (outStr.Contains("RADIO_STATE|WiFi|"))
+                    {
+                        HasWifiRadio = true;
+                        bool on = outStr.Contains("|On");
+                        IsWifiEnabled = on;
+                        if (WifiStateChanged != null) WifiStateChanged();
+                        RefreshStatusAsync();
                     }
                 }
                 catch { }
@@ -85,13 +126,14 @@ namespace MacOSTahoe
 
         public static void ToggleWifi()
         {
+            if (!HasWifiRadio) return;
             SetWifiEnabled(!IsWifiEnabled);
         }
 
         public static void SetWifiEnabled(bool enable)
         {
-            if (_isToggling) return;
-            _isToggling = true;
+            if (!HasWifiRadio) return;
+            if (Interlocked.CompareExchange(ref _toggling, 1, 0) != 0) return;
             IsWifiEnabled = enable;
             if (WifiStateChanged != null) WifiStateChanged();
 
@@ -103,52 +145,61 @@ namespace MacOSTahoe
                     if (!File.Exists(scriptPath)) EnsureScriptExists(scriptPath);
 
                     string act = enable ? "On" : "Off";
-                    ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Kind WiFi -Action " + act)
-                    {
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        StandardOutputEncoding = Encoding.UTF8
-                    };
-
-                    using (Process p = Process.Start(psi))
-                    {
-                        p.WaitForExit(4000);
-                    }
+                    string outStr;
+                    int exitCode;
+                    NativeMethods.RunHiddenProcess(
+                        "powershell.exe",
+                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Kind WiFi -Action " + act,
+                        5000, out outStr, out exitCode);
                 }
                 catch { }
                 finally
                 {
-                    _isToggling = false;
+                    Interlocked.Exchange(ref _toggling, 0);
                     RefreshWifiStateAsync();
                 }
             });
+        }
+
+        private static bool IsVirtualOrTunnelAdapter(NetworkInterface ni)
+        {
+            if (ni == null) return true;
+            if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.Ppp)
+                return true;
+
+            string text = ((ni.Name ?? "") + " " + (ni.Description ?? "")).ToLower();
+            return text.Contains("vethernet") || text.Contains("hyper-v") || text.Contains("virtual") ||
+                   text.Contains("vmware") || text.Contains("virtualbox") || text.Contains("wsl") ||
+                   text.Contains("docker") || text.Contains("loopback") || text.Contains("teredo") ||
+                   text.Contains("isatap") || text.Contains("parsec") || text.Contains("tailscale") ||
+                   text.Contains("wireguard") || text.Contains("wintun") || text.Contains("tap-windows") ||
+                   text.Contains("openvpn") || text.Contains("zerotier") || text.Contains("hamachi") ||
+                   text.Contains("radmin") || text.Contains("km-test");
         }
 
         public static NetworkStatusInfo GetCurrentStatus()
         {
             NetworkStatusInfo info = new NetworkStatusInfo();
             info.IsWifiEnabled = IsWifiEnabled;
+            info.HasWifiRadio = HasWifiRadio;
             try
             {
                 NetworkInterface[] interfaces = NetworkInterface.GetAllNetworkInterfaces();
                 NetworkInterface active = null;
 
-                // 1. Prefer operational Ethernet interface
+                // 1. Prefer operational physical Ethernet interface
                 for (int i = 0; i < interfaces.Length; i++)
                 {
                     NetworkInterface ni = interfaces[i];
-                    if (ni.OperationalStatus == OperationalStatus.Up &&
-                        ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                        ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                    if (ni.OperationalStatus == OperationalStatus.Up && !IsVirtualOrTunnelAdapter(ni))
                     {
+                        string desc = (ni.Description ?? "").ToLower();
                         if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet ||
                             ni.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet ||
-                            ni.Description.ToLower().Contains("ethernet") ||
-                            ni.Description.ToLower().Contains("pcie") ||
-                            ni.Description.ToLower().Contains("realtek") ||
-                            ni.Description.ToLower().Contains("intel(r) ethernet"))
+                            desc.Contains("ethernet") || desc.Contains("pcie") ||
+                            desc.Contains("realtek") || desc.Contains("intel(r) ethernet"))
                         {
                             active = ni;
                             info.Kind = NetworkKind.Ethernet;
@@ -163,13 +214,11 @@ namespace MacOSTahoe
                     for (int i = 0; i < interfaces.Length; i++)
                     {
                         NetworkInterface ni = interfaces[i];
-                        if (ni.OperationalStatus == OperationalStatus.Up &&
-                            ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                            ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                        if (ni.OperationalStatus == OperationalStatus.Up && !IsVirtualOrTunnelAdapter(ni))
                         {
+                            string desc = (ni.Description ?? "").ToLower();
                             if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
-                                ni.Description.ToLower().Contains("wi-fi") ||
-                                ni.Description.ToLower().Contains("wireless"))
+                                desc.Contains("wi-fi") || desc.Contains("wireless"))
                             {
                                 active = ni;
                                 info.Kind = NetworkKind.WiFi;
@@ -179,15 +228,13 @@ namespace MacOSTahoe
                     }
                 }
 
-                // 3. Fallback to any operational non-loopback interface
+                // 3. Fallback to any operational non-virtual interface
                 if (active == null)
                 {
                     for (int i = 0; i < interfaces.Length; i++)
                     {
                         NetworkInterface ni = interfaces[i];
-                        if (ni.OperationalStatus == OperationalStatus.Up &&
-                            ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                            ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                        if (ni.OperationalStatus == OperationalStatus.Up && !IsVirtualOrTunnelAdapter(ni))
                         {
                             active = ni;
                             info.Kind = NetworkKind.Other;
@@ -241,10 +288,11 @@ namespace MacOSTahoe
                 }
                 else
                 {
-                    info.ConnectionTitle = IsWifiEnabled ? "Сеть отключена" : "Wi-Fi выключен";
+                    info.ConnectionTitle = (HasWifiRadio && !IsWifiEnabled) ? "Wi-Fi выключен" : "Сеть отключена";
                 }
             }
             catch { }
+            _cachedStatus = info;
             return info;
         }
 
@@ -254,17 +302,15 @@ namespace MacOSTahoe
             signal = "";
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("netsh", "wlan show interfaces")
+                Encoding oem;
+                try { oem = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage); }
+                catch { oem = Encoding.GetEncoding(866); }
+
+                string output;
+                int exitCode;
+                if (NativeMethods.RunHiddenProcess("netsh", "wlan show interfaces", 1500, oem, out output, out exitCode) &&
+                    !string.IsNullOrEmpty(output))
                 {
-                    CreateNoWindow = true,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    StandardOutputEncoding = Encoding.GetEncoding(866)
-                };
-                using (Process p = Process.Start(psi))
-                {
-                    string output = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit(1000);
                     string[] lines = output.Split('\n');
                     for (int i = 0; i < lines.Length; i++)
                     {
@@ -309,6 +355,7 @@ namespace MacOSTahoe
     [string]$Kind = ""WiFi"",
     [string]$Action = ""Get""
 )
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($winRtTask, $resultType) {
@@ -320,7 +367,7 @@ function Await($winRtTask, $resultType) {
 [Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
 $op = [Windows.Devices.Radios.Radio]::GetRadiosAsync()
 $radios = Await $op ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
-$r = $radios | Where-Object { $_.Kind -eq $Kind }
+$r = @($radios | Where-Object { $_.Kind -eq $Kind }) | Select-Object -First 1
 if (-not $r) {
     Write-Host ""RADIO_NOT_FOUND""
     exit

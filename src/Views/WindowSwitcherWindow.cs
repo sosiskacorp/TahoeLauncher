@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -53,6 +54,38 @@ namespace MacOSTahoe
             BuildUI();
 
             Visibility = Visibility.Collapsed;
+
+            SourceInitialized += delegate
+            {
+                NativeMethods.MakeToolWindow(this, false);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    HideAnimated();
+                }
+            };
+
+            PreviewMouseMove += delegate(object s, MouseEventArgs e)
+            {
+                if (e.LeftButton == MouseButtonState.Pressed && _draggedWindow != null && !_isDragging)
+                {
+                    Point cur = e.GetPosition(this);
+                    if (Math.Abs(cur.X - _dragStartPoint.X) > 10 || Math.Abs(cur.Y - _dragStartPoint.Y) > 10)
+                    {
+                        _isDragging = true;
+                    }
+                }
+            };
+
+            MouseLeftButtonUp += delegate
+            {
+                _isDragging = false;
+                _draggedWindow = null;
+            };
 
             Background = new SolidColorBrush(Color.FromArgb(170, 10, 14, 24));
 
@@ -194,11 +227,11 @@ namespace MacOSTahoe
                 {
                     if (wins.Count >= 2)
                     {
-                        SnapHelper.SnapTwoWindows(wins[0].Hwnd, wins[1].Hwnd);
+                        ShellController.Instance.EnterSplitView(wins[0].Hwnd, wins[1].Hwnd, 0.5);
                     }
                     else if (wins.Count == 1)
                     {
-                        SnapHelper.SnapLeft(wins[0].Hwnd);
+                        ShellController.Instance.StartSplitViewWithPicker(wins[0].Hwnd, true);
                     }
                     else
                     {
@@ -323,9 +356,15 @@ namespace MacOSTahoe
         {
             _spacesStack.Children.Clear();
 
-            List<string> spaces = VirtualDesktopHelper.GetDesktopNames();
-            ShellController.Instance.Config.Spaces = spaces;
-            _currentSpaceIndex = VirtualDesktopHelper.GetCurrentDesktopIndex();
+            List<string> spaces = (ShellController.Instance != null && ShellController.Instance.Config.Spaces != null && ShellController.Instance.Config.Spaces.Count > 0)
+                ? ShellController.Instance.Config.Spaces
+                : new List<string> { "Рабочий стол 1" };
+            _currentSpaceIndex = (ShellController.Instance != null) ? ShellController.Instance.Config.CurrentSpaceIndex : 0;
+            if (_currentSpaceIndex < 0 || _currentSpaceIndex >= spaces.Count) _currentSpaceIndex = 0;
+
+            List<OpenWindowEntry> allWins = (ShellController.Instance != null)
+                ? ShellController.Instance.GetOpenApplicationWindows()
+                : new List<OpenWindowEntry>();
 
             for (int i = 0; i < spaces.Count; i++)
             {
@@ -396,13 +435,19 @@ namespace MacOSTahoe
                 }
 
                 int spaceWinCount = 0;
-                if (ShellController.Instance != null && ShellController.Instance.WindowSpaceMap != null)
+                for (int w = 0; w < allWins.Count; w++)
                 {
-                    foreach (KeyValuePair<IntPtr, int> kvp in ShellController.Instance.WindowSpaceMap)
+                    IntPtr wh = allWins[w].Hwnd;
+                    int assigned = _currentSpaceIndex;
+                    if (ShellController.Instance != null && ShellController.Instance.WindowSpaceMap != null)
                     {
-                        if (kvp.Value == index && NativeMethods.IsWindow(kvp.Key))
-                            spaceWinCount++;
+                        int mapped;
+                        if (ShellController.Instance.WindowSpaceMap.TryGetValue(wh, out mapped))
+                        {
+                            assigned = mapped;
+                        }
                     }
+                    if (assigned == index) spaceWinCount++;
                 }
                 string countText = (spaceWinCount == 0) ? "Пусто" : (spaceWinCount == 1 ? "1 окно" : (spaceWinCount < 5 ? spaceWinCount + " окна" : spaceWinCount + " окон"));
 
@@ -430,21 +475,10 @@ namespace MacOSTahoe
 
                 spaceCard.Child = cardGrid;
 
-                // Left click switches space (or closes Mission Control if already on that space)
+                // Switch space on click-up (unless finishing a window drag-and-drop)
                 spaceCard.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
                 {
                     e.Handled = true;
-                    if (_currentSpaceIndex != index)
-                    {
-                        _currentSpaceIndex = index;
-                        ShellController.Instance.SwitchToSpace(index);
-                        RefreshSpacesBar();
-                        PopulateWindows();
-                    }
-                    else
-                    {
-                        HideAnimated();
-                    }
                 };
 
                 // Right click opens space wallpaper / options menu
@@ -465,8 +499,9 @@ namespace MacOSTahoe
                 {
                     spaceCard.BorderBrush = isActive ? new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(70, 255, 255, 255));
                 };
-                spaceCard.MouseLeftButtonUp += delegate
+                spaceCard.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
                 {
+                    e.Handled = true;
                     if (_isDragging && _draggedWindow != null)
                     {
                         _isDragging = false;
@@ -474,6 +509,20 @@ namespace MacOSTahoe
                         _draggedWindow = null;
                         RefreshSpacesBar();
                         PopulateWindows();
+                        return;
+                    }
+                    _isDragging = false;
+                    _draggedWindow = null;
+                    if (_currentSpaceIndex != index)
+                    {
+                        _currentSpaceIndex = index;
+                        ShellController.Instance.SwitchToSpace(index);
+                        RefreshSpacesBar();
+                        PopulateWindows();
+                    }
+                    else
+                    {
+                        HideAnimated();
                     }
                 };
 
@@ -845,6 +894,7 @@ namespace MacOSTahoe
             // Drag detection: drag onto another card for Split View, or onto a Space card
             card.PreviewMouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
+                if (closeBtn.IsMouseOver) return;
                 _dragStartPoint = e.GetPosition(this);
                 _draggedWindow = win;
                 _isDragging = false;
@@ -864,35 +914,35 @@ namespace MacOSTahoe
 
             card.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
+                e.Handled = true;
                 if (_isDragging && _draggedWindow != null && _draggedWindow != win)
                 {
                     // Dropped onto another window card -> Launch Split View!
-                    e.Handled = true;
                     IntPtr left = _draggedWindow.Hwnd;
                     IntPtr right = win.Hwnd;
                     _isDragging = false;
                     _draggedWindow = null;
                     Hide();
-                    SnapHelper.SnapTwoWindows(left, right);
+                    ShellController.Instance.EnterSplitView(left, right, 0.5);
                     return;
                 }
 
+                bool wasClick = !_isDragging && (_draggedWindow == win || _draggedWindow == null);
                 _isDragging = false;
                 _draggedWindow = null;
-            };
 
-            // Click to activate window
-            card.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                e.Handled = true;
-                IntPtr targetHwnd = win.Hwnd;
-                HideAnimated(delegate
+                if (wasClick)
                 {
-                    if (targetHwnd != IntPtr.Zero && NativeMethods.IsWindow(targetHwnd))
+                    IntPtr targetHwnd = win.Hwnd;
+                    HideAnimated(delegate
                     {
-                        NativeMethods.ForceForegroundWindow(targetHwnd);
-                    }
-                });
+                        if (targetHwnd != IntPtr.Zero && NativeMethods.IsWindow(targetHwnd))
+                        {
+                            ShellController.Instance.RevealWindowForActivation(targetHwnd);
+                            NativeMethods.ForceForegroundWindow(targetHwnd);
+                        }
+                    });
+                }
             };
 
             return card;

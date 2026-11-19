@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -40,15 +41,47 @@ namespace MacOSTahoe
 
             BuildUI();
 
+            SourceInitialized += delegate
+            {
+                NativeMethods.MakeToolWindow(this, false);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    HideAnimated();
+                }
+            };
+
+            PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    HideAnimated();
+                }
+            };
+
             Deactivated += delegate
             {
                 if (!_isClosing && IsVisible) HideAnimated();
             };
 
-            NetworkHelper.WifiStateChanged += delegate
+            NetworkHelper.WifiStateChanged += OnNetworkUpdated;
+            NetworkHelper.StatusUpdated += OnNetworkUpdated;
+        }
+
+        private void OnNetworkUpdated()
+        {
+            if (!Dispatcher.HasShutdownStarted)
             {
-                if (IsVisible) Dispatcher.BeginInvoke(new Action(RefreshNetwork));
-            };
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (IsVisible) RefreshNetwork();
+                }));
+            }
         }
 
         private void BuildUI()
@@ -127,8 +160,9 @@ namespace MacOSTahoe
             _wifiToggleChip.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
+                if (!NetworkHelper.HasWifiRadio) return;
                 NetworkHelper.ToggleWifi();
-                UpdateWifiSwitchUI(!NetworkHelper.IsWifiEnabled);
+                UpdateWifiSwitchUI(NetworkHelper.IsWifiEnabled);
             };
             Grid.SetColumn(_wifiToggleChip, 2);
             wifiGrid.Children.Add(_wifiToggleChip);
@@ -259,6 +293,14 @@ namespace MacOSTahoe
 
         private void UpdateWifiSwitchUI(bool enabled)
         {
+            if (!NetworkHelper.HasWifiRadio)
+            {
+                _wifiToggleChip.Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+                _wifiToggleText.Text = "Нет";
+                _wifiToggleChip.Cursor = Cursors.Arrow;
+                return;
+            }
+            _wifiToggleChip.Cursor = Cursors.Hand;
             if (enabled)
             {
                 _wifiToggleChip.Background = LiquidGlassTheme.AccentBlueBrush;
@@ -275,7 +317,7 @@ namespace MacOSTahoe
         {
             UpdateWifiSwitchUI(NetworkHelper.IsWifiEnabled);
 
-            NetworkStatusInfo info = NetworkHelper.GetCurrentStatus();
+            NetworkStatusInfo info = NetworkHelper.CachedStatus ?? new NetworkStatusInfo();
             if (info.IsConnected)
             {
                 _statusTitle.Text = info.ConnectionTitle;
@@ -298,19 +340,25 @@ namespace MacOSTahoe
             }
             else
             {
-                _statusTitle.Text = NetworkHelper.IsWifiEnabled ? "Сеть не подключена" : "Wi-Fi выключен";
-                _statusSubtitle.Text = NetworkHelper.IsWifiEnabled ? "Выберите сеть для подключения" : "Включите Wi-Fi для поиска сетей";
+                bool wifiOn = NetworkHelper.HasWifiRadio && NetworkHelper.IsWifiEnabled;
+                _statusTitle.Text = !NetworkHelper.HasWifiRadio
+                    ? "Адаптер Wi-Fi не найден"
+                    : (wifiOn ? "Сеть не подключена" : "Wi-Fi выключен");
+                _statusSubtitle.Text = !NetworkHelper.HasWifiRadio
+                    ? "Проверьте кабель Ethernet или параметры"
+                    : (wifiOn ? "Выберите сеть для подключения" : "Включите Wi-Fi для поиска сетей");
                 _adapterText.Text = "Адаптеры не активны";
                 _ipText.Text = "IP-адрес: —";
                 _speedText.Text = "Скорость: 0 Мбит/с";
                 _signalText.Visibility = Visibility.Collapsed;
-                _connTypeIcon.Text = NetworkHelper.IsWifiEnabled ? "⚠️" : "📶";
+                _connTypeIcon.Text = wifiOn ? "⚠️" : "📶";
             }
         }
 
         public void ShowAnimated()
         {
             _isClosing = false;
+            NetworkHelper.RefreshStatusAsync();
             RefreshNetwork();
             Left = Math.Max(10, SystemParameters.PrimaryScreenWidth - Width - 110);
             Top = (ShellController.Instance != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;

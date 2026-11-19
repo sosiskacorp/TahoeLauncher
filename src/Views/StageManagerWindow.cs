@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -58,8 +59,21 @@ namespace MacOSTahoe
 
             SourceInitialized += delegate
             {
-                NativeMethods.MakeToolWindow(this, true);
-                NativeMethods.EnableBlur(this, 0xCC12121A);
+                NativeMethods.MakeToolWindow(this, false);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    Hide();
+                }
+            };
+
+            Closed += delegate
+            {
+                StopPoll();
             };
 
             MouseEnter += delegate
@@ -125,6 +139,11 @@ namespace MacOSTahoe
         {
             if (_pollTimer != null && _pollTimer.IsEnabled) _pollTimer.Stop();
             _lastRenderedSignature = "";
+        }
+
+        public void UpdateDimensionsForScreen()
+        {
+            UpdateDimensions();
         }
 
         public void UpdateDimensions()
@@ -277,34 +296,48 @@ namespace MacOSTahoe
                 return;
             }
 
-            // Auto-hide when active foreground window is Maximized / Fullscreen
+            // Auto-hide when active foreground window on primary monitor is Maximized / Fullscreen
             IntPtr fg = NativeMethods.GetForegroundWindow();
-            if (fg != IntPtr.Zero && NativeMethods.IsWindow(fg))
+            if (fg != IntPtr.Zero && NativeMethods.IsWindow(fg) && !NativeMethods.IsDesktopWindow(fg))
             {
-                bool isMaximized = NativeMethods.IsZoomed(fg);
-                if (isMaximized)
+                uint fgPid;
+                NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
+                if (ShellController.Instance != null && fgPid != ShellController.Instance.SelfPid &&
+                    !ShellController.IsShellOverlayProcess(fgPid))
                 {
-                    if (Visibility != Visibility.Collapsed) Visibility = Visibility.Collapsed;
-                    return;
-                }
-                else
-                {
-                    if (Visibility != Visibility.Visible) Visibility = Visibility.Visible;
+                    bool isMaximized = NativeMethods.IsOnPrimaryMonitor(fg) &&
+                                       (NativeMethods.IsZoomed(fg) || NativeMethods.CoversWholeMonitor(fg));
+                    if (isMaximized)
+                    {
+                        if (Visibility != Visibility.Collapsed) Visibility = Visibility.Collapsed;
+                        return;
+                    }
+                    else
+                    {
+                        if (Visibility != Visibility.Visible) Visibility = Visibility.Visible;
+                    }
                 }
             }
+            else if (fg != IntPtr.Zero && NativeMethods.IsDesktopWindow(fg))
+            {
+                if (Visibility != Visibility.Visible) Visibility = Visibility.Visible;
+            }
 
-            // Mouse proximity trigger for AutoHide
+            // Mouse proximity trigger for AutoHide (DPI-scaled primary monitor coordinates)
             if (ShellController.Instance.Config.StageManagerAutoHide)
             {
                 NativeMethods.POINT pt;
                 if (NativeMethods.GetCursorPos(out pt))
                 {
-                    if (pt.X <= 14 && !_isHovered)
+                    NativeMethods.RECT mon = NativeMethods.GetPrimaryMonitorRect();
+                    double dpiX = NativeMethods.GetDpiScale(this);
+                    double relX = (pt.X - mon.Left) / dpiX;
+                    if (relX <= 14.0 && !_isHovered)
                     {
                         Width = NORMAL_WIDTH;
                         _glassCard.Opacity = 1.0;
                     }
-                    else if (pt.X > 160 && !_isHovered && Width > COLLAPSED_WIDTH)
+                    else if (relX > 160.0 && !_isHovered && !_isCardDragging && Width > COLLAPSED_WIDTH)
                     {
                         Width = COLLAPSED_WIDTH;
                         _glassCard.Opacity = 0.35;
@@ -338,11 +371,13 @@ namespace MacOSTahoe
             sig.Append("|");
             sig.Append(activeGroup != null ? activeGroup.Id : "none");
             sig.Append("|");
-            for (int i = 0; i < allGroups.Count && i < 6; i++)
+            int sigCount = 0;
+            for (int i = 0; i < allGroups.Count && sigCount < 6; i++)
             {
                 StageGroup g = allGroups[i];
                 if (g == activeGroup && !ShellController.Instance.IsStageDesktopRevealed) continue;
                 sig.Append(g.Id).Append(":").Append(g.Windows.Count).Append(";");
+                sigCount++;
             }
             string currentSig = sig.ToString();
 
@@ -604,29 +639,37 @@ namespace MacOSTahoe
                 hoverOverlay.Visibility = Visibility.Collapsed;
             };
 
-            // Drag and Drop: dragging card to center adds it to current stage
-            wrapper.PreviewMouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            // Drag and Drop: dragging card right pulls it into current stage; click switches stage
+            wrapper.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
+                e.Handled = true;
                 _dragStartPoint = e.GetPosition(this);
                 _draggedGroup = group;
+                _isCardDragging = false;
+                wrapper.CaptureMouse();
             };
 
-            wrapper.PreviewMouseMove += delegate(object s, MouseEventArgs e)
+            wrapper.MouseMove += delegate(object s, MouseEventArgs e)
             {
                 if (e.LeftButton == MouseButtonState.Pressed && _draggedGroup == group)
                 {
                     Point cur = e.GetPosition(this);
-                    if (Math.Abs(cur.X - _dragStartPoint.X) > 12 || Math.Abs(cur.Y - _dragStartPoint.Y) > 12)
+                    if (!_isCardDragging && (Math.Abs(cur.X - _dragStartPoint.X) > 12 || Math.Abs(cur.Y - _dragStartPoint.Y) > 12))
                     {
                         _isCardDragging = true;
+                    }
+                    if (_isCardDragging)
+                    {
                         NativeMethods.POINT screenPt;
                         if (NativeMethods.GetCursorPos(out screenPt))
                         {
-                            if (screenPt.X > 165)
+                            NativeMethods.RECT mon = NativeMethods.GetPrimaryMonitorRect();
+                            double dpiX = NativeMethods.GetDpiScale(this);
+                            if ((screenPt.X - mon.Left) / dpiX > 165.0)
                             {
-                                // Dragged into desktop area! Pull into active stage!
                                 _isCardDragging = false;
                                 _draggedGroup = null;
+                                if (wrapper.IsMouseCaptured) wrapper.ReleaseMouseCapture();
                                 ShellController.Instance.AddGroupToActiveStage(group);
                             }
                         }
@@ -634,28 +677,35 @@ namespace MacOSTahoe
                 }
             };
 
-            wrapper.PreviewMouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            wrapper.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
+                e.Handled = true;
+                if (wrapper.IsMouseCaptured) wrapper.ReleaseMouseCapture();
+
+                bool handledDrop = false;
                 if (_isCardDragging && _draggedGroup == group)
                 {
                     NativeMethods.POINT screenPt;
                     if (NativeMethods.GetCursorPos(out screenPt))
                     {
-                        if (screenPt.X > 150)
+                        NativeMethods.RECT mon = NativeMethods.GetPrimaryMonitorRect();
+                        double dpiX = NativeMethods.GetDpiScale(this);
+                        if ((screenPt.X - mon.Left) / dpiX > 150.0)
                         {
+                            handledDrop = true;
                             ShellController.Instance.AddGroupToActiveStage(group);
                         }
                     }
                 }
+
+                bool wasClick = !_isCardDragging && !handledDrop && _draggedGroup == group;
                 _isCardDragging = false;
                 _draggedGroup = null;
-            };
 
-            // Click activates stage
-            wrapper.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                e.Handled = true;
-                ShellController.Instance.SwitchToStageGroup(group);
+                if (wasClick)
+                {
+                    ShellController.Instance.SwitchToStageGroup(group);
+                }
             };
 
             return wrapper;

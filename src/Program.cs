@@ -94,11 +94,21 @@ namespace MacOSTahoe
             };
 
             int myPid = Process.GetCurrentProcess().Id;
-            foreach (Process p in Process.GetProcessesByName("MacOSTahoe"))
+            Process[] existing = Process.GetProcessesByName("MacOSTahoe");
+            for (int i = 0; i < existing.Length; i++)
             {
-                if (p.Id != myPid)
+                Process p = existing[i];
+                try
                 {
-                    try { p.Kill(); } catch { }
+                    if (p.Id != myPid)
+                    {
+                        p.Kill();
+                        p.WaitForExit(500);
+                    }
+                }
+                catch { }
+                finally
+                {
                     try { p.Dispose(); } catch { }
                 }
             }
@@ -114,7 +124,7 @@ namespace MacOSTahoe
             try
             {
                 mutex = new Mutex(false, "Local\\MacOSTahoeLauncher_SingleInstance");
-                try { hasHandle = mutex.WaitOne(300, false); }
+                try { hasHandle = mutex.WaitOne(500, false); }
                 catch (AbandonedMutexException) { hasHandle = true; }
 
                 if (!hasHandle) return;

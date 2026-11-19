@@ -52,6 +52,25 @@ namespace MacOSTahoe
         {
             [FieldOffset(0)] public short vt;
             [FieldOffset(8)] public IntPtr pwszVal;
+            [FieldOffset(16)] public IntPtr reserved;
+        }
+
+        [DllImport("ole32.dll")]
+        static extern int PropVariantClear(ref PropVariant pvar);
+
+        private static void SafeRelease(object comObj)
+        {
+            if (comObj != null)
+            {
+                try
+                {
+                    if (Marshal.IsComObject(comObj))
+                    {
+                        Marshal.ReleaseComObject(comObj);
+                    }
+                }
+                catch { }
+            }
         }
 
         [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
@@ -149,37 +168,56 @@ namespace MacOSTahoe
         public static List<AudioDeviceItem> GetPlaybackDevices()
         {
             List<AudioDeviceItem> list = new List<AudioDeviceItem>();
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice defaultDev = null;
+            IMMDeviceCollection col = null;
             try
             {
-                IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
                 string defId = "";
                 try
                 {
-                    IMMDevice defaultDev;
                     enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 0 /* eConsole */, out defaultDev);
                     if (defaultDev != null) defaultDev.GetId(out defId);
                 }
                 catch { }
+                finally
+                {
+                    SafeRelease(defaultDev);
+                    defaultDev = null;
+                }
 
-                IMMDeviceCollection col;
                 enumerator.EnumAudioEndpoints(0 /* eRender */, 1 /* DEVICE_STATE_ACTIVE */, out col);
-                int count;
+                if (col == null) return list;
+                int count = 0;
                 col.GetCount(out count);
 
                 for (int i = 0; i < count; i++)
                 {
+                    IMMDevice dev = null;
+                    IPropertyStore ps = null;
+                    PropVariant pv = new PropVariant();
                     try
                     {
-                        IMMDevice dev;
                         col.Item(i, out dev);
-                        string id;
+                        if (dev == null) continue;
+                        string id = "";
                         dev.GetId(out id);
-                        IPropertyStore ps;
                         dev.OpenPropertyStore(0, out ps);
-                        PropVariant pv;
-                        PropertyKey key = PKEY_Device_FriendlyName;
-                        ps.GetValue(ref key, out pv);
-                        string name = Marshal.PtrToStringUni(pv.pwszVal);
+                        string name = "";
+                        if (ps != null)
+                        {
+                            PropertyKey key = PKEY_Device_FriendlyName;
+                            ps.GetValue(ref key, out pv);
+                            if (pv.vt == 31 && pv.pwszVal != IntPtr.Zero) // VT_LPWSTR
+                            {
+                                name = Marshal.PtrToStringUni(pv.pwszVal);
+                            }
+                            else if (pv.pwszVal != IntPtr.Zero)
+                            {
+                                name = Marshal.PtrToStringUni(pv.pwszVal);
+                            }
+                        }
                         if (string.IsNullOrEmpty(name)) name = "Аудиоустройство " + (i + 1);
 
                         AudioDeviceType type = ClassifyType(name);
@@ -192,20 +230,33 @@ namespace MacOSTahoe
                         });
                     }
                     catch { }
+                    finally
+                    {
+                        try { PropVariantClear(ref pv); } catch { }
+                        SafeRelease(ps);
+                        SafeRelease(dev);
+                    }
                 }
             }
             catch { }
+            finally
+            {
+                SafeRelease(col);
+                SafeRelease(enumerator);
+            }
             return list;
         }
 
         private static AudioDeviceType ClassifyType(string name)
         {
-            string lower = name.ToLower();
+            string lower = (name ?? "").ToLower();
             if (lower.Contains("headphone") || lower.Contains("наушник") || lower.Contains("headset") || lower.Contains("гарнитур") || lower.Contains("airpod"))
                 return AudioDeviceType.Headphones;
-            if (lower.Contains("nvidia") || lower.Contains("amd") || lower.Contains("hdmi") || lower.Contains("tv") || lower.Contains("монитор") || lower.Contains("display") || lower.Contains("rg"))
+            if (lower.Contains("nvidia") || lower.Contains("radeon") || lower.Contains("amd high definition") ||
+                lower.Contains("hdmi") || lower.Contains("displayport") || lower.Contains("монитор") ||
+                lower.Contains("display") || lower.Contains(" tv"))
                 return AudioDeviceType.Display;
-            if (lower.Contains("bluetooth") || lower.Contains("bt"))
+            if (lower.Contains("bluetooth") || lower.Contains(" bt") || lower.Contains("(bt"))
                 return AudioDeviceType.Bluetooth;
             if (lower.Contains("digital") || lower.Contains("s/pdif") || lower.Contains("optical") || lower.Contains("цифров"))
                 return AudioDeviceType.Digital;
@@ -215,9 +266,10 @@ namespace MacOSTahoe
         public static bool SetDefaultAudioDevice(string deviceId)
         {
             if (string.IsNullOrEmpty(deviceId)) return false;
+            IPolicyConfig config = null;
             try
             {
-                IPolicyConfig config = (IPolicyConfig)new CPolicyConfigClient();
+                config = (IPolicyConfig)new CPolicyConfigClient();
                 config.SetDefaultEndpoint(deviceId, ERole.eConsole);
                 config.SetDefaultEndpoint(deviceId, ERole.eMultimedia);
                 config.SetDefaultEndpoint(deviceId, ERole.eCommunications);
@@ -227,73 +279,116 @@ namespace MacOSTahoe
             {
                 return false;
             }
+            finally
+            {
+                SafeRelease(config);
+            }
         }
 
         public static int GetMasterVolume(out bool isMuted)
         {
             isMuted = false;
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice defaultDev = null;
+            IAudioEndpointVolume vol = null;
             try
             {
-                IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-                IMMDevice defaultDev;
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
                 enumerator.GetDefaultAudioEndpoint(0, 0, out defaultDev);
                 if (defaultDev != null)
                 {
                     Guid iid = typeof(IAudioEndpointVolume).GUID;
                     object volObj;
                     defaultDev.Activate(ref iid, 1, IntPtr.Zero, out volObj);
-                    IAudioEndpointVolume vol = (IAudioEndpointVolume)volObj;
-                    float scalar;
-                    vol.GetMasterVolumeLevelScalar(out scalar);
-                    vol.GetMute(out isMuted);
-                    return (int)Math.Round(scalar * 100.0);
+                    vol = volObj as IAudioEndpointVolume;
+                    if (vol != null)
+                    {
+                        float scalar = 0.5f;
+                        vol.GetMasterVolumeLevelScalar(out scalar);
+                        vol.GetMute(out isMuted);
+                        return (int)Math.Round(scalar * 100.0);
+                    }
                 }
             }
             catch { }
+            finally
+            {
+                SafeRelease(vol);
+                SafeRelease(defaultDev);
+                SafeRelease(enumerator);
+            }
             return 50;
         }
 
         public static void SetMasterVolume(int volumePercent)
         {
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice defaultDev = null;
+            IAudioEndpointVolume vol = null;
             try
             {
                 float scalar = (float)Math.Max(0.0, Math.Min(1.0, volumePercent / 100.0));
-                IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-                IMMDevice defaultDev;
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
                 enumerator.GetDefaultAudioEndpoint(0, 0, out defaultDev);
                 if (defaultDev != null)
                 {
                     Guid iid = typeof(IAudioEndpointVolume).GUID;
                     object volObj;
                     defaultDev.Activate(ref iid, 1, IntPtr.Zero, out volObj);
-                    IAudioEndpointVolume vol = (IAudioEndpointVolume)volObj;
-                    Guid empty = Guid.Empty;
-                    vol.SetMasterVolumeLevelScalar(scalar, ref empty);
+                    vol = volObj as IAudioEndpointVolume;
+                    if (vol != null)
+                    {
+                        Guid empty = Guid.Empty;
+                        if (volumePercent > 0)
+                        {
+                            bool muted = false;
+                            vol.GetMute(out muted);
+                            if (muted) vol.SetMute(false, ref empty);
+                        }
+                        vol.SetMasterVolumeLevelScalar(scalar, ref empty);
+                    }
                 }
             }
             catch { }
+            finally
+            {
+                SafeRelease(vol);
+                SafeRelease(defaultDev);
+                SafeRelease(enumerator);
+            }
         }
 
         public static void ToggleMute()
         {
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice defaultDev = null;
+            IAudioEndpointVolume vol = null;
             try
             {
-                IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-                IMMDevice defaultDev;
+                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
                 enumerator.GetDefaultAudioEndpoint(0, 0, out defaultDev);
                 if (defaultDev != null)
                 {
                     Guid iid = typeof(IAudioEndpointVolume).GUID;
                     object volObj;
                     defaultDev.Activate(ref iid, 1, IntPtr.Zero, out volObj);
-                    IAudioEndpointVolume vol = (IAudioEndpointVolume)volObj;
-                    bool muted;
-                    vol.GetMute(out muted);
-                    Guid empty = Guid.Empty;
-                    vol.SetMute(!muted, ref empty);
+                    vol = volObj as IAudioEndpointVolume;
+                    if (vol != null)
+                    {
+                        bool muted = false;
+                        vol.GetMute(out muted);
+                        Guid empty = Guid.Empty;
+                        vol.SetMute(!muted, ref empty);
+                    }
                 }
             }
             catch { }
+            finally
+            {
+                SafeRelease(vol);
+                SafeRelease(defaultDev);
+                SafeRelease(enumerator);
+            }
         }
     }
 }

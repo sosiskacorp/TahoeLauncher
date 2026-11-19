@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -39,8 +40,16 @@ namespace MacOSTahoe
 
             SourceInitialized += delegate
             {
-                NativeMethods.MakeToolWindow(this, true);
-                NativeMethods.EnableBlur(this, 0xDD10121A);
+                NativeMethods.MakeToolWindow(this, false);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    Cancel();
+                }
             };
 
             PreviewKeyDown += delegate(object s, KeyEventArgs e)
@@ -202,6 +211,7 @@ namespace MacOSTahoe
 
             Show();
             Activate();
+            Focus();
         }
 
         private Border CreateWindowCard(OpenWindowEntry win)

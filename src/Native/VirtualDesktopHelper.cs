@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows;
 using Microsoft.Win32;
 
 namespace MacOSTahoe
@@ -11,6 +12,42 @@ namespace MacOSTahoe
     public static class VirtualDesktopHelper
     {
         public static event Action DesktopChanged;
+        private static readonly object _opLock = new object();
+
+        private static void RaiseDesktopChanged()
+        {
+            Action handler = DesktopChanged;
+            if (handler == null) return;
+            try
+            {
+                if (Application.Current != null && Application.Current.Dispatcher != null && !Application.Current.Dispatcher.HasShutdownStarted)
+                {
+                    Application.Current.Dispatcher.BeginInvoke(handler);
+                }
+                else
+                {
+                    handler();
+                }
+            }
+            catch { }
+        }
+
+        private static void SendWinCtrlKey(byte vk)
+        {
+            try
+            {
+                NativeMethods.SelfKey(0x5B, 0);
+                NativeMethods.SelfKey(0x11, 0);
+                NativeMethods.SelfKey(vk, 0);
+                Thread.Sleep(50);
+            }
+            finally
+            {
+                NativeMethods.SelfKey(vk, NativeMethods.KEYEVENTF_KEYUP);
+                NativeMethods.SelfKey(0x11, NativeMethods.KEYEVENTF_KEYUP);
+                NativeMethods.SelfKey(0x5B, NativeMethods.KEYEVENTF_KEYUP);
+            }
+        }
 
         public static int GetDesktopCount()
         {
@@ -82,17 +119,12 @@ namespace MacOSTahoe
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
-                // Win + Ctrl + D creates a new virtual desktop in Windows
-                NativeMethods.SelfKey(0x5B, 0);
-                NativeMethods.SelfKey(0x11, 0);
-                NativeMethods.SelfKey(0x44, 0);
-                Thread.Sleep(50);
-                NativeMethods.SelfKey(0x44, 2);
-                NativeMethods.SelfKey(0x11, 2);
-                NativeMethods.SelfKey(0x5B, 2);
-
-                Thread.Sleep(300);
-                if (DesktopChanged != null) DesktopChanged();
+                lock (_opLock)
+                {
+                    SendWinCtrlKey(0x44); // Win + Ctrl + D
+                    Thread.Sleep(300);
+                }
+                RaiseDesktopChanged();
             });
         }
 
@@ -100,17 +132,12 @@ namespace MacOSTahoe
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
-                // Win + Ctrl + F4 closes the current virtual desktop in Windows
-                NativeMethods.SelfKey(0x5B, 0);
-                NativeMethods.SelfKey(0x11, 0);
-                NativeMethods.SelfKey(0x73, 0);
-                Thread.Sleep(50);
-                NativeMethods.SelfKey(0x73, 2);
-                NativeMethods.SelfKey(0x11, 2);
-                NativeMethods.SelfKey(0x5B, 2);
-
-                Thread.Sleep(300);
-                if (DesktopChanged != null) DesktopChanged();
+                lock (_opLock)
+                {
+                    SendWinCtrlKey(0x73); // Win + Ctrl + F4
+                    Thread.Sleep(300);
+                }
+                RaiseDesktopChanged();
             });
         }
 
@@ -119,63 +146,35 @@ namespace MacOSTahoe
             if (targetIndex < 0) return;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                int current = GetCurrentDesktopIndex();
-                int count = GetDesktopCount();
-
-                // If target desktop does not exist in Windows, create enough desktops!
-                if (targetIndex >= count)
+                lock (_opLock)
                 {
-                    int toCreate = targetIndex - count + 1;
-                    for (int i = 0; i < toCreate; i++)
+                    int current = GetCurrentDesktopIndex();
+                    int count = GetDesktopCount();
+
+                    if (targetIndex >= count)
                     {
-                        NativeMethods.SelfKey(0x5B, 0);
-                        NativeMethods.SelfKey(0x11, 0);
-                        NativeMethods.SelfKey(0x44, 0);
-                        Thread.Sleep(50);
-                        NativeMethods.SelfKey(0x44, 2);
-                        NativeMethods.SelfKey(0x11, 2);
-                        NativeMethods.SelfKey(0x5B, 2);
-                        Thread.Sleep(200);
+                        int toCreate = targetIndex - count + 1;
+                        for (int i = 0; i < toCreate; i++)
+                        {
+                            SendWinCtrlKey(0x44);
+                            Thread.Sleep(200);
+                        }
+                        RaiseDesktopChanged();
+                        return;
                     }
-                    if (DesktopChanged != null) DesktopChanged();
-                    return;
-                }
 
-                if (targetIndex == current) return;
+                    if (targetIndex == current) return;
 
-                if (targetIndex > current)
-                {
-                    int steps = targetIndex - current;
+                    byte arrow = targetIndex > current ? (byte)0x27 : (byte)0x25;
+                    int steps = Math.Abs(targetIndex - current);
                     for (int s = 0; s < steps; s++)
                     {
-                        NativeMethods.SelfKey(0x5B, 0);
-                        NativeMethods.SelfKey(0x11, 0);
-                        NativeMethods.SelfKey(0x27, 0); // Right
-                        Thread.Sleep(50);
-                        NativeMethods.SelfKey(0x27, 2);
-                        NativeMethods.SelfKey(0x11, 2);
-                        NativeMethods.SelfKey(0x5B, 2);
+                        SendWinCtrlKey(arrow);
                         Thread.Sleep(150);
                     }
+                    Thread.Sleep(200);
                 }
-                else
-                {
-                    int steps = current - targetIndex;
-                    for (int s = 0; s < steps; s++)
-                    {
-                        NativeMethods.SelfKey(0x5B, 0);
-                        NativeMethods.SelfKey(0x11, 0);
-                        NativeMethods.SelfKey(0x25, 0); // Left
-                        Thread.Sleep(50);
-                        NativeMethods.SelfKey(0x25, 2);
-                        NativeMethods.SelfKey(0x11, 2);
-                        NativeMethods.SelfKey(0x5B, 2);
-                        Thread.Sleep(150);
-                    }
-                }
-
-                Thread.Sleep(200);
-                if (DesktopChanged != null) DesktopChanged();
+                RaiseDesktopChanged();
             });
         }
     }

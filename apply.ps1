@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Tahoe Liquid Glass Launcher & Shell (v26.2) — Apply & Start Script
 # Run: powershell -ExecutionPolicy Bypass -File .\apply.ps1
 # ==============================================================================
@@ -40,8 +40,8 @@ if (Test-Path $curSrc) {
         'SizeAll'     = 'move.cur'
         'UpArrow'     = 'alternate.cur'
         'Hand'        = 'link.cur'
-        'Pin'         = 'person.cur'
-        'Person'      = 'pin.cur'
+        'Pin'         = 'pin.cur'
+        'Person'      = 'person.cur'
     }
     Set-ItemProperty -Path $curReg -Name '(default)' -Value 'macOS'
     Set-ItemProperty -Path $curReg -Name 'Scheme Source' -Value 1 -Type DWord
@@ -110,7 +110,7 @@ Set-ItemProperty -Path $serPath -Name 'StartupDelayInMSec' -Value 0 -Type DWord
 
 $tahoeExe = Join-Path $rootDir 'MacOSTahoe.exe'
 Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'macOS_Tahoe_Apply' -ErrorAction SilentlyContinue
-Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'TahoeLauncher' -Value $tahoeExe
+Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'TahoeLauncher' -Value ('"' + $tahoeExe + '"')
 
 # 7. Build if MacOSTahoe.exe is missing, then launch
 $buildScript = Join-Path $rootDir 'build.ps1'
@@ -119,5 +119,5 @@ if (-not (Test-Path $tahoeExe) -and (Test-Path $buildScript)) {
 }
 
 if ((Test-Path $tahoeExe) -and -not (Get-Process -Name 'MacOSTahoe' -ErrorAction SilentlyContinue)) {
-    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine = $tahoeExe; CurrentDirectory = $rootDir} | Out-Null
+    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine = ('"' + $tahoeExe + '"'); CurrentDirectory = $rootDir} | Out-Null
 }

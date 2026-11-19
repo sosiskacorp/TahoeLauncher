@@ -2,6 +2,7 @@ param(
     [string]$Kind = "WiFi",
     [string]$Action = "Get"
 )
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($winRtTask, $resultType) {
@@ -13,7 +14,7 @@ function Await($winRtTask, $resultType) {
 [Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
 $op = [Windows.Devices.Radios.Radio]::GetRadiosAsync()
 $radios = Await $op ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
-$r = $radios | Where-Object { $_.Kind -eq $Kind }
+$r = @($radios | Where-Object { $_.Kind -eq $Kind }) | Select-Object -First 1
 if (-not $r) {
     Write-Host "RADIO_NOT_FOUND"
     exit

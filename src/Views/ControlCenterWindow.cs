@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -6,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
@@ -21,6 +23,9 @@ namespace MacOSTahoe
         private TextBlock _dockHideSub;
         private Border _stageManagerTile;
         private TextBlock _stageManagerSub;
+        private Slider _brightnessSlider;
+        private bool _suppressBrightnessChange = false;
+        private DispatcherTimer _iconsRefreshTimer;
         private TranslateTransform _translateTransform;
         private Border _card;
         private bool _isClosing = false;
@@ -60,6 +65,29 @@ namespace MacOSTahoe
 
             BuildUI();
 
+            SourceInitialized += delegate
+            {
+                NativeMethods.MakeToolWindow(this, false);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    HideAnimated();
+                }
+            };
+
+            PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    HideAnimated();
+                }
+            };
+
             Deactivated += delegate(object s, EventArgs e)
             {
                 if (!_isClosing && IsVisible) HideAnimated();
@@ -73,18 +101,39 @@ namespace MacOSTahoe
 
             NowPlayingManager.Instance.MediaUpdated += delegate
             {
-                if (IsVisible) Dispatcher.BeginInvoke(new Action(UpdateMiniplayerUI));
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (IsVisible) UpdateMiniplayerUI();
+                    }));
+                }
             };
 
-            NetworkHelper.WifiStateChanged += delegate
-            {
-                if (IsVisible) Dispatcher.BeginInvoke(new Action(RefreshState));
-            };
+            NetworkHelper.WifiStateChanged += OnNetworkUpdated;
+            NetworkHelper.StatusUpdated += OnNetworkUpdated;
 
             BluetoothHelper.StateChanged += delegate
             {
-                if (IsVisible) Dispatcher.BeginInvoke(new Action(RefreshState));
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (IsVisible) RefreshState();
+                    }));
+                }
             };
+        }
+
+        private void OnNetworkUpdated()
+        {
+            if (!Dispatcher.HasShutdownStarted)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (IsVisible) RefreshState();
+                }));
+            }
         }
 
         private void BuildUI()
@@ -139,6 +188,7 @@ namespace MacOSTahoe
             // Bluetooth Row
             Border btRow = CreateConnRow("Bluetooth", "Вкл.", true, "ᛒ", out _connBtSub, out _connBtDot, delegate()
             {
+                if (!BluetoothHelper.HasBluetoothRadio) return;
                 BluetoothHelper.ToggleBluetooth();
                 RefreshState();
             });
@@ -177,6 +227,17 @@ namespace MacOSTahoe
             {
                 NativeMethods.ToggleDesktopIcons();
                 RefreshState();
+                if (_iconsRefreshTimer == null)
+                {
+                    _iconsRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                    _iconsRefreshTimer.Tick += delegate
+                    {
+                        _iconsRefreshTimer.Stop();
+                        if (IsVisible) RefreshState();
+                    };
+                }
+                _iconsRefreshTimer.Stop();
+                _iconsRefreshTimer.Start();
             });
             rightCol.Children.Add(_iconsTile);
 
@@ -187,9 +248,7 @@ namespace MacOSTahoe
             // 2. TOGGLE TILES
             _widgetsTile = CreateActionTile("Виджеты рабочего стола", "Включены", true, out _widgetsSub, delegate()
             {
-                ShellController.Instance.Config.ShowDesktopWidgets = !ShellController.Instance.Config.ShowDesktopWidgets;
-                ShellController.Instance.SaveConfig();
-                ShellController.Instance.ApplyModuleVisibility();
+                ShellController.Instance.ToggleDesktopWidgets();
                 RefreshState();
             });
             _widgetsTile.Margin = new Thickness(0, 8, 0, 0);
@@ -197,8 +256,7 @@ namespace MacOSTahoe
 
             _dockHideTile = CreateActionTile("Режим Dock", "Скрывать в полноэкранных окнах", true, out _dockHideSub, delegate()
             {
-                ShellController.Instance.DockAutoHide = !ShellController.Instance.DockAutoHide;
-                ShellController.Instance.SaveConfig();
+                ShellController.Instance.ToggleDockAutoHide();
                 RefreshState();
             });
             _dockHideTile.Margin = new Thickness(0, 8, 0, 0);
@@ -234,19 +292,20 @@ namespace MacOSTahoe
                 Foreground = Brushes.White,
                 Margin = new Thickness(0, 0, 0, 4)
             });
-            Slider brightSlider = new Slider
+            _brightnessSlider = new Slider
             {
                 Minimum = 25,
                 Maximum = 100,
                 Value = 100,
                 Cursor = Cursors.Hand
             };
-            brightSlider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
+            _brightnessSlider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
             {
+                if (_suppressBrightnessChange) return;
                 if (ShellController.Instance != null)
                     ShellController.Instance.SetBrightnessOverlay(e.NewValue);
             };
-            dispStack.Children.Add(brightSlider);
+            dispStack.Children.Add(_brightnessSlider);
             dispCard.Child = dispStack;
             root.Children.Add(dispCard);
 
@@ -481,6 +540,7 @@ namespace MacOSTahoe
         public void ShowAnimated()
         {
             _isClosing = false;
+            NetworkHelper.RefreshStatusAsync();
             RefreshState();
             Left = SystemParameters.PrimaryScreenWidth - Width - 12;
             Top = (ShellController.Instance != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
@@ -577,8 +637,15 @@ namespace MacOSTahoe
                     : new SolidColorBrush(Color.FromArgb(46, 255, 255, 255));
             }
 
-            // Network Subtitle & Dot
-            NetworkStatusInfo net = NetworkHelper.GetCurrentStatus();
+            if (_brightnessSlider != null && ShellController.Instance != null)
+            {
+                _suppressBrightnessChange = true;
+                try { _brightnessSlider.Value = Math.Max(25.0, Math.Min(100.0, ShellController.Instance.SimulatedBrightness)); }
+                finally { _suppressBrightnessChange = false; }
+            }
+
+            // Network Subtitle & Dot (cached async status)
+            NetworkStatusInfo net = NetworkHelper.CachedStatus ?? new NetworkStatusInfo();
             if (_connWifiSub != null)
             {
                 if (net.IsConnected)
@@ -598,12 +665,12 @@ namespace MacOSTahoe
                 }
                 else
                 {
-                    _connWifiSub.Text = NetworkHelper.IsWifiEnabled ? "Сеть отключена" : "Wi-Fi выключен";
+                    _connWifiSub.Text = (NetworkHelper.HasWifiRadio && !NetworkHelper.IsWifiEnabled) ? "Wi-Fi выключен" : "Сеть отключена";
                 }
             }
             if (_connWifiDot != null)
             {
-                _connWifiDot.Background = (net.IsConnected || NetworkHelper.IsWifiEnabled)
+                _connWifiDot.Background = (net.IsConnected || (NetworkHelper.HasWifiRadio && NetworkHelper.IsWifiEnabled))
                     ? LiquidGlassTheme.AccentBlueBrush
                     : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
             }
@@ -611,11 +678,13 @@ namespace MacOSTahoe
             // Bluetooth Subtitle & Dot
             if (_connBtSub != null)
             {
-                _connBtSub.Text = BluetoothHelper.IsBluetoothEnabled ? "Вкл." : "Выкл.";
+                _connBtSub.Text = !BluetoothHelper.HasBluetoothRadio
+                    ? "Нет модуля"
+                    : (BluetoothHelper.IsBluetoothEnabled ? "Вкл." : "Выкл.");
             }
             if (_connBtDot != null)
             {
-                _connBtDot.Background = BluetoothHelper.IsBluetoothEnabled
+                _connBtDot.Background = (BluetoothHelper.HasBluetoothRadio && BluetoothHelper.IsBluetoothEnabled)
                     ? LiquidGlassTheme.AccentBlueBrush
                     : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
             }

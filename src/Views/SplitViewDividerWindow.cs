@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -13,6 +14,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
@@ -25,8 +27,10 @@ namespace MacOSTahoe
         private bool _isDragging = false;
         private Point _dragStartPoint;
         private double _startRatio;
+        private double _lastCursorRatio = 0.5;
         private List<IntPtr> _isolatedMinWindows = new List<IntPtr>();
         private Popup _menuPopup;
+        private DispatcherTimer _aliveWatchdog;
 
         public SplitViewDividerWindow()
         {
@@ -47,7 +51,21 @@ namespace MacOSTahoe
 
             SourceInitialized += delegate
             {
-                NativeMethods.MakeToolWindow(this, true);
+                NativeMethods.MakeToolWindow(this, false);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    ShellController.Instance.ExitSplitView();
+                }
+            };
+
+            Closed += delegate
+            {
+                if (_aliveWatchdog != null) _aliveWatchdog.Stop();
             };
 
             MouseLeftButtonDown += OnMouseDown;
@@ -97,6 +115,44 @@ namespace MacOSTahoe
             Content = root;
         }
 
+        public void StartSplitView(IntPtr leftHwnd, IntPtr rightHwnd, double ratio)
+        {
+            LeftHwnd = leftHwnd;
+            RightHwnd = rightHwnd;
+            SplitRatio = Math.Max(0.25, Math.Min(0.75, ratio));
+            _lastCursorRatio = SplitRatio;
+
+            IsolateAndApplyLayout();
+            Show();
+
+            if (_aliveWatchdog == null)
+            {
+                _aliveWatchdog = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                _aliveWatchdog.Tick += delegate
+                {
+                    if ((LeftHwnd == IntPtr.Zero || !NativeMethods.IsWindow(LeftHwnd)) ||
+                        (RightHwnd == IntPtr.Zero || !NativeMethods.IsWindow(RightHwnd)))
+                    {
+                        if (ShellController.Instance != null) ShellController.Instance.ExitSplitView();
+                        else StopSplitView();
+                    }
+                };
+            }
+            _aliveWatchdog.Start();
+        }
+
+        public void StopSplitView()
+        {
+            if (_aliveWatchdog != null) _aliveWatchdog.Stop();
+            if (_menuPopup != null && _menuPopup.IsOpen) _menuPopup.IsOpen = false;
+            _isDragging = false;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            RestoreIsolatedWindows();
+            LeftHwnd = IntPtr.Zero;
+            RightHwnd = IntPtr.Zero;
+            if (IsVisible) Hide();
+        }
+
         public void IsolateAndApplyLayout()
         {
             _isolatedMinWindows.Clear();
@@ -104,10 +160,12 @@ namespace MacOSTahoe
             for (int i = 0; i < allWins.Count; i++)
             {
                 IntPtr h = allWins[i].Hwnd;
-                if (h != LeftHwnd && h != RightHwnd && NativeMethods.IsWindow(h) && !NativeMethods.IsIconic(h))
+                if (h != LeftHwnd && h != RightHwnd &&
+                    !ShellController.Instance.IsWindowHiddenBySpaces(h) &&
+                    NativeMethods.IsWindow(h) && !NativeMethods.IsIconic(h))
                 {
                     _isolatedMinWindows.Add(h);
-                    NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINIMIZED);
+                    NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINNOACTIVE);
                 }
             }
             ApplyLayout();
@@ -118,7 +176,7 @@ namespace MacOSTahoe
             for (int i = 0; i < _isolatedMinWindows.Count; i++)
             {
                 IntPtr h = _isolatedMinWindows[i];
-                if (NativeMethods.IsWindow(h))
+                if (NativeMethods.IsWindow(h) && NativeMethods.IsIconic(h))
                 {
                     NativeMethods.ShowWindow(h, NativeMethods.SW_RESTORE);
                 }
@@ -128,32 +186,41 @@ namespace MacOSTahoe
 
         public void ApplyLayout()
         {
-            int screenW = (int)SystemParameters.PrimaryScreenWidth;
-            int screenH = (int)SystemParameters.PrimaryScreenHeight;
-            int topBarH = (ShellController.Instance.TopBar != null && ShellController.Instance.Config.ShowTopBar) ? 32 : 0;
-            int dockH = (ShellController.Instance.Dock != null && ShellController.Instance.Config.ShowDock && !ShellController.Instance.Config.DockAutoHide) ? 76 : 0;
-            int usableH = screenH - topBarH - dockH;
+            NativeMethods.RECT work = SnapHelper.GetPrimaryWorkAreaPixels();
+            double dpi = NativeMethods.GetDpiScale(this);
+            int dockPx = (ShellController.Instance != null && ShellController.Instance.Dock != null &&
+                          ShellController.Instance.Config.ShowDock && !ShellController.Instance.Config.DockAutoHide)
+                ? (int)Math.Round(76.0 * dpi)
+                : 0;
 
-            int splitX = (int)(screenW * SplitRatio);
+            int workW = Math.Max(400, work.Right - work.Left);
+            int usableH = Math.Max(200, (work.Bottom - work.Top) - dockPx);
+            int topPx = work.Top;
+            int splitPx = work.Left + (int)Math.Round(workW * SplitRatio);
+            int halfGapPx = Math.Max(4, (int)Math.Round(5.0 * dpi));
 
-            // Update divider window position
-            Left = splitX - 7;
-            Top = topBarH;
-            Height = usableH;
             Width = 14;
+            Left = (splitPx / dpi) - (Width / 2.0);
+            Top = topPx / dpi;
+            Height = usableH / dpi;
 
-            // Update left window
             if (LeftHwnd != IntPtr.Zero && NativeMethods.IsWindow(LeftHwnd))
             {
-                if (NativeMethods.IsIconic(LeftHwnd)) NativeMethods.ShowWindow(LeftHwnd, NativeMethods.SW_RESTORE);
-                NativeMethods.MoveWindow(LeftHwnd, 0, topBarH, splitX - 3, usableH, true);
+                if (ShellController.Instance != null) ShellController.Instance.RevealWindowForActivation(LeftHwnd);
+                if (NativeMethods.IsIconic(LeftHwnd) || NativeMethods.IsZoomed(LeftHwnd))
+                    NativeMethods.ShowWindow(LeftHwnd, NativeMethods.SW_RESTORE);
+                int leftW = Math.Max(200, (splitPx - work.Left) - halfGapPx);
+                NativeMethods.MoveWindow(LeftHwnd, work.Left, topPx, leftW, usableH, true);
             }
 
-            // Update right window
             if (RightHwnd != IntPtr.Zero && NativeMethods.IsWindow(RightHwnd))
             {
-                if (NativeMethods.IsIconic(RightHwnd)) NativeMethods.ShowWindow(RightHwnd, NativeMethods.SW_RESTORE);
-                NativeMethods.MoveWindow(RightHwnd, splitX + 3, topBarH, screenW - splitX - 3, usableH, true);
+                if (ShellController.Instance != null) ShellController.Instance.RevealWindowForActivation(RightHwnd);
+                if (NativeMethods.IsIconic(RightHwnd) || NativeMethods.IsZoomed(RightHwnd))
+                    NativeMethods.ShowWindow(RightHwnd, NativeMethods.SW_RESTORE);
+                int rightX = splitPx + halfGapPx;
+                int rightW = Math.Max(200, work.Right - rightX);
+                NativeMethods.MoveWindow(RightHwnd, rightX, topPx, rightW, usableH, true);
             }
         }
 
@@ -164,6 +231,7 @@ namespace MacOSTahoe
                 _isDragging = true;
                 _dragStartPoint = e.GetPosition(this);
                 _startRatio = SplitRatio;
+                _lastCursorRatio = SplitRatio;
                 CaptureMouse();
             }
         }
@@ -173,12 +241,11 @@ namespace MacOSTahoe
             if (_isDragging)
             {
                 _isDragging = false;
-                ReleaseMouseCapture();
+                if (IsMouseCaptured) ReleaseMouseCapture();
 
-                // If dragged near edges, exit Split View
-                if (SplitRatio < 0.15 || SplitRatio > 0.85)
+                if (_lastCursorRatio < 0.12 || _lastCursorRatio > 0.88)
                 {
-                    ShellController.Instance.ExitSplitView();
+                    if (ShellController.Instance != null) ShellController.Instance.ExitSplitView();
                 }
             }
         }
@@ -190,11 +257,15 @@ namespace MacOSTahoe
                 NativeMethods.POINT pt;
                 if (NativeMethods.GetCursorPos(out pt))
                 {
-                    double screenW = SystemParameters.PrimaryScreenWidth;
-                    double newRatio = pt.X / screenW;
-                    if (newRatio >= 0.20 && newRatio <= 0.80)
+                    NativeMethods.RECT work = SnapHelper.GetPrimaryWorkAreaPixels();
+                    double workW = Math.Max(1, work.Right - work.Left);
+                    double rawRatio = (pt.X - work.Left) / workW;
+                    _lastCursorRatio = rawRatio;
+
+                    double clamped = Math.Max(0.20, Math.Min(0.80, rawRatio));
+                    if (Math.Abs(clamped - SplitRatio) > 0.002)
                     {
-                        SplitRatio = newRatio;
+                        SplitRatio = clamped;
                         ApplyLayout();
                     }
                 }

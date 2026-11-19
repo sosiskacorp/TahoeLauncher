@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -57,6 +58,18 @@ namespace MacOSTahoe
             catch { }
         }
 
+        public static void TraceAsync(string message)
+        {
+            try
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    Trace(message);
+                });
+            }
+            catch { }
+        }
+
         public bool IsInstalled
         {
             get { return _hook != IntPtr.Zero; }
@@ -69,6 +82,7 @@ namespace MacOSTahoe
             _thread = new Thread(ThreadMain);
             _thread.IsBackground = true;
             _thread.Name = "Tahoe keyboard hook";
+            _thread.Priority = ThreadPriority.Highest;
             _thread.SetApartmentState(ApartmentState.STA);
             _thread.Start();
 
@@ -125,6 +139,7 @@ namespace MacOSTahoe
             {
                 Interlocked.Increment(ref _eventCount);
                 bool swallow = false;
+                long t0 = Stopwatch.GetTimestamp();
                 try
                 {
                     swallow = _handler(nCode, wParam, lParam);
@@ -132,6 +147,13 @@ namespace MacOSTahoe
                 catch
                 {
                     // A broken handler must never wedge system input.
+                }
+                long elapsedMs = (Stopwatch.GetTimestamp() - t0) * 1000L / Stopwatch.Frequency;
+                if (elapsedMs >= 50)
+                {
+                    int vk = 0;
+                    try { vk = Marshal.ReadInt32(lParam); } catch { }
+                    TraceAsync("slow hook callback: " + elapsedMs + "ms vk=" + vk);
                 }
                 if (swallow) return (IntPtr)1;
             }

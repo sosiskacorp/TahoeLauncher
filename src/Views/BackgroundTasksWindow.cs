@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -11,6 +12,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using IOPath = System.IO.Path;
 using Microsoft.Win32;
 
@@ -51,6 +53,24 @@ namespace MacOSTahoe
 
             BuildUI();
 
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    HideAnimated();
+                }
+            };
+
+            PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    HideAnimated();
+                }
+            };
+
             Deactivated += delegate(object s, EventArgs e)
             {
                 if (!_isClosing && IsVisible) HideAnimated();
@@ -58,7 +78,7 @@ namespace MacOSTahoe
 
             SourceInitialized += delegate(object s, EventArgs e)
             {
-                NativeMethods.MakeToolWindow(this, true);
+                NativeMethods.MakeToolWindow(this, false);
                 // Do NOT call EnableBlur here: in transparent WPF windows DWM produces a pitch-black rectangular border
             };
         }
@@ -199,6 +219,11 @@ namespace MacOSTahoe
             {
                 e.Handled = true;
                 NativeMethods.ToggleNativeTaskbar();
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.Config.HideWindowsTaskbar = !NativeMethods.IsNativeTaskbarVisible();
+                    ShellController.Instance.SaveConfig();
+                }
                 UpdateTaskbarToggleText();
             };
             Grid.SetColumn(toggleBarBtn, 0);
@@ -396,7 +421,6 @@ namespace MacOSTahoe
                     {
                         BitmapSource bs = Imaging.CreateBitmapSourceFromHIcon(ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
                         bs.Freeze();
-                        NativeMethods.DestroyIcon(ico.Handle);
                         return bs;
                     }
                 }
@@ -483,7 +507,11 @@ namespace MacOSTahoe
             UpdateTaskbarToggleText();
             _itemsListPanel.Children.Clear();
 
-            int curSession = Process.GetCurrentProcess().SessionId;
+            int curSession = 0;
+            using (Process self = Process.GetCurrentProcess())
+            {
+                curSession = self.SessionId;
+            }
             Dictionary<string, List<Process>> runningMap = new Dictionary<string, List<Process>>(StringComparer.OrdinalIgnoreCase);
 
             Process[] allProcs = Process.GetProcesses();
@@ -512,6 +540,8 @@ namespace MacOSTahoe
 
             Dictionary<string, BackgroundAppItem> trayApps = new Dictionary<string, BackgroundAppItem>(StringComparer.OrdinalIgnoreCase);
 
+            try
+            {
             // 1. Scan real Windows NotifyIconSettings registry
             try
             {
@@ -688,6 +718,18 @@ namespace MacOSTahoe
             {
                 _itemsListPanel.Children.Add(CreateAppRow(list[i]));
             }
+            }
+            finally
+            {
+                foreach (List<Process> pList in runningMap.Values)
+                {
+                    for (int pi = 0; pi < pList.Count; pi++)
+                    {
+                        try { if (pList[pi] != null) pList[pi].Dispose(); } catch { }
+                    }
+                }
+                runningMap.Clear();
+            }
         }
 
         private FrameworkElement CreateAppRow(BackgroundAppItem app)
@@ -826,24 +868,32 @@ namespace MacOSTahoe
             {
                 if (app.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(app.Hwnd))
                 {
-                    NativeMethods.ShowWindow(app.Hwnd, 9); // SW_RESTORE
-                    NativeMethods.ShowWindow(app.Hwnd, 5); // SW_SHOW
-                    NativeMethods.SetForegroundWindow(app.Hwnd);
+                    NativeMethods.ShowWindow(app.Hwnd, NativeMethods.SW_RESTORE);
+                    NativeMethods.ShowWindow(app.Hwnd, NativeMethods.SW_SHOW);
+                    NativeMethods.ForceForegroundWindow(app.Hwnd);
                     return;
                 }
 
                 bool found = false;
                 NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lp)
                 {
+                    if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+                    int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+                    if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
+
                     uint pid;
                     NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
                     if (pid == (uint)app.Pid)
                     {
-                        NativeMethods.ShowWindow(hWnd, 9);
-                        NativeMethods.ShowWindow(hWnd, 5);
-                        NativeMethods.SetForegroundWindow(hWnd);
-                        found = true;
-                        return false;
+                        string title = NativeMethods.GetWindowTextSafe(hWnd);
+                        if (!string.IsNullOrEmpty(title) || NativeMethods.IsIconic(hWnd))
+                        {
+                            NativeMethods.ShowWindow(hWnd, NativeMethods.SW_RESTORE);
+                            NativeMethods.ShowWindow(hWnd, NativeMethods.SW_SHOW);
+                            NativeMethods.ForceForegroundWindow(hWnd);
+                            found = true;
+                            return false;
+                        }
                     }
                     return true;
                 }, IntPtr.Zero);
@@ -862,14 +912,32 @@ namespace MacOSTahoe
         {
             try
             {
-                using (Process p = Process.GetProcessById(app.Pid))
+                if (!string.IsNullOrEmpty(app.ProcessName))
                 {
-                    p.Kill();
+                    Process[] procs = Process.GetProcessesByName(app.ProcessName);
+                    for (int i = 0; i < procs.Length; i++)
+                    {
+                        try { procs[i].Kill(); } catch { }
+                        finally { try { procs[i].Dispose(); } catch { } }
+                    }
+                }
+                else
+                {
+                    using (Process p = Process.GetProcessById(app.Pid))
+                    {
+                        p.Kill();
+                    }
                 }
             }
             catch { }
 
-            RefreshTasks();
+            DispatcherTimer delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+            delay.Tick += delegate
+            {
+                delay.Stop();
+                if (IsVisible) RefreshTasks();
+            };
+            delay.Start();
         }
     }
 }

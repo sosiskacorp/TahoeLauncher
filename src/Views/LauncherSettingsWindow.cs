@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -33,6 +34,8 @@ namespace MacOSTahoe
         private StackPanel _navStack;
         private Border _contentHost;
         private int _activeTab = 0;
+        private DispatcherTimer _dockSliderDebounceTimer;
+        private bool _pendingRebuildDock = false;
 
         public LauncherSettingsWindow()
         {
@@ -48,6 +51,59 @@ namespace MacOSTahoe
             FontFamily = LiquidGlassTheme.UiFont;
 
             BuildUI();
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (_dockSliderDebounceTimer != null && _dockSliderDebounceTimer.IsEnabled)
+                {
+                    _dockSliderDebounceTimer.Stop();
+                    CommitDockSliderChanges();
+                }
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    Hide();
+                }
+            };
+
+            PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    Hide();
+                }
+            };
+        }
+
+        private void ScheduleDockSliderSave(bool rebuildDock)
+        {
+            if (rebuildDock) _pendingRebuildDock = true;
+            if (_dockSliderDebounceTimer == null)
+            {
+                _dockSliderDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+                _dockSliderDebounceTimer.Tick += delegate
+                {
+                    _dockSliderDebounceTimer.Stop();
+                    CommitDockSliderChanges();
+                };
+            }
+            _dockSliderDebounceTimer.Stop();
+            _dockSliderDebounceTimer.Start();
+        }
+
+        private void CommitDockSliderChanges()
+        {
+            if (ShellController.Instance == null) return;
+            ShellController.Instance.SaveConfig();
+            if (_pendingRebuildDock)
+            {
+                _pendingRebuildDock = false;
+                if (ShellController.Instance.Dock != null)
+                {
+                    ShellController.Instance.Dock.RebuildDockVisuals();
+                }
+            }
         }
 
         private void BuildUI()
@@ -249,17 +305,43 @@ namespace MacOSTahoe
                 ShellController.Instance.SaveConfig();
             }));
 
+            sp.Children.Add(CreateSectionHeader("Горячие углы экрана (Hot Corners)"));
+            sp.Children.Add(CreateToggleRow("Включить горячие углы", "Запускает выбранное действие при подведении курсора к углу экрана", cfg.EnableHotCorners, delegate(bool v)
+            {
+                cfg.EnableHotCorners = v;
+                ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateHotCornerRow("Верхний левый угол", cfg.HotCornerTopLeft, delegate(string v)
+            {
+                cfg.HotCornerTopLeft = v;
+                ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateHotCornerRow("Верхний правый угол", cfg.HotCornerTopRight, delegate(string v)
+            {
+                cfg.HotCornerTopRight = v;
+                ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateHotCornerRow("Нижний левый угол", cfg.HotCornerBottomLeft, delegate(string v)
+            {
+                cfg.HotCornerBottomLeft = v;
+                ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateHotCornerRow("Нижний правый угол", cfg.HotCornerBottomRight, delegate(string v)
+            {
+                cfg.HotCornerBottomRight = v;
+                ShellController.Instance.SaveConfig();
+            }));
+
             sp.Children.Add(CreateSectionHeader("Размеры и анимация Dock"));
             sp.Children.Add(CreateSliderRow("Базовый размер иконок Dock", 38, 68, cfg.DockIconSize, "px", delegate(double v)
             {
                 cfg.DockIconSize = Math.Round(v);
-                ShellController.Instance.SaveConfig();
-                if (ShellController.Instance.Dock != null) ShellController.Instance.Dock.RebuildDockVisuals();
+                ScheduleDockSliderSave(true);
             }));
             sp.Children.Add(CreateSliderRow("Сила увеличения при наведении (Zoom)", 0, 36, cfg.DockZoomRange, "px", delegate(double v)
             {
                 cfg.DockZoomRange = Math.Round(v);
-                ShellController.Instance.SaveConfig();
+                ScheduleDockSliderSave(false);
             }));
 
             sp.Children.Add(CreateSectionHeader("Обои рабочего стола 6K"));
@@ -283,7 +365,7 @@ namespace MacOSTahoe
                     Title = "Выберите изображение для обоев",
                     Filter = "Изображения (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp"
                 };
-                if (ofd.ShowDialog() == true)
+                if (ofd.ShowDialog(this) == true)
                 {
                     ShellController.Instance.ApplyWallpaperFile(ofd.FileName);
                 }
@@ -392,7 +474,7 @@ namespace MacOSTahoe
                     Title = "Выберите программу (.exe) для закрепления в Dock",
                     Filter = "Программы (*.exe)|*.exe"
                 };
-                if (ofd.ShowDialog() == true)
+                if (ofd.ShowDialog(this) == true)
                 {
                     string title = IOPath.GetFileNameWithoutExtension(ofd.FileName);
                     ShellController.Instance.PinAppToDock(title, ofd.FileName, "");
@@ -402,11 +484,7 @@ namespace MacOSTahoe
 
             Border resetBtn = CreateSmallButton("↺ Сбросить Dock по умолчанию", delegate
             {
-                ShellController.Instance.Config.PinnedDockItems.Clear();
-                ShellController.Instance.SaveConfig();
-                ShellController.Instance.LoadConfig();
-                // Repopulate defaults
-                ShellController.Instance.RebuildDockItemsFromConfig();
+                ShellController.Instance.ResetDockToDefaults();
                 SwitchTab(1);
             });
             resetBtn.Margin = new Thickness(10, 0, 0, 0);
@@ -419,6 +497,7 @@ namespace MacOSTahoe
 
         private UIElement BuildCatalogTab()
         {
+            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             StackPanel sp = new StackPanel();
             sp.Children.Add(CreateSectionHeader(string.Format("Каталог приложений ({0} найдено)", ShellController.Instance.InstalledApps.Count)));
 
@@ -432,7 +511,7 @@ namespace MacOSTahoe
             };
             sp.Children.Add(desc);
 
-            StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 18) };
+            StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
             actions.Children.Add(CreateSmallButton("➕ Добавить портативную программу (.exe)...", delegate
             {
                 OpenFileDialog ofd = new OpenFileDialog
@@ -440,7 +519,7 @@ namespace MacOSTahoe
                     Title = "Добавить приложение в каталог лаунчера",
                     Filter = "Программы (*.exe)|*.exe"
                 };
-                if (ofd.ShowDialog() == true)
+                if (ofd.ShowDialog(this) == true)
                 {
                     string title = IOPath.GetFileNameWithoutExtension(ofd.FileName);
                     ShellController.Instance.Config.CustomApps.Add(new CustomAppConfig
@@ -465,6 +544,55 @@ namespace MacOSTahoe
             actions.Children.Add(rescanBtn);
             sp.Children.Add(actions);
 
+            List<CustomAppConfig> customApps = ShellController.Instance.Config.CustomApps;
+            sp.Children.Add(CreateSectionHeader("Пользовательские программы (" + customApps.Count + ")"));
+            if (customApps.Count == 0)
+            {
+                sp.Children.Add(new TextBlock
+                {
+                    Text = "Нет вручную добавленных программ.",
+                    FontSize = 12,
+                    Foreground = new SolidColorBrush(Color.FromArgb(150, 235, 235, 245)),
+                    Margin = new Thickness(0, 0, 0, 10)
+                });
+            }
+            else
+            {
+                for (int i = 0; i < customApps.Count; i++)
+                {
+                    CustomAppConfig ca = customApps[i];
+                    Border crow = new Border
+                    {
+                        CornerRadius = new CornerRadius(10),
+                        Background = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+                        Padding = new Thickness(10, 7, 10, 7),
+                        Margin = new Thickness(0, 2, 0, 2)
+                    };
+                    Grid cg = new Grid();
+                    cg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    cg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    StackPanel cinfo = new StackPanel();
+                    cinfo.Children.Add(new TextBlock { Text = ca.Title, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White });
+                    cinfo.Children.Add(new TextBlock { Text = ca.Cmd, FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromArgb(150, 235, 235, 245)), TextTrimming = TextTrimming.CharacterEllipsis });
+                    Grid.SetColumn(cinfo, 0);
+                    cg.Children.Add(cinfo);
+
+                    Border delBtn = CreateSmallButton("✕ Удалить", delegate
+                    {
+                        ShellController.Instance.Config.CustomApps.Remove(ca);
+                        ShellController.Instance.SaveConfig();
+                        ShellController.Instance.RefreshInstalledApps();
+                        SwitchTab(2);
+                    });
+                    Grid.SetColumn(delBtn, 1);
+                    cg.Children.Add(delBtn);
+
+                    crow.Child = cg;
+                    sp.Children.Add(crow);
+                }
+            }
+
             sp.Children.Add(CreateSectionHeader("Скрытые приложения (" + ShellController.Instance.Config.HiddenApps.Count + ")"));
             if (ShellController.Instance.Config.HiddenApps.Count == 0)
             {
@@ -472,7 +600,8 @@ namespace MacOSTahoe
                 {
                     Text = "Нет скрытых приложений. Чтобы скрыть приложение, нажмите по нему правой кнопкой мыши в меню «Приложения».",
                     FontSize = 12,
-                    Foreground = new SolidColorBrush(Color.FromArgb(150, 235, 235, 245))
+                    Foreground = new SolidColorBrush(Color.FromArgb(150, 235, 235, 245)),
+                    TextWrapping = TextWrapping.Wrap
                 });
             }
             else
@@ -494,19 +623,26 @@ namespace MacOSTahoe
                 sp.Children.Add(hiddenWrap);
             }
 
-            return sp;
+            sv.Content = sp;
+            return sv;
         }
 
         private UIElement BuildSystemTab()
         {
+            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             StackPanel sp = new StackPanel();
             sp.Children.Add(CreateSectionHeader("Горячие клавиши Tahoe Launcher"));
 
             sp.Children.Add(CreateShortcutRow("Win (одиночное нажатие)", "Открыть / закрыть полноэкранное меню «Приложения»"));
             sp.Children.Add(CreateShortcutRow("Alt + Пробел", "Командная палитра, поиск программ, калькулятор и терминал"));
+            sp.Children.Add(CreateShortcutRow("F3  /  Ctrl + Alt + ↑", "Открыть Mission Control (все окна и пространства)"));
+            sp.Children.Add(CreateShortcutRow("Ctrl + Alt + ↓", "App Exposé (окна, сгруппированные по приложениям)"));
+            sp.Children.Add(CreateShortcutRow("Win + Ctrl + ← / →", "Переключение рабочих столов (Spaces) (или Ctrl + Alt + ←/→)"));
+            sp.Children.Add(CreateShortcutRow("Win + Ctrl + D / F4", "Создать / закрыть рабочий стол (Space)"));
+            sp.Children.Add(CreateShortcutRow("Alt + Tab  /  Alt + ~", "Переключение приложений (Cmd+Tab) и окон текущего приложения"));
             sp.Children.Add(CreateShortcutRow("Win + Shift + A", "Открыть окно «Настройки лаунчера»"));
+            sp.Children.Add(CreateShortcutRow("Win + B  /  Win + Alt + D", "Фоновые задачи и трей / Автоскрытие Dock"));
             sp.Children.Add(CreateShortcutRow("ПКМ по иконке в Dock / Лаунчере", "Закрепить, открепить, запуск от Администратора, папка файла"));
-            sp.Children.Add(CreateShortcutRow("Колесо мыши / Стрелки в Лаунчере", "Быстрое переключение страниц приложений"));
 
             sp.Children.Add(CreateSectionHeader("Управление процессом и конфигурацией"));
             StackPanel sysBtns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 16) };
@@ -556,7 +692,74 @@ namespace MacOSTahoe
             exitCard.Child = exitStack;
             sp.Children.Add(exitCard);
 
-            return sp;
+            sv.Content = sp;
+            return sv;
+        }
+
+        private FrameworkElement CreateHotCornerRow(string title, string currentVal, Action<string> onChanged)
+        {
+            Border row = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+                Padding = new Thickness(12, 7, 12, 7),
+                Margin = new Thickness(0, 3, 0, 3)
+            };
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            g.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            ComboBox combo = new ComboBox
+            {
+                Width = 175,
+                FontSize = 12,
+                Foreground = Brushes.Black,
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand
+            };
+            string[] options = new string[]
+            {
+                "Выкл",
+                "Mission Control",
+                "Пункт управления",
+                "Приложения",
+                "Поиск",
+                "Рабочий стол"
+            };
+            int selectedIdx = 0;
+            for (int i = 0; i < options.Length; i++)
+            {
+                combo.Items.Add(new ComboBoxItem { Content = options[i], Foreground = Brushes.Black });
+                if (!string.IsNullOrEmpty(currentVal) &&
+                    string.Equals(options[i], currentVal, StringComparison.OrdinalIgnoreCase))
+                {
+                    selectedIdx = i;
+                }
+            }
+            combo.SelectedIndex = selectedIdx;
+            combo.SelectionChanged += delegate
+            {
+                ComboBoxItem sel = combo.SelectedItem as ComboBoxItem;
+                if (sel != null && onChanged != null)
+                {
+                    onChanged(sel.Content != null ? sel.Content.ToString() : "Выкл");
+                }
+            };
+            Grid.SetColumn(combo, 1);
+            g.Children.Add(combo);
+
+            row.Child = g;
+            return row;
         }
 
         private TextBlock CreateSectionHeader(string text)

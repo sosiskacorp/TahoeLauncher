@@ -130,7 +130,7 @@ namespace MacOSTahoe
             Background = null;
             FontFamily = LiquidGlassTheme.UiFont;
 
-            Width = Math.Min(1600, SystemParameters.PrimaryScreenWidth - 40);
+            Width = Math.Min(1800, SystemParameters.PrimaryScreenWidth);
             Height = 152;
             Left = (SystemParameters.PrimaryScreenWidth - Width) / 2.0;
             Top = SystemParameters.PrimaryScreenHeight - Height;
@@ -152,6 +152,7 @@ namespace MacOSTahoe
             };
 
             Loaded += delegate { EverLoaded = true; };
+            Closed += OnClosed;
             MouseEnter += delegate { EnsureRenderingActive(); };
             MouseMove += delegate { EnsureRenderingActive(); };
             IsVisibleChanged += delegate
@@ -184,6 +185,36 @@ namespace MacOSTahoe
 
         /// <summary>True once the window has been shown at least once; used by the watchdog.</summary>
         public bool EverLoaded { get; private set; }
+
+        private void OnClosed(object sender, EventArgs e)
+        {
+            try
+            {
+                if (_windowScanTimer != null) _windowScanTimer.Stop();
+                if (_hoverPollTimer != null) _hoverPollTimer.Stop();
+                StopRendering();
+            }
+            catch { }
+        }
+
+        public void UpdateDimensionsForScreen()
+        {
+            try
+            {
+                Width = Math.Min(1800, SystemParameters.PrimaryScreenWidth);
+                Height = 152;
+                Left = (SystemParameters.PrimaryScreenWidth - Width) / 2.0;
+                Top = SystemParameters.PrimaryScreenHeight - Height;
+                EnsureRenderingActive();
+            }
+            catch { }
+        }
+
+        public void SyncAutoHideState()
+        {
+            _dockRevealedByMouse = false;
+            EnsureRenderingActive();
+        }
 
         /// <summary>Hides the dock completely while a fullscreen app is in the foreground.</summary>
         public void SetFullscreenHidden(bool hidden)
@@ -254,10 +285,18 @@ namespace MacOSTahoe
             {
                 uint fgNowPid;
                 NativeMethods.GetWindowThreadProcessId(fgNow, out fgNowPid);
-                if (fgNowPid != 0 && fgNowPid != _selfPid && !ShellController.IsShellOverlayProcess(fgNowPid))
+                if (NativeMethods.IsDesktopWindow(fgNow))
                 {
-                    bool maximizedNow = NativeMethods.IsZoomed(fgNow) ||
-                                        NativeMethods.CoversMonitorWorkArea(fgNow);
+                    if (_activeWindowIsMaximized)
+                    {
+                        _activeWindowIsMaximized = false;
+                        EnsureRenderingActive();
+                    }
+                }
+                else if (fgNowPid != 0 && fgNowPid != _selfPid && !ShellController.IsShellOverlayProcess(fgNowPid))
+                {
+                    bool maximizedNow = NativeMethods.IsOnPrimaryMonitor(fgNow) &&
+                                        (NativeMethods.IsZoomed(fgNow) || NativeMethods.CoversMonitorWorkArea(fgNow));
                     if (maximizedNow != _activeWindowIsMaximized)
                     {
                         _activeWindowIsMaximized = maximizedNow;
@@ -576,7 +615,7 @@ namespace MacOSTahoe
                 stack.Children.Add(CreateDockMenuRow("🗑  Очистить Корзину", delegate
                 {
                     popup.IsOpen = false;
-                    NativeMethods.SHEmptyRecycleBin(IntPtr.Zero, null, 0);
+                    NativeMethods.EmptyRecycleBinAsync();
                 }));
             }
 
@@ -594,8 +633,10 @@ namespace MacOSTahoe
                         {
                             uint pid;
                             NativeMethods.GetWindowThreadProcessId(item.ActiveHwnd, out pid);
-                            Process p = Process.GetProcessById((int)pid);
-                            exePath = p.MainModule.FileName;
+                            using (Process p = Process.GetProcessById((int)pid))
+                            {
+                                exePath = p.MainModule.FileName;
+                            }
                         }
                     }
                     catch { }
@@ -633,31 +674,45 @@ namespace MacOSTahoe
                 stack.Children.Add(CreateDockMenuRow("✕  Закрыть окно", delegate
                 {
                     popup.IsOpen = false;
-                    NativeMethods.PostMessage(item.ActiveHwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    IntPtr h = ShellController.Instance.ResolveDockItemWindow(item);
+                    if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                 }));
             }
 
             if (!item.IsSeparator && !item.IsTrash && !item.IsAppsLauncher && !item.IsWindowSwitcher)
             {
+                string spaceKey = item.Name;
+                if (item.ProcessNames != null && item.ProcessNames.Length > 0 && !string.IsNullOrEmpty(item.ProcessNames[0]))
+                {
+                    spaceKey = item.ProcessNames[0];
+                }
+                else if (item.ActiveHwnd != IntPtr.Zero && NativeMethods.IsWindow(item.ActiveHwnd))
+                {
+                    uint pid;
+                    NativeMethods.GetWindowThreadProcessId(item.ActiveHwnd, out pid);
+                    string pn = NativeMethods.GetProcessNameSafe(pid);
+                    if (!string.IsNullOrEmpty(pn)) spaceKey = pn;
+                }
+
                 int curSpace = ShellController.Instance.Config.CurrentSpaceIndex;
-                int assignedSpace = ShellController.Instance.GetAppSpaceAssignment(item.Name);
+                int assignedSpace = ShellController.Instance.GetAppSpaceAssignment(spaceKey);
                 stack.Children.Add(CreateDockSeparator());
                 stack.Children.Add(CreateDockMenuRow("🖥  Назначить на: Рабочий стол " + (curSpace + 1).ToString(), delegate
                 {
                     popup.IsOpen = false;
-                    ShellController.Instance.AssignAppToSpace(item.Name, curSpace);
+                    ShellController.Instance.AssignAppToSpace(spaceKey, curSpace);
                 }));
                 stack.Children.Add(CreateDockMenuRow("🌐  Назначить на: Все рабочие столы", delegate
                 {
                     popup.IsOpen = false;
-                    ShellController.Instance.AssignAppToSpace(item.Name, -1);
+                    ShellController.Instance.AssignAppToSpace(spaceKey, -1);
                 }));
-                if (assignedSpace >= -1)
+                if (assignedSpace != -2)
                 {
                     stack.Children.Add(CreateDockMenuRow("⚪  Назначить на: Нет (по умолчанию)", delegate
                     {
                         popup.IsOpen = false;
-                        ShellController.Instance.ClearAppSpaceAssignment(item.Name);
+                        ShellController.Instance.ClearAppSpaceAssignment(spaceKey);
                     }));
                 }
             }
@@ -835,11 +890,15 @@ namespace MacOSTahoe
                 item.CurrentSize += (item.TargetSize - item.CurrentSize) * sizeLerp;
                 item.CurrentLift += ((item.TargetLift + bounceOffset) - item.CurrentLift) * sizeLerp;
 
-                double scale = (baseSize > 0) ? (item.CurrentSize / baseSize) : 1.0;
+                if (item.IconWrapper != null)
+                {
+                    item.IconWrapper.Width = item.CurrentSize;
+                    item.IconWrapper.Height = item.CurrentSize;
+                }
                 if (item.IconScaleTransform != null)
                 {
-                    item.IconScaleTransform.ScaleX = scale;
-                    item.IconScaleTransform.ScaleY = scale;
+                    item.IconScaleTransform.ScaleX = 1.0;
+                    item.IconScaleTransform.ScaleY = 1.0;
                 }
                 if (item.IconTranslateTransform != null)
                 {
@@ -863,9 +922,17 @@ namespace MacOSTahoe
             {
                 _tooltipText.Text = hoveredClosest.Name;
                 if (_tooltipPill.Visibility != Visibility.Visible) _tooltipPill.Visibility = Visibility.Visible;
+                if (_tooltipPill.ActualWidth <= 0)
+                {
+                    _tooltipPill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                }
+                double tipW = _tooltipPill.ActualWidth > 0 ? _tooltipPill.ActualWidth : _tooltipPill.DesiredSize.Width;
                 Point centerPt = hoveredClosest.RootContainer.TranslatePoint(
                     new Point(hoveredClosest.RootContainer.ActualWidth / 2.0, 0), _outerRoot);
-                double pillLeft = centerPt.X - (_tooltipPill.ActualWidth / 2.0);
+                double pillLeft = centerPt.X - (tipW / 2.0);
+                double maxLeft = Math.Max(8.0, ActualWidth - tipW - 8.0);
+                if (pillLeft < 8.0) pillLeft = 8.0;
+                else if (pillLeft > maxLeft) pillLeft = maxLeft;
                 double pillBottom = 18.0 + hoveredClosest.CurrentSize + hoveredClosest.CurrentLift;
                 _tooltipPill.Margin = new Thickness(pillLeft, 0, 0, pillBottom);
             }
@@ -901,6 +968,11 @@ namespace MacOSTahoe
                 {
                     items[i].CurrentSize = baseSize;
                     items[i].CurrentLift = 0.0;
+                    if (items[i].IconWrapper != null && !items[i].IsSeparator)
+                    {
+                        items[i].IconWrapper.Width = baseSize;
+                        items[i].IconWrapper.Height = baseSize;
+                    }
                     if (items[i].IconScaleTransform != null)
                     {
                         items[i].IconScaleTransform.ScaleX = 1.0;
@@ -945,7 +1017,7 @@ namespace MacOSTahoe
                     // overlay): otherwise the dock pops up over a maximized window and vanishes
                     // again as soon as the overlay closes.
                     fgMaximized = unusable ? _activeWindowIsMaximized
-                        : (NativeMethods.IsZoomed(fg) || NativeMethods.CoversMonitorWorkArea(fg));
+                        : (NativeMethods.IsOnPrimaryMonitor(fg) && (NativeMethods.IsZoomed(fg) || NativeMethods.CoversMonitorWorkArea(fg)));
                 }
                 if (fgMaximized != _activeWindowIsMaximized)
                 {
@@ -958,18 +1030,32 @@ namespace MacOSTahoe
 
                 NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
                 {
-                    if (!NativeMethods.IsWindowVisible(hWnd)) return true;
+                    bool hiddenBySpaces = ShellController.Instance != null && ShellController.Instance.IsWindowHiddenBySpaces(hWnd);
+                    if (!NativeMethods.IsWindowVisible(hWnd) && !hiddenBySpaces) return true;
 
-                    int cloaked = 0;
-                    NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
-                    if (cloaked != 0) return true;
+                    if (!hiddenBySpaces)
+                    {
+                        int cloaked = 0;
+                        NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
+                        if (cloaked != 0) return true;
+                    }
 
                     int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
                     bool toolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
                     bool ownedWindow = NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero;
+                    bool coversMon = NativeMethods.CoversWholeMonitor(hWnd);
                     // Same rule as Alt+Tab: tool/owned windows stay hidden unless they really
                     // fill the monitor (games, borderless video players).
-                    if ((toolWindow || ownedWindow) && !NativeMethods.CoversWholeMonitor(hWnd)) return true;
+                    if ((toolWindow || ownedWindow) && !coversMon) return true;
+
+                    if (!NativeMethods.IsIconic(hWnd) && !coversMon)
+                    {
+                        NativeMethods.RECT wrc;
+                        if (NativeMethods.GetWindowRect(hWnd, out wrc))
+                        {
+                            if (wrc.Right - wrc.Left < 40 || wrc.Bottom - wrc.Top < 40) return true;
+                        }
+                    }
 
                     string winTitle = NativeMethods.GetWindowTextSafe(hWnd);
 

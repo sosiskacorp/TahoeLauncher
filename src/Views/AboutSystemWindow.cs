@@ -44,18 +44,28 @@ namespace MacOSTahoe
             FontFamily = LiquidGlassTheme.UiFont;
 
             BuildUI();
+
+            PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    Close();
+                }
+            };
         }
 
         private static string DetectCpuName()
         {
             try
             {
-                RegistryKey rk = Registry.LocalMachine.OpenSubKey(@"HARDWARE\Description\System\CentralProcessor\0");
-                if (rk != null)
+                using (RegistryKey rk = Registry.LocalMachine.OpenSubKey(@"HARDWARE\Description\System\CentralProcessor\0"))
                 {
-                    object val = rk.GetValue("ProcessorNameString");
-                    rk.Close();
-                    if (val != null) return val.ToString().Trim();
+                    if (rk != null)
+                    {
+                        object val = rk.GetValue("ProcessorNameString");
+                        if (val != null) return val.ToString().Trim();
+                    }
                 }
             }
             catch { }
@@ -66,24 +76,47 @@ namespace MacOSTahoe
         {
             try
             {
-                RegistryKey baseKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
-                if (baseKey != null)
+                List<string> candidates = new List<string>();
+                using (RegistryKey baseKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
                 {
-                    string[] subs = baseKey.GetSubKeyNames();
-                    for (int i = 0; i < subs.Length; i++)
+                    if (baseKey != null)
                     {
-                        if (!subs[i].StartsWith("0")) continue;
-                        RegistryKey sub = baseKey.OpenSubKey(subs[i]);
-                        if (sub != null)
+                        string[] subs = baseKey.GetSubKeyNames();
+                        for (int i = 0; i < subs.Length; i++)
                         {
-                            object desc = sub.GetValue("DriverDesc");
-                            sub.Close();
-                            if (desc != null && !string.IsNullOrEmpty(desc.ToString()))
-                                return desc.ToString().Trim();
+                            if (!subs[i].StartsWith("0")) continue;
+                            using (RegistryKey sub = baseKey.OpenSubKey(subs[i]))
+                            {
+                                if (sub == null) continue;
+                                object desc = sub.GetValue("DriverDesc");
+                                if (desc != null)
+                                {
+                                    string s = desc.ToString().Trim();
+                                    if (!string.IsNullOrEmpty(s)) candidates.Add(s);
+                                }
+                            }
                         }
                     }
-                    baseKey.Close();
                 }
+
+                string fallback = null;
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    string gpu = candidates[i];
+                    string low = gpu.ToLowerInvariant();
+                    bool isVirtual = low.Contains("parsec") || low.Contains("sudomaker") ||
+                                     low.Contains("virtual") || low.Contains("indirect") ||
+                                     low.Contains("microsoft basic") || low.Contains("mirror");
+                    if (isVirtual) continue;
+                    if (fallback == null) fallback = gpu;
+                    if (low.Contains("nvidia") || low.Contains("rtx") || low.Contains("gtx") ||
+                        low.Contains("geforce") || low.Contains("radeon") || low.Contains("amd"))
+                    {
+                        return gpu;
+                    }
+                }
+                if (!string.IsNullOrEmpty(fallback)) return fallback;
+                if (candidates.Count > 0) return candidates[0];
             }
             catch { }
             return "DirectX 12 GPU";

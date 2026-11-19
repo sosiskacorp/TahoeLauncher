@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -74,7 +75,17 @@ namespace MacOSTahoe
 
             SourceInitialized += delegate
             {
+                NativeMethods.MakeToolWindow(this, false);
                 NativeMethods.EnableBlur(this, 0xBB0E0E16);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    HideWithAnimation();
+                }
             };
 
             PreviewKeyDown += OnPreviewKeyDown;
@@ -304,7 +315,9 @@ namespace MacOSTahoe
                 if (_filteredApps.Count > 0)
                 {
                     e.Handled = true;
-                    AppCatalogEntry first = _filteredApps[0];
+                    int pageStart = _currentPage * AppsPerPage;
+                    int targetIdx = (pageStart >= 0 && pageStart < _filteredApps.Count) ? pageStart : 0;
+                    AppCatalogEntry first = _filteredApps[targetIdx];
                     HideWithAnimation();
                     ShellController.RunProcess(first.Cmd, first.Args);
                 }
@@ -583,9 +596,16 @@ namespace MacOSTahoe
             {
                 popup.IsOpen = false;
                 if (pinned)
-                    ShellController.Instance.UnpinAppFromDock(app.Title);
+                {
+                    string unpinKey = (!string.IsNullOrEmpty(app.Cmd) && !string.Equals(app.Cmd, "explorer.exe", StringComparison.OrdinalIgnoreCase))
+                        ? app.Cmd
+                        : app.Title;
+                    ShellController.Instance.UnpinAppFromDock(unpinKey);
+                }
                 else
+                {
                     ShellController.Instance.PinAppToDock(app.Title, app.Cmd, app.Args);
+                }
             }));
 
             bool isFav = ShellController.Instance.IsFavoriteApp(app.Title);
@@ -684,9 +704,13 @@ namespace MacOSTahoe
 
         public void ShowWithAnimation()
         {
+            Left = 0;
+            Top = 0;
+            Width = SystemParameters.PrimaryScreenWidth;
+            Height = SystemParameters.PrimaryScreenHeight;
             if (ShellController.Instance != null)
             {
-                ShellController.Instance.RefreshInstalledApps();
+                ShellController.Instance.RefreshInstalledAppsAsync(true);
             }
             _filterBox.Text = "";
             _placeholderText.Visibility = Visibility.Visible;

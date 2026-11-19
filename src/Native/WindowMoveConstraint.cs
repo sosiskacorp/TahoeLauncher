@@ -25,6 +25,8 @@ namespace MacOSTahoe
         private static DateTime _deadline = DateTime.MinValue;
         private static int _lastLeft;
         private static int _lastTop;
+        private static int _lastWidth;
+        private static int _lastHeight;
 
         public static void Install(Dispatcher dispatcher)
         {
@@ -86,14 +88,19 @@ namespace MacOSTahoe
                     {
                         _lastLeft = rc.Left;
                         _lastTop = rc.Top;
+                        _lastWidth = rc.Right - rc.Left;
+                        _lastHeight = rc.Bottom - rc.Top;
                     }
                     _deadline = DateTime.UtcNow + IdleTimeout;
                     _timer.Start();
                 }
                 else if (ev == NativeMethods.EVENT_SYSTEM_MOVESIZEEND)
                 {
-                    ClampOnce();
-                    StopTimer();
+                    if (hwnd == _moved)
+                    {
+                        ClampOnce();
+                        StopTimer();
+                    }
                 }
             }
             catch { }
@@ -137,16 +144,21 @@ namespace MacOSTahoe
                 return;
             }
 
-            bool movedNow = rc.Left != _lastLeft || rc.Top != _lastTop;
+            int curW = rc.Right - rc.Left;
+            int curH = rc.Bottom - rc.Top;
+            bool isTopResize = curH != _lastHeight && rc.Top != _lastTop;
+            bool movedNow = rc.Left != _lastLeft || rc.Top != _lastTop || curW != _lastWidth || curH != _lastHeight;
             _lastLeft = rc.Left;
             _lastTop = rc.Top;
+            _lastWidth = curW;
+            _lastHeight = curH;
 
             // Keep watching while the window keeps moving or the button stays down: a drag can
             // easily outlast the initial window, and a paused drag must still be constrained.
             bool buttonDown = (NativeMethods.GetAsyncKeyState(0x01) & 0x8000) != 0;
             if (movedNow || buttonDown) _deadline = DateTime.UtcNow + IdleTimeout;
 
-            Clamp(h, rc);
+            Clamp(h, rc, isTopResize);
 
             if (!movedNow && !buttonDown && DateTime.UtcNow > _deadline) StopTimer();
         }
@@ -157,22 +169,41 @@ namespace MacOSTahoe
             if (_moved == IntPtr.Zero || !NativeMethods.IsWindow(h) || NativeMethods.IsZoomed(h)) return;
 
             NativeMethods.RECT rc;
-            if (NativeMethods.GetWindowRect(h, out rc)) Clamp(h, rc);
+            if (NativeMethods.GetWindowRect(h, out rc))
+            {
+                bool isTopResize = (rc.Bottom - rc.Top) != _lastHeight && rc.Top != _lastTop;
+                Clamp(h, rc, isTopResize);
+            }
         }
 
-        private static void Clamp(IntPtr h, NativeMethods.RECT rc)
+        private static void Clamp(IntPtr h, NativeMethods.RECT rc, bool isTopResize)
         {
+            ShellController shell = ShellController.Instance;
+            if (shell != null && shell.Config != null && !shell.Config.ShowTopBar) return;
+
             IntPtr mon = NativeMethods.MonitorFromWindow(h, NativeMethods.MONITOR_DEFAULTTONEAREST);
             NativeMethods.MONITORINFO mi = new NativeMethods.MONITORINFO();
             mi.cbSize = Marshal.SizeOf(mi);
             if (mon == IntPtr.Zero || !NativeMethods.GetMonitorInfo(mon, ref mi)) return;
 
-            // Work area top is exactly the bottom edge of the menu bar while it is reserved.
+            // Only constrain monitors that actually reserve space at the top (primary monitor TopBar).
+            if (mi.rcWork.Top <= mi.rcMonitor.Top) return;
+
             int minTop = mi.rcWork.Top;
             if (rc.Top >= minTop) return;
 
-            NativeMethods.SetWindowPos(h, IntPtr.Zero, rc.Left, minTop, 0, 0,
-                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            if (isTopResize && rc.Bottom > minTop + 120)
+            {
+                int w = rc.Right - rc.Left;
+                int newH = rc.Bottom - minTop;
+                NativeMethods.SetWindowPos(h, IntPtr.Zero, rc.Left, minTop, w, newH,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            }
+            else
+            {
+                NativeMethods.SetWindowPos(h, IntPtr.Zero, rc.Left, minTop, 0, 0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            }
         }
 
         private static void StopTimer()

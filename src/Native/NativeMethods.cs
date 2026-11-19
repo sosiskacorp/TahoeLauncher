@@ -109,10 +109,12 @@ namespace MacOSTahoe
         private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam,
             StringBuilder lParam, uint flags, uint timeout, out IntPtr result);
 
+        private static readonly uint _selfPid = (uint)Process.GetCurrentProcess().Id;
+
         /// <summary>
-        /// Window caption with a hard 100 ms budget. Plain GetWindowText sends WM_GETTEXT into
-        /// the owning thread and waits for it, so one hung application could freeze whoever
-        /// enumerates the window list (the dock scan, Alt+Tab, the task switcher).
+        /// Window caption safe against hung threads and cross-process UIPI blocks.
+        /// For windows in other processes, Windows GetWindowText reads directly from the
+        /// desktop heap without sending WM_GETTEXT, avoiding freezes and UIPI failures.
         /// </summary>
         public static string GetWindowTextSafe(IntPtr hWnd)
         {
@@ -120,14 +122,22 @@ namespace MacOSTahoe
             try
             {
                 StringBuilder sb = new StringBuilder(512);
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid != _selfPid)
+                {
+                    if (GetWindowText(hWnd, sb, sb.Capacity) > 0)
+                        return sb.ToString();
+                }
                 IntPtr result;
                 // SMTO_ABORTIFHUNG (2) | SMTO_BLOCK (1)
                 if (SendMessageTimeout(hWnd, 0x000D /* WM_GETTEXT */, (IntPtr)sb.Capacity, sb,
-                                       0x0003, 40, out result) == IntPtr.Zero)
+                                       0x0003, 40, out result) != IntPtr.Zero)
                 {
-                    return "";
+                    return sb.ToString();
                 }
-                return sb.ToString();
+                if (GetWindowText(hWnd, sb, sb.Capacity) > 0) return sb.ToString();
+                return "";
             }
             catch { return ""; }
         }
@@ -335,6 +345,20 @@ namespace MacOSTahoe
         [DllImport("user32.dll")]
         public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        public static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
+
+        [DllImport("powrprof.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+
+        public const uint MONITOR_DEFAULTTOPRIMARY = 1;
         public const uint MONITOR_DEFAULTTONEAREST = 2;
 
         /// <summary>Same values as QUERY_USER_NOTIFICATION_STATE in shellapi.h.</summary>
@@ -420,7 +444,7 @@ namespace MacOSTahoe
             public IntPtr lParam;
         }
 
-        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        [StructLayout(LayoutKind.Sequential)]
         public struct SHQUERYRBINFO
         {
             public int cbSize;
@@ -468,8 +492,9 @@ namespace MacOSTahoe
         public const int SW_SHOWNORMAL = 1;
         public const int SW_SHOW = 5;
         public const int SW_SHOWNOACTIVATE = 4;
-        public const int SW_SHOWMINNOACTIVE = 6;
         public const int SW_SHOWMINIMIZED = 2;
+        public const int SW_MINIMIZE = 6;
+        public const int SW_SHOWMINNOACTIVE = 7;
         public const int SW_MAXIMIZE = 3;
         public const int SW_RESTORE = 9;
 
@@ -498,26 +523,39 @@ namespace MacOSTahoe
             if (fgWnd == hWnd) return;
 
             uint dummyPid = 0;
+            uint targetPid = 0;
             uint fgThread = fgWnd != IntPtr.Zero ? GetWindowThreadProcessId(fgWnd, out dummyPid) : 0;
+            uint targetThread = GetWindowThreadProcessId(hWnd, out targetPid);
             uint curThread = GetCurrentThreadId();
-            bool attached = false;
+            bool attachedFg = false;
+            bool attachedTarget = false;
 
             try
             {
                 if (fgThread != 0 && fgThread != curThread)
                 {
-                    attached = AttachThreadInput(curThread, fgThread, true);
+                    attachedFg = AttachThreadInput(curThread, fgThread, true);
+                }
+                if (targetThread != 0 && targetThread != curThread && targetThread != fgThread)
+                {
+                    attachedTarget = AttachThreadInput(curThread, targetThread, true);
                 }
 
                 BringWindowToTop(hWnd);
                 SetForegroundWindow(hWnd);
-                SwitchToThisWindow(hWnd, false);
-                PostMessage(hWnd, 0x001F /* WM_CANCELMODE */, IntPtr.Zero, IntPtr.Zero);
+                if (GetForegroundWindow() != hWnd)
+                {
+                    SwitchToThisWindow(hWnd, true);
+                }
             }
             catch { }
             finally
             {
-                if (attached)
+                if (attachedTarget)
+                {
+                    try { AttachThreadInput(curThread, targetThread, false); } catch { }
+                }
+                if (attachedFg)
                 {
                     try { AttachThreadInput(curThread, fgThread, false); } catch { }
                 }
@@ -563,6 +601,7 @@ namespace MacOSTahoe
 
         public static void EnableBlur(Window window, uint tintColor)
         {
+            IntPtr ptr = IntPtr.Zero;
             try
             {
                 WindowInteropHelper helper = new WindowInteropHelper(window);
@@ -573,7 +612,7 @@ namespace MacOSTahoe
                 accent.GradientColor = tintColor;
 
                 int size = Marshal.SizeOf(accent);
-                IntPtr ptr = Marshal.AllocHGlobal(size);
+                ptr = Marshal.AllocHGlobal(size);
                 Marshal.StructureToPtr(accent, ptr, false);
 
                 WindowCompositionAttributeData data = new WindowCompositionAttributeData();
@@ -582,9 +621,15 @@ namespace MacOSTahoe
                 data.Data = ptr;
 
                 SetWindowCompositionAttribute(helper.Handle, ref data);
-                Marshal.FreeHGlobal(ptr);
             }
             catch { }
+            finally
+            {
+                if (ptr != IntPtr.Zero)
+                {
+                    try { Marshal.FreeHGlobal(ptr); } catch { }
+                }
+            }
         }
 
         public static void MakeToolWindow(Window window, bool noActivate)
@@ -687,6 +732,100 @@ namespace MacOSTahoe
             catch { }
         }
 
+        public static bool IsDesktopWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return false;
+            try
+            {
+                StringBuilder sb = new StringBuilder(64);
+                GetClassName(hWnd, sb, sb.Capacity);
+                string cls = sb.ToString();
+                return cls == "Progman" || cls == "WorkerW" ||
+                       cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd";
+            }
+            catch { return false; }
+        }
+
+        public static bool IsOnPrimaryMonitor(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return false;
+            try
+            {
+                IntPtr primary = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
+                IntPtr winMon = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+                return primary != IntPtr.Zero && winMon == primary;
+            }
+            catch { return true; }
+        }
+
+        public static RECT GetPrimaryMonitorRect()
+        {
+            try
+            {
+                IntPtr primary = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
+                if (primary != IntPtr.Zero)
+                {
+                    MONITORINFO mi = new MONITORINFO();
+                    mi.cbSize = Marshal.SizeOf(mi);
+                    if (GetMonitorInfo(primary, ref mi))
+                    {
+                        return mi.rcMonitor;
+                    }
+                }
+            }
+            catch { }
+            int w = GetSystemMetrics(0);
+            int h = GetSystemMetrics(1);
+            if (w <= 0) w = 1920;
+            if (h <= 0) h = 1080;
+            return new RECT { Left = 0, Top = 0, Right = w, Bottom = h };
+        }
+
+        public static void GetPrimaryDpiScale(out double scaleX, out double scaleY)
+        {
+            scaleX = 1.0;
+            scaleY = 1.0;
+            IntPtr hdc = IntPtr.Zero;
+            try
+            {
+                hdc = GetDC(IntPtr.Zero);
+                if (hdc != IntPtr.Zero)
+                {
+                    int dpiX = GetDeviceCaps(hdc, 88); // LOGPIXELSX
+                    int dpiY = GetDeviceCaps(hdc, 90); // LOGPIXELSY
+                    if (dpiX > 0) scaleX = dpiX / 96.0;
+                    if (dpiY > 0) scaleY = dpiY / 96.0;
+                }
+            }
+            catch { }
+            finally
+            {
+                if (hdc != IntPtr.Zero)
+                {
+                    try { ReleaseDC(IntPtr.Zero, hdc); } catch { }
+                }
+            }
+        }
+
+        public static double GetDpiScale(Window window)
+        {
+            try
+            {
+                if (window != null)
+                {
+                    PresentationSource src = PresentationSource.FromVisual(window);
+                    if (src != null && src.CompositionTarget != null)
+                    {
+                        return src.CompositionTarget.TransformToDevice.M11;
+                    }
+                }
+            }
+            catch { }
+            double sx, sy;
+            GetPrimaryDpiScale(out sx, out sy);
+            return sx;
+        }
+
         /// <summary>
         /// True when the window covers its whole monitor. Games and borderless media players
         /// routinely hide themselves from the taskbar (WS_EX_TOOLWINDOW) or get a hidden owner
@@ -694,7 +833,7 @@ namespace MacOSTahoe
         /// </summary>
         public static bool CoversWholeMonitor(IntPtr hWnd)
         {
-            if (hWnd == IntPtr.Zero) return false;
+            if (hWnd == IntPtr.Zero || IsDesktopWindow(hWnd)) return false;
             try
             {
                 RECT rc;
@@ -721,7 +860,7 @@ namespace MacOSTahoe
         /// </summary>
         public static bool CoversMonitorWorkArea(IntPtr hWnd)
         {
-            if (hWnd == IntPtr.Zero) return false;
+            if (hWnd == IntPtr.Zero || IsDesktopWindow(hWnd)) return false;
             try
             {
                 RECT rc;
@@ -792,22 +931,139 @@ namespace MacOSTahoe
             catch { }
         }
 
+        public static void EmptyRecycleBinAsync()
+        {
+            try
+            {
+                Thread t = new Thread(delegate()
+                {
+                    try { SHEmptyRecycleBin(IntPtr.Zero, null, 0); } catch { }
+                });
+                t.IsBackground = true;
+                t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+            }
+            catch { }
+        }
+
+        public static bool RunHiddenProcess(string fileName, string arguments, int timeoutMs, out string stdout, out int exitCode)
+        {
+            return RunHiddenProcess(fileName, arguments, timeoutMs, Encoding.UTF8, out stdout, out exitCode);
+        }
+
+        public static bool RunHiddenProcess(string fileName, string arguments, int timeoutMs, Encoding outputEncoding, out string stdout, out int exitCode)
+        {
+            stdout = "";
+            exitCode = -1;
+            Process p = null;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = fileName,
+                    Arguments = arguments,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = outputEncoding ?? Encoding.UTF8,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                p = new Process { StartInfo = psi };
+                StringBuilder outBuf = new StringBuilder();
+                using (ManualResetEventSlim outDone = new ManualResetEventSlim(false))
+                {
+                    p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                    {
+                        if (e.Data == null)
+                        {
+                            try { outDone.Set(); } catch { }
+                        }
+                        else
+                        {
+                            lock (outBuf)
+                            {
+                                if (outBuf.Length > 0) outBuf.AppendLine();
+                                outBuf.Append(e.Data);
+                            }
+                        }
+                    };
+                    p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { };
+                    p.Start();
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); } catch { }
+                        stdout = "";
+                        return false;
+                    }
+                    p.WaitForExit();
+                    outDone.Wait(500);
+                    exitCode = p.ExitCode;
+                }
+                lock (outBuf)
+                {
+                    stdout = outBuf.ToString().Trim();
+                }
+                return true;
+            }
+            catch
+            {
+                stdout = "";
+                return false;
+            }
+            finally
+            {
+                if (p != null)
+                {
+                    try { p.Dispose(); } catch { }
+                }
+            }
+        }
+
+        public static string SpaceHiddenStateFilePath
+        {
+            get
+            {
+                return IOPath.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "TahoeShell", "space-hidden.txt");
+            }
+        }
+
+        public static void RestorePersistedSpaceWindows()
+        {
+            try
+            {
+                string path = SpaceHiddenStateFilePath;
+                if (!File.Exists(path)) return;
+                string[] lines = File.ReadAllLines(path);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string[] parts = lines[i].Split(';');
+                    if (parts.Length < 2) continue;
+                    long raw;
+                    uint pid;
+                    if (!long.TryParse(parts[0], out raw) || !uint.TryParse(parts[1], out pid)) continue;
+                    IntPtr h = new IntPtr(raw);
+                    if (h == IntPtr.Zero || !IsWindow(h)) continue;
+                    uint realPid;
+                    GetWindowThreadProcessId(h, out realPid);
+                    if (realPid != pid) continue;
+                    bool iconic = parts.Length > 2 && parts[2] == "1";
+                    ShowWindow(h, iconic ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
+                }
+                File.Delete(path);
+            }
+            catch { }
+        }
+
         public static void RestoreWorkArea()
         {
             try
             {
-                int w = GetSystemMetrics(0); // SM_CXSCREEN
-                int h = GetSystemMetrics(1); // SM_CYSCREEN
-                if (w <= 0) w = (int)SystemParameters.PrimaryScreenWidth;
-                if (h <= 0) h = (int)SystemParameters.PrimaryScreenHeight;
-
-                RECT fullRect = new RECT
-                {
-                    Left = 0,
-                    Top = 0,
-                    Right = w,
-                    Bottom = h
-                };
+                RECT fullRect = GetPrimaryMonitorRect();
                 SystemParametersInfoRect(0x002F /* SPI_SETWORKAREA */, 0, ref fullRect, 3);
             }
             catch { }
@@ -815,6 +1071,7 @@ namespace MacOSTahoe
 
         public static void RestoreAllNativeShell()
         {
+            RestorePersistedSpaceWindows();
             RestoreNativeTaskbars();
             RestoreWorkArea();
         }

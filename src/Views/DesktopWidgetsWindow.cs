@@ -41,6 +41,7 @@ namespace MacOSTahoe
         private WrapPanel _favWrap;
         private TextBox _noteBox;
         private DispatcherTimer _timer;
+        private DispatcherTimer _noteSaveTimer;
 
         public DesktopWidgetsWindow()
         {
@@ -52,7 +53,7 @@ namespace MacOSTahoe
             ShowInTaskbar = false;
             Width = 340;
             Height = 640;
-            Left = SystemParameters.PrimaryScreenWidth - Width - 18;
+            Left = Math.Max(10, SystemParameters.PrimaryScreenWidth - Width - 18);
             Top = 44;
             Background = Brushes.Transparent;
             FontFamily = LiquidGlassTheme.UiFont;
@@ -61,13 +62,23 @@ namespace MacOSTahoe
 
             SourceInitialized += delegate
             {
-                NativeMethods.MakeToolWindow(this, true);
+                NativeMethods.MakeToolWindow(this, false);
                 NativeMethods.SendWindowToBottom(this);
             };
 
-            Activated += delegate
+            Deactivated += delegate
             {
                 NativeMethods.SendWindowToBottom(this);
+            };
+
+            Closed += delegate
+            {
+                if (_timer != null) _timer.Stop();
+                if (_noteSaveTimer != null && _noteSaveTimer.IsEnabled)
+                {
+                    _noteSaveTimer.Stop();
+                    if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+                }
             };
 
             _timer = new DispatcherTimer();
@@ -75,6 +86,17 @@ namespace MacOSTahoe
             _timer.Tick += OnTick;
             _timer.Start();
             OnTick(null, EventArgs.Empty);
+        }
+
+        public void UpdateDimensionsForScreen()
+        {
+            try
+            {
+                Left = Math.Max(10, SystemParameters.PrimaryScreenWidth - Width - 18);
+                Top = 44;
+                NativeMethods.SendWindowToBottom(this);
+            }
+            catch { }
         }
 
         private void BuildUI()
@@ -207,8 +229,19 @@ namespace MacOSTahoe
             };
             _noteBox.TextChanged += delegate
             {
+                if (ShellController.Instance == null || ShellController.Instance.Config == null) return;
                 ShellController.Instance.Config.QuickNoteText = _noteBox.Text;
-                ShellController.Instance.SaveConfig();
+                if (_noteSaveTimer == null)
+                {
+                    _noteSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+                    _noteSaveTimer.Tick += delegate
+                    {
+                        _noteSaveTimer.Stop();
+                        if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+                    };
+                }
+                _noteSaveTimer.Stop();
+                _noteSaveTimer.Start();
             };
             noteStack.Children.Add(_noteBox);
             noteCard.Child = noteStack;
@@ -356,7 +389,7 @@ namespace MacOSTahoe
         private void OnTick(object sender, EventArgs e)
         {
             if (!IsVisible) return;
-            NativeMethods.SendWindowToBottom(this);
+            if (!IsActive) NativeMethods.SendWindowToBottom(this);
 
             CultureInfo ru = new CultureInfo("ru-RU");
             _timeText.Text = DateTime.Now.ToString("HH:mm");
@@ -375,7 +408,9 @@ namespace MacOSTahoe
 
             try
             {
-                DriveInfo di = new DriveInfo("C");
+                string sysRoot = IOPath.GetPathRoot(Environment.SystemDirectory);
+                if (string.IsNullOrEmpty(sysRoot)) sysRoot = "C:\\";
+                DriveInfo di = new DriveInfo(sysRoot);
                 if (di.IsReady)
                 {
                     double freeGb = di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);

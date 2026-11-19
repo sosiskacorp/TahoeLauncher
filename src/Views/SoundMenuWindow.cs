@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -17,6 +18,8 @@ namespace MacOSTahoe
 
         private Slider _volSlider;
         private TextBlock _volLabel;
+        private TextBlock _muteBtn;
+        private bool _suppressVolumeEvent = false;
         private StackPanel _devicesStack;
 
         // Rich Miniplayer Elements
@@ -46,6 +49,29 @@ namespace MacOSTahoe
 
             BuildUI();
 
+            SourceInitialized += delegate
+            {
+                NativeMethods.MakeToolWindow(this, false);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    HideAnimated();
+                }
+            };
+
+            PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    HideAnimated();
+                }
+            };
+
             Deactivated += delegate
             {
                 if (!_isClosing && IsVisible) HideAnimated();
@@ -59,7 +85,13 @@ namespace MacOSTahoe
 
             NowPlayingManager.Instance.MediaUpdated += delegate
             {
-                if (IsVisible) Dispatcher.BeginInvoke(new Action(UpdateNowPlayingUI));
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (IsVisible) UpdateNowPlayingUI();
+                    }));
+                }
             };
         }
 
@@ -111,20 +143,20 @@ namespace MacOSTahoe
             sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
             sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            TextBlock muteBtn = new TextBlock
+            _muteBtn = new TextBlock
             {
                 Text = "🔊",
                 FontSize = 14,
                 VerticalAlignment = VerticalAlignment.Center,
                 Cursor = Cursors.Hand
             };
-            muteBtn.MouseLeftButtonDown += delegate
+            _muteBtn.MouseLeftButtonDown += delegate
             {
                 AudioHelper.ToggleMute();
                 RefreshSound();
             };
-            Grid.SetColumn(muteBtn, 0);
-            sliderRow.Children.Add(muteBtn);
+            Grid.SetColumn(_muteBtn, 0);
+            sliderRow.Children.Add(_muteBtn);
 
             _volSlider = new Slider
             {
@@ -136,8 +168,10 @@ namespace MacOSTahoe
             };
             _volSlider.ValueChanged += delegate
             {
+                if (_suppressVolumeEvent) return;
                 int val = (int)_volSlider.Value;
                 _volLabel.Text = val + "%";
+                if (_muteBtn != null) _muteBtn.Text = (val == 0) ? "🔇" : (val < 50 ? "🔉" : "🔊");
                 AudioHelper.SetMasterVolume(val);
             };
             Grid.SetColumn(_volSlider, 1);
@@ -388,8 +422,20 @@ namespace MacOSTahoe
         {
             bool isMuted;
             int vol = AudioHelper.GetMasterVolume(out isMuted);
-            _volSlider.Value = vol;
+            _suppressVolumeEvent = true;
+            try
+            {
+                _volSlider.Value = vol;
+            }
+            finally
+            {
+                _suppressVolumeEvent = false;
+            }
             _volLabel.Text = isMuted ? "Без звука" : (vol + "%");
+            if (_muteBtn != null)
+            {
+                _muteBtn.Text = (isMuted || vol == 0) ? "🔇" : (vol < 50 ? "🔉" : "🔊");
+            }
 
             _devicesStack.Children.Clear();
             List<AudioDeviceItem> devices = AudioHelper.GetPlaybackDevices();

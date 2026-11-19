@@ -7,13 +7,31 @@ namespace MacOSTahoe
 {
     public static class AnimationHelper
     {
-        public static readonly IEasingFunction DefaultEaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
-        public static readonly IEasingFunction DefaultEaseIn = new CubicEase { EasingMode = EasingMode.EaseIn };
-        public static readonly IEasingFunction DefaultEaseInOut = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        public static readonly IEasingFunction DefaultEaseOut = CreateFrozenEase(EasingMode.EaseOut);
+        public static readonly IEasingFunction DefaultEaseIn = CreateFrozenEase(EasingMode.EaseIn);
+        public static readonly IEasingFunction DefaultEaseInOut = CreateFrozenEase(EasingMode.EaseInOut);
+
+        private static readonly DependencyProperty FadeTokenProperty =
+            DependencyProperty.RegisterAttached("FadeToken", typeof(int), typeof(AnimationHelper), new PropertyMetadata(0));
+
+        private static IEasingFunction CreateFrozenEase(EasingMode mode)
+        {
+            CubicEase ease = new CubicEase { EasingMode = mode };
+            if (ease.CanFreeze) ease.Freeze();
+            return ease;
+        }
+
+        private static int NextFadeToken(UIElement elem)
+        {
+            int next = ((int)elem.GetValue(FadeTokenProperty)) + 1;
+            elem.SetValue(FadeTokenProperty, next);
+            return next;
+        }
 
         public static void FadeIn(UIElement elem, double durationMs = 180, Action onCompleted = null)
         {
             if (elem == null) return;
+            int token = NextFadeToken(elem);
             DoubleAnimation anim = new DoubleAnimation
             {
                 From = 0.0,
@@ -23,7 +41,13 @@ namespace MacOSTahoe
             };
             if (onCompleted != null)
             {
-                anim.Completed += delegate { onCompleted(); };
+                anim.Completed += delegate
+                {
+                    if ((int)elem.GetValue(FadeTokenProperty) == token)
+                    {
+                        onCompleted();
+                    }
+                };
             }
             elem.BeginAnimation(UIElement.OpacityProperty, anim);
         }
@@ -31,6 +55,7 @@ namespace MacOSTahoe
         public static void FadeOut(UIElement elem, double durationMs = 140, Action onCompleted = null)
         {
             if (elem == null) return;
+            int token = NextFadeToken(elem);
             DoubleAnimation anim = new DoubleAnimation
             {
                 From = elem.Opacity,
@@ -40,7 +65,13 @@ namespace MacOSTahoe
             };
             if (onCompleted != null)
             {
-                anim.Completed += delegate { onCompleted(); };
+                anim.Completed += delegate
+                {
+                    if ((int)elem.GetValue(FadeTokenProperty) == token)
+                    {
+                        onCompleted();
+                    }
+                };
             }
             elem.BeginAnimation(UIElement.OpacityProperty, anim);
         }

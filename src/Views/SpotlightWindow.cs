@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -67,6 +68,20 @@ namespace MacOSTahoe
             FontFamily = LiquidGlassTheme.UiFont;
 
             BuildUI();
+
+            SourceInitialized += delegate
+            {
+                NativeMethods.MakeToolWindow(this, false);
+            };
+
+            Closing += delegate(object s, CancelEventArgs e)
+            {
+                if (ShellController.Instance != null && !ShellController.Instance.IsCleanShutdown)
+                {
+                    e.Cancel = true;
+                    HideAnimated();
+                }
+            };
 
             Deactivated += delegate
             {
@@ -182,6 +197,16 @@ namespace MacOSTahoe
             Show();
             Activate();
             _searchBox.Focus();
+            Keyboard.Focus(_searchBox);
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
+            {
+                if (IsVisible)
+                {
+                    Activate();
+                    _searchBox.Focus();
+                    Keyboard.Focus(_searchBox);
+                }
+            }));
 
             AnimationHelper.ScaleAndFadeIn(_card, _scaleTransform, 0.94, 180);
         }
@@ -279,44 +304,53 @@ namespace MacOSTahoe
             bool cmdMode = query.StartsWith(">");
             string cleanQuery = cmdMode ? query.Substring(1).Trim() : query;
 
-            // 1. Math expression evaluation
+            // 1. Math expression evaluation (require at least one operator; support comma decimals)
             if (!cmdMode && !string.IsNullOrEmpty(query) && !query.StartsWith("?") && !query.StartsWith("$"))
             {
-                try
+                string expr = query.Replace(',', '.').Trim();
+                if (Regex.IsMatch(expr, @"^[0-9\s\+\-\*/%\(\)\.]+$") &&
+                    Regex.IsMatch(expr, @"[\+\-\*/%]"))
                 {
-                    System.Data.DataTable dt = new System.Data.DataTable();
-                    object val = dt.Compute(query, "");
-                    if (val != null && !(val is DBNull))
+                    try
                     {
-                        double num;
-                        if (double.TryParse(val.ToString(), out num))
+                        using (System.Data.DataTable dt = new System.Data.DataTable())
                         {
-                            string resStr = val.ToString();
-                            AddResultItem(new SpotlightResultItem
+                            object val = dt.Compute(expr, "");
+                            if (val != null && !(val is DBNull))
                             {
-                                Title = query + " = " + resStr,
-                                Subtitle = "Нажмите Enter, чтобы скопировать результат в буфер обмена",
-                                Badge = "Калькулятор",
-                                Icon = ShellController.Instance.GetIcon("calculator.png"),
-                                OnExecute = delegate { try { Clipboard.SetText(resStr); } catch { } }
-                            });
+                                double num;
+                                if (double.TryParse(val.ToString(), NumberStyles.Any, CultureInfo.CurrentCulture, out num) &&
+                                    !double.IsNaN(num) && !double.IsInfinity(num))
+                                {
+                                    string resStr = num.ToString("G12", CultureInfo.InvariantCulture);
+                                    AddResultItem(new SpotlightResultItem
+                                    {
+                                        Title = query + " = " + resStr,
+                                        Subtitle = "Нажмите Enter, чтобы скопировать результат в буфер обмена",
+                                        Badge = "Калькулятор",
+                                        Icon = ShellController.Instance.GetIcon("calculator.png"),
+                                        OnExecute = delegate { try { Clipboard.SetText(resStr); } catch { } }
+                                    });
+                                }
+                            }
                         }
                     }
+                    catch { }
                 }
-                catch { }
             }
 
             // 2. Terminal command ($...)
             if (query.StartsWith("$") && query.Length > 1)
             {
                 string termCmd = query.Substring(1).Trim();
+                string escapedCmd = termCmd.Replace("\"", "\\\"");
                 AddResultItem(new SpotlightResultItem
                 {
                     Title = "Выполнить в Терминале: " + termCmd,
                     Subtitle = "PowerShell / Windows Terminal",
                     Badge = "Терминал",
                     Icon = ShellController.Instance.GetIcon("terminal.png"),
-                    OnExecute = delegate { ShellController.RunProcess("powershell.exe", "-NoExit -Command \"" + termCmd + "\""); }
+                    OnExecute = delegate { ShellController.RunProcess("powershell.exe", "-NoExit -Command \"" + escapedCmd + "\""); }
                 });
             }
 
@@ -344,47 +378,69 @@ namespace MacOSTahoe
             AddMatchingCommand(cleanQuery, cmdMode, "Переключить тему (Тёмная / Светлая)", "Смена оформления Windows и обоев 6K", "wallpaper.png",
                 delegate { ShellController.Instance.ToggleDarkMode(); });
             AddMatchingCommand(cleanQuery, cmdMode, "Показать / Скрыть виджеты рабочего стола", "Виджеты часов, ресурсов ПК и заметок", "control-center.png",
-                delegate
-                {
-                    ShellController.Instance.Config.ShowDesktopWidgets = !ShellController.Instance.Config.ShowDesktopWidgets;
-                    ShellController.Instance.SaveConfig();
-                    ShellController.Instance.ApplyModuleVisibility();
-                });
+                delegate { ShellController.Instance.ToggleDesktopWidgets(); });
             AddMatchingCommand(cleanQuery, cmdMode, "Показать / Скрыть значки рабочего стола", "Переключение видимости ярлыков стола", "desktop.png",
                 delegate { NativeMethods.ToggleDesktopIcons(); });
             AddMatchingCommand(cleanQuery, cmdMode, "Очистить Корзину", "Удалить все файлы из Корзины Windows", "trash-full.png",
-                delegate { NativeMethods.SHEmptyRecycleBin(IntPtr.Zero, null, 0); });
+                delegate { NativeMethods.EmptyRecycleBinAsync(); });
             AddMatchingCommand(cleanQuery, cmdMode, "Выход из лаунчера (вернуть панель Windows)", "Закрыть Tahoe Launcher и вернуть стандартный интерфейс", "activity-monitor.png",
                 delegate { ShellController.Instance.ShutdownAndRestoreWindows(); });
 
-            // 5. Installed Applications Search
+            // 5. Installed Applications Search (prefix-ranked + RU<->EN layout transliteration)
             if (!cmdMode && !query.StartsWith("?") && !query.StartsWith("$"))
             {
                 List<AppCatalogEntry> apps = ShellController.Instance.InstalledApps;
-                for (int i = 0; i < apps.Count && _currentItems.Count < 7; i++)
+                if (string.IsNullOrEmpty(cleanQuery))
                 {
-                    AppCatalogEntry item = apps[i];
-                    if (!string.IsNullOrEmpty(cleanQuery) &&
-                        item.Title.IndexOf(cleanQuery, StringComparison.OrdinalIgnoreCase) < 0 &&
-                        IOPath.GetFileNameWithoutExtension(item.Cmd).IndexOf(cleanQuery, StringComparison.OrdinalIgnoreCase) < 0)
-                        continue;
-
-                    AppCatalogEntry cap = item;
-                    AddResultItem(new SpotlightResultItem
+                    for (int i = 0; i < apps.Count && _currentItems.Count < 7; i++)
                     {
-                        Title = cap.Title,
-                        Subtitle = cap.Category + " • " + IOPath.GetFileName(cap.Cmd),
-                        Badge = "Приложение",
-                        Icon = cap.IconSource ?? ShellController.Instance.GetIcon("finder.png"),
-                        FileLocation = cap.Cmd,
-                        OnExecute = delegate { ShellController.RunProcess(cap.Cmd, cap.Args); },
-                        OnAdminExecute = delegate { ShellController.RunProcessEx(cap.Cmd, cap.Args, true); }
+                        AppCatalogEntry cap = apps[i];
+                        AddResultItem(new SpotlightResultItem
+                        {
+                            Title = cap.Title,
+                            Subtitle = cap.Category + " • " + IOPath.GetFileName(cap.Cmd),
+                            Badge = "Приложение",
+                            Icon = cap.IconSource ?? ShellController.Instance.GetIcon("finder.png"),
+                            FileLocation = cap.Cmd,
+                            OnExecute = delegate { ShellController.RunProcess(cap.Cmd, cap.Args); },
+                            OnAdminExecute = delegate { ShellController.RunProcessEx(cap.Cmd, cap.Args, true); }
+                        });
+                    }
+                }
+                else
+                {
+                    string altQuery = ConvertKeyboardLayout(cleanQuery);
+                    List<KeyValuePair<int, AppCatalogEntry>> ranked = new List<KeyValuePair<int, AppCatalogEntry>>();
+                    for (int i = 0; i < apps.Count; i++)
+                    {
+                        AppCatalogEntry item = apps[i];
+                        int score = ScoreAppMatch(item, cleanQuery, altQuery);
+                        if (score < 100) ranked.Add(new KeyValuePair<int, AppCatalogEntry>(score, item));
+                    }
+                    ranked.Sort(delegate(KeyValuePair<int, AppCatalogEntry> a, KeyValuePair<int, AppCatalogEntry> b)
+                    {
+                        int c = a.Key.CompareTo(b.Key);
+                        return c != 0 ? c : string.Compare(a.Value.Title, b.Value.Title, StringComparison.CurrentCultureIgnoreCase);
                     });
+                    for (int i = 0; i < ranked.Count && _currentItems.Count < 7; i++)
+                    {
+                        AppCatalogEntry cap = ranked[i].Value;
+                        AddResultItem(new SpotlightResultItem
+                        {
+                            Title = cap.Title,
+                            Subtitle = cap.Category + " • " + IOPath.GetFileName(cap.Cmd),
+                            Badge = "Приложение",
+                            Icon = cap.IconSource ?? ShellController.Instance.GetIcon("finder.png"),
+                            FileLocation = cap.Cmd,
+                            OnExecute = delegate { ShellController.RunProcess(cap.Cmd, cap.Args); },
+                            OnAdminExecute = delegate { ShellController.RunProcessEx(cap.Cmd, cap.Args, true); }
+                        });
+                    }
                 }
             }
 
             // 6. Fallback web search if query didn't match or user wants web search
-            if (!string.IsNullOrEmpty(cleanQuery) && _currentItems.Count < 7 && !cmdMode)
+            if (!string.IsNullOrEmpty(cleanQuery) && _currentItems.Count < 7 && !cmdMode && !query.StartsWith("?") && !query.StartsWith("$"))
             {
                 string qCopy = cleanQuery;
                 AddResultItem(new SpotlightResultItem
@@ -398,6 +454,42 @@ namespace MacOSTahoe
             }
 
             UpdateSelectionVisuals();
+        }
+
+        private static int ScoreAppMatch(AppCatalogEntry item, string query, string altQuery)
+        {
+            string title = item.Title ?? "";
+            string exe = IOPath.GetFileNameWithoutExtension(item.Cmd ?? "");
+            if (title.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 0;
+            if (exe.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 1;
+            if (title.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return 2;
+            if (exe.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) return 3;
+            if (!string.IsNullOrEmpty(altQuery) && !string.Equals(altQuery, query, StringComparison.Ordinal))
+            {
+                if (title.StartsWith(altQuery, StringComparison.OrdinalIgnoreCase)) return 4;
+                if (exe.StartsWith(altQuery, StringComparison.OrdinalIgnoreCase)) return 5;
+                if (title.IndexOf(altQuery, StringComparison.OrdinalIgnoreCase) >= 0) return 6;
+                if (exe.IndexOf(altQuery, StringComparison.OrdinalIgnoreCase) >= 0) return 7;
+            }
+            return 999;
+        }
+
+        private static string ConvertKeyboardLayout(string input)
+        {
+            if (string.IsNullOrEmpty(input)) return "";
+            const string en = "qwertyuiop[]asdfghjkl;'zxcvbnm,.QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>";
+            const string ru = "йцукенгшщзхъфывапролджэячсмитьбюЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ";
+            StringBuilder sb = new StringBuilder(input.Length);
+            for (int i = 0; i < input.Length; i++)
+            {
+                char ch = input[i];
+                int idx = en.IndexOf(ch);
+                if (idx >= 0) { sb.Append(ru[idx]); continue; }
+                idx = ru.IndexOf(ch);
+                if (idx >= 0) { sb.Append(en[idx]); continue; }
+                sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         private void AddMatchingCommand(string query, bool cmdMode, string title, string subtitle, string iconFile, Action action)

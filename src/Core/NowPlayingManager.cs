@@ -31,8 +31,9 @@ namespace MacOSTahoe
         public event Action MediaUpdated;
 
         private DispatcherTimer _uiTimer;
-        private bool _isQuerying = false;
+        private int _querying = 0;
         private DateTime _lastCoverModified = DateTime.MinValue;
+        private long _lastCoverLength = -1;
 
         public NowPlayingManager()
         {
@@ -68,6 +69,12 @@ namespace MacOSTahoe
             }
         }
 
+        public void Stop()
+        {
+            _activeViews = 0;
+            if (_uiTimer != null) _uiTimer.Stop();
+        }
+
         private int _pollCounter = 0;
         private void OnUiTimerTick(object sender, EventArgs e)
         {
@@ -90,8 +97,7 @@ namespace MacOSTahoe
 
         public void QueryMediaStateAsync()
         {
-            if (_isQuerying) return;
-            _isQuerying = true;
+            if (Interlocked.CompareExchange(ref _querying, 1, 0) != 0) return;
 
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -100,29 +106,20 @@ namespace MacOSTahoe
                     string scriptPath = GetScriptPath();
                     if (!File.Exists(scriptPath)) EnsureScriptExists(scriptPath);
 
-                    ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Action Get")
-                    {
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        StandardOutputEncoding = Encoding.UTF8
-                    };
+                    string output;
+                    int exitCode;
+                    bool ok = NativeMethods.RunHiddenProcess(
+                        "powershell.exe",
+                        "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Action Get",
+                        4000, out output, out exitCode);
 
-                    using (Process p = Process.Start(psi))
+                    if (ok && !string.IsNullOrEmpty(output) && output.Contains("MEDIA_DATA|"))
                     {
-                        string output = p.StandardOutput.ReadToEnd();
-                        p.WaitForExit(3000);
-
-                        if (!string.IsNullOrEmpty(output) && output.Contains("MEDIA_DATA|"))
-                        {
-                            ParseMediaDataLine(output);
-                        }
-                        else
-                        {
-                            // Fallback to window title scanning
-                            FallbackScanProcessTitles();
-                        }
+                        ParseMediaDataLine(output);
+                    }
+                    else
+                    {
+                        FallbackScanProcessTitles();
                     }
                 }
                 catch
@@ -131,7 +128,7 @@ namespace MacOSTahoe
                 }
                 finally
                 {
-                    _isQuerying = false;
+                    Interlocked.Exchange(ref _querying, 0);
                 }
             });
         }
@@ -181,7 +178,7 @@ namespace MacOSTahoe
                             }
 
                             // Update on UI thread
-                            if (Application.Current != null && Application.Current.Dispatcher != null)
+                            if (Application.Current != null && Application.Current.Dispatcher != null && !Application.Current.Dispatcher.HasShutdownStarted)
                             {
                                 Application.Current.Dispatcher.BeginInvoke(new Action(delegate
                                 {
@@ -193,7 +190,8 @@ namespace MacOSTahoe
                                     CurrentInfo.IsPlaying = isPlaying;
                                     if (posSec >= 0) CurrentInfo.PositionSeconds = posSec;
                                     if (endSec > 0) CurrentInfo.DurationSeconds = endSec;
-                                    if (cover != null) CurrentInfo.CoverImage = cover;
+                                    else CurrentInfo.DurationSeconds = 180;
+                                    CurrentInfo.CoverImage = cover;
 
                                     if (MediaUpdated != null) MediaUpdated();
                                 }));
@@ -214,9 +212,10 @@ namespace MacOSTahoe
                 if (File.Exists(thumbPath))
                 {
                     FileInfo fi = new FileInfo(thumbPath);
-                    if (fi.Length > 0 && fi.LastWriteTimeUtc != _lastCoverModified)
+                    if (fi.Length > 0 && (fi.LastWriteTimeUtc != _lastCoverModified || fi.Length != _lastCoverLength || CurrentInfo.CoverImage == null))
                     {
                         _lastCoverModified = fi.LastWriteTimeUtc;
+                        _lastCoverLength = fi.Length;
                         byte[] bytes = File.ReadAllBytes(thumbPath);
                         using (MemoryStream ms = new MemoryStream(bytes))
                         {
@@ -242,10 +241,14 @@ namespace MacOSTahoe
         private void FallbackScanProcessTitles()
         {
             bool found = false;
+            Process[] yandexProcs = null;
             try
             {
-                Process[] yandexProcs = Process.GetProcessesByName("Яндекс Музыка");
-                if (yandexProcs.Length == 0) yandexProcs = Process.GetProcessesByName("YandexMusic");
+                yandexProcs = Process.GetProcessesByName("Яндекс Музыка");
+                if (yandexProcs.Length == 0)
+                {
+                    yandexProcs = Process.GetProcessesByName("YandexMusic");
+                }
 
                 for (int i = 0; i < yandexProcs.Length; i++)
                 {
@@ -257,13 +260,22 @@ namespace MacOSTahoe
                         break;
                     }
                 }
-                for (int i = 0; i < yandexProcs.Length; i++) yandexProcs[i].Dispose();
             }
             catch { }
+            finally
+            {
+                if (yandexProcs != null)
+                {
+                    for (int i = 0; i < yandexProcs.Length; i++)
+                    {
+                        try { if (yandexProcs[i] != null) yandexProcs[i].Dispose(); } catch { }
+                    }
+                }
+            }
 
             if (!found)
             {
-                if (Application.Current != null && Application.Current.Dispatcher != null)
+                if (Application.Current != null && Application.Current.Dispatcher != null && !Application.Current.Dispatcher.HasShutdownStarted)
                 {
                     Application.Current.Dispatcher.BeginInvoke(new Action(delegate
                     {
@@ -271,8 +283,11 @@ namespace MacOSTahoe
                         CurrentInfo.IsPlaying = false;
                         CurrentInfo.Title = "Музыка не играет";
                         CurrentInfo.Artist = "Запустите Яндекс Музыку или плеер";
+                        CurrentInfo.Album = "";
                         CurrentInfo.SourceApp = "Аудио";
+                        CurrentInfo.CoverImage = null;
                         CurrentInfo.PositionSeconds = 0;
+                        CurrentInfo.DurationSeconds = 180;
                         if (MediaUpdated != null) MediaUpdated();
                     }));
                 }
@@ -302,7 +317,7 @@ namespace MacOSTahoe
                 }
             }
 
-            if (Application.Current != null && Application.Current.Dispatcher != null)
+            if (Application.Current != null && Application.Current.Dispatcher != null && !Application.Current.Dispatcher.HasShutdownStarted)
             {
                 Application.Current.Dispatcher.BeginInvoke(new Action(delegate
                 {
@@ -311,6 +326,7 @@ namespace MacOSTahoe
                     CurrentInfo.SourceApp = source;
                     CurrentInfo.Title = title;
                     CurrentInfo.Artist = artist;
+                    CurrentInfo.CoverImage = null;
                     if (MediaUpdated != null) MediaUpdated();
                 }));
             }
@@ -399,24 +415,18 @@ namespace MacOSTahoe
                 try
                 {
                     string scriptPath = GetScriptPath();
+                    if (!File.Exists(scriptPath)) EnsureScriptExists(scriptPath);
                     if (File.Exists(scriptPath))
                     {
-                        ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
-                            "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Action " + act)
+                        string outStr;
+                        int exitCode;
+                        if (NativeMethods.RunHiddenProcess(
+                                "powershell.exe",
+                                "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -Action " + act,
+                                4000, out outStr, out exitCode) &&
+                            !string.IsNullOrEmpty(outStr) && outStr.Contains("MEDIA_DATA|"))
                         {
-                            CreateNoWindow = true,
-                            UseShellExecute = false,
-                            RedirectStandardOutput = true,
-                            StandardOutputEncoding = Encoding.UTF8
-                        };
-                        using (Process p = Process.Start(psi))
-                        {
-                            string outStr = p.StandardOutput.ReadToEnd();
-                            p.WaitForExit(3000);
-                            if (outStr.Contains("MEDIA_DATA|"))
-                            {
-                                ParseMediaDataLine(outStr);
-                            }
+                            ParseMediaDataLine(outStr);
                         }
                     }
                 }
@@ -440,6 +450,7 @@ namespace MacOSTahoe
                 string code = @"param(
     [string]$Action = ""Get""
 )
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($winRtTask, $resultType) {
@@ -448,6 +459,11 @@ function Await($winRtTask, $resultType) {
     $netTask.Wait(-1) | Out-Null
     $netTask.Result
 }
+function Clean-Field([string]$s) {
+    if ([string]::IsNullOrEmpty($s)) { return """" }
+    return ($s -replace '\|', '/' -replace '[\r\n]+', ' ').Trim()
+}
+
 [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media, ContentType = WindowsRuntime] | Out-Null
 $mgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
 $op = $mgrType::RequestAsync()
@@ -458,45 +474,69 @@ if (-not $cur) {
     exit
 }
 
-if ($Action -eq ""Play"") {
-    $cur.TryPlayAsync() | Out-Null
-} elseif ($Action -eq ""Pause"") {
-    $cur.TryPauseAsync() | Out-Null
-} elseif ($Action -eq ""PlayPause"") {
-    $cur.TryTogglePlayPauseAsync() | Out-Null
-} elseif ($Action -eq ""Next"") {
-    $cur.TrySkipNextAsync() | Out-Null
-} elseif ($Action -eq ""Prev"") {
-    $cur.TrySkipPreviousAsync() | Out-Null
-}
+try {
+    if ($Action -eq ""Play"") {
+        Await ($cur.TryPlayAsync()) ([bool]) | Out-Null
+    } elseif ($Action -eq ""Pause"") {
+        Await ($cur.TryPauseAsync()) ([bool]) | Out-Null
+    } elseif ($Action -eq ""PlayPause"") {
+        Await ($cur.TryTogglePlayPauseAsync()) ([bool]) | Out-Null
+    } elseif ($Action -eq ""Next"") {
+        Await ($cur.TrySkipNextAsync()) ([bool]) | Out-Null
+        Start-Sleep -Milliseconds 100
+    } elseif ($Action -eq ""Prev"") {
+        Await ($cur.TrySkipPreviousAsync()) ([bool]) | Out-Null
+        Start-Sleep -Milliseconds 100
+    }
+} catch { }
 
-$mediaOp = $cur.TryGetMediaPropertiesAsync()
-$props = Await $mediaOp ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+try {
+    $mediaOp = $cur.TryGetMediaPropertiesAsync()
+    $props = Await $mediaOp ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+} catch {
+    Write-Host ""NO_MEDIA""
+    exit
+}
 $playback = $cur.GetPlaybackInfo()
 $timeline = $cur.GetTimelineProperties()
 
 $hasThumb = ""0""
-if ($props.Thumbnail) {
+if ($props -and $props.Thumbnail) {
+    $stream = $null
+    $netStream = $null
+    $fileStream = $null
+    $tmpPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ""tahoe_cover.jpg.tmp"")
+    $thumbPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ""tahoe_cover.jpg"")
     try {
         $streamOp = $props.Thumbnail.OpenReadAsync()
         $stream = Await $streamOp ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
         $m = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | ? { $_.Name -eq 'AsStream' -and $_.GetParameters().Count -eq 1 })[0]
         $netStream = $m.Invoke($null, @($stream))
-        $thumbPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), ""tahoe_cover.jpg"")
-        $fileStream = [System.IO.File]::Create($thumbPath)
+        $fileStream = [System.IO.File]::Create($tmpPath)
         $netStream.CopyTo($fileStream)
+        $fileStream.Flush()
         $fileStream.Dispose()
-        $netStream.Dispose()
+        $fileStream = $null
+        [System.IO.File]::Copy($tmpPath, $thumbPath, $true)
         $hasThumb = ""1""
     } catch { }
+    finally {
+        if ($fileStream) { try { $fileStream.Dispose() } catch {} }
+        if ($netStream) { try { $netStream.Dispose() } catch {} }
+        if ($stream) { try { $stream.Dispose() } catch {} }
+        if (Test-Path $tmpPath) { Remove-Item $tmpPath -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 $posSec = [int]$timeline.Position.TotalSeconds
 $endSec = [int]$timeline.EndTime.TotalSeconds
 $status = $playback.PlaybackStatus.ToString()
-$app = $cur.SourceAppUserModelId
+$app = Clean-Field $cur.SourceAppUserModelId
+$t = Clean-Field $props.Title
+$ar = Clean-Field $props.Artist
+$al = Clean-Field $props.AlbumTitle
 
-Write-Host ""MEDIA_DATA|$($props.Title)|$($props.Artist)|$($props.AlbumTitle)|$app|$status|$posSec|$endSec|$hasThumb""
+Write-Host ""MEDIA_DATA|$t|$ar|$al|$app|$status|$posSec|$endSec|$hasThumb""
 ";
                 File.WriteAllText(path, code, Encoding.UTF8);
             }
