@@ -36,11 +36,23 @@ namespace MacOSTahoe
         private Border _networkIconHost;
         private NetworkKind _lastNetworkKind = NetworkKind.Disconnected;
         private int _networkPollCounter = 0;
+        private Border _soundBtn;
+        private Border _soundIconHost;
+        private string _lastSoundIconState = "";
+        private int _soundPollCounter = 0;
+        private Border _spaceBtn;
+        private TextBlock _spaceText;
+        private string _lastSpaceLabel = "";
+        private Border _nowPlayingBtn;
+        private Border _nowPlayingIconHost;
+        private TextBlock _nowPlayingTitle;
         private TextBlock _langText;
         private TextBlock _cpuMemText;
         private Popup _activeMenuPopup;
+        private Border _activeMenuButton;
         private FrameworkElement _lastMenuClosedTarget;
         private DateTime _lastMenuClosedAt = DateTime.MinValue;
+        private readonly List<MenuButtonEntry> _leftMenuEntries = new List<MenuButtonEntry>();
         private HwndSource _hwndSource;
         private bool _appBarRegistered = false;
         private uint _appBarCallbackMsg = 0;
@@ -54,6 +66,49 @@ namespace MacOSTahoe
         private volatile bool _appSwitcherPending = false;
         private volatile bool _swallowNextTabUp = false;
 
+        private sealed class MenuButtonEntry
+        {
+            public Border Button;
+            public Func<List<FrameworkElement>> Builder;
+        }
+
+        private static readonly Brush _barBottomRimBrush = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _barTopSheenBrush = FreezeLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            Color.FromArgb(26, 255, 255, 255),
+            Color.FromArgb(0, 255, 255, 255));
+        private static readonly Brush _barHoverBrush = FreezeBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _barActivePillBrush = FreezeBrush(Color.FromArgb(68, 255, 255, 255));
+        private static readonly Brush _statusPillBrush = FreezeBrush(Color.FromArgb(30, 255, 255, 255));
+        private static readonly Brush _statusPillHoverBrush = FreezeBrush(Color.FromArgb(56, 255, 255, 255));
+        private static readonly Brush _statusPillBorderBrush = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _barTextSoftBrush = FreezeBrush(Color.FromArgb(240, 255, 255, 255));
+        private static readonly Brush _barTextSecondaryBrush = FreezeBrush(Color.FromArgb(222, 245, 245, 247));
+        private static readonly Brush _langBorderBrush = FreezeBrush(Color.FromArgb(140, 255, 255, 255));
+        private static readonly Brush _dimmedWhiteBrush = FreezeBrush(Color.FromArgb(120, 255, 255, 255));
+        private static readonly Brush _menuShortcutHoverBrush = FreezeBrush(Color.FromArgb(228, 255, 255, 255));
+        private static readonly Geometry _appleLogoGeom = FreezeGeometry(Geometry.Parse("M 11.1,5.2 C 10.4,5.2 9.4,5.8 8.9,5.8 C 8.4,5.8 7.5,5.2 6.6,5.2 C 5.1,5.2 3.5,6.4 3.5,8.9 C 3.5,11.6 5.6,14.8 7.0,14.8 C 7.7,14.8 8.1,14.3 9.0,14.3 C 9.9,14.3 10.2,14.8 11.0,14.8 C 12.4,14.8 13.7,12.5 14.1,11.3 C 12.3,10.5 12.0,7.7 13.9,6.6 C 13.2,5.6 12.1,5.2 11.1,5.2 Z M 10.6,2.2 C 9.6,2.3 8.5,3.2 8.7,4.6 C 9.8,4.7 10.9,3.8 10.6,2.2 Z"));
+
+        private static Brush FreezeBrush(Color c)
+        {
+            SolidColorBrush b = new SolidColorBrush(c);
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static Brush FreezeLinearBrush(Point start, Point end, Color c0, Color c1)
+        {
+            LinearGradientBrush b = new LinearGradientBrush(c0, c1, start, end);
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static Geometry FreezeGeometry(Geometry g)
+        {
+            if (g != null && g.CanFreeze) g.Freeze();
+            return g;
+        }
+
         public bool HasOpenMenu
         {
             get { return _activeMenuPopup != null && _activeMenuPopup.IsOpen; }
@@ -66,6 +121,18 @@ namespace MacOSTahoe
                 if (!Dispatcher.HasShutdownStarted)
                 {
                     Dispatcher.BeginInvoke(new Action(delegate { UpdateNetworkIcon(); }));
+                }
+            }
+            catch { }
+        }
+
+        private void OnMediaUpdated()
+        {
+            try
+            {
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate { UpdateNowPlayingPill(); }));
                 }
             }
             catch { }
@@ -90,6 +157,7 @@ namespace MacOSTahoe
 
             NetworkHelper.StatusUpdated += OnNetworkStatusChanged;
             NetworkHelper.WifiStateChanged += OnNetworkStatusChanged;
+            NowPlayingManager.Instance.MediaUpdated += OnMediaUpdated;
 
             SourceInitialized += OnSourceInitialized;
             Closed += OnClosed;
@@ -800,6 +868,7 @@ namespace MacOSTahoe
             {
                 NetworkHelper.StatusUpdated -= OnNetworkStatusChanged;
                 NetworkHelper.WifiStateChanged -= OnNetworkStatusChanged;
+                NowPlayingManager.Instance.MediaUpdated -= OnMediaUpdated;
                 if (_pollTimer != null) _pollTimer.Stop();
                 if (_hotCornerTimer != null) _hotCornerTimer.Stop();
                 if (_hwndSource != null)
@@ -815,13 +884,25 @@ namespace MacOSTahoe
 
         private void BuildUI()
         {
+            _leftMenuEntries.Clear();
+
             Border barBorder = new Border();
-            barBorder.Background = LiquidGlassTheme.CreateGlassBrush(180, 200);
-            barBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255));
+            barBorder.Background = LiquidGlassTheme.CreateGlassBrush(184, 206);
+            barBorder.BorderBrush = _barBottomRimBrush;
             barBorder.BorderThickness = new Thickness(0, 0, 0, 1);
-            barBorder.Padding = new Thickness(8, 0, 10, 0);
+
+            Grid barShell = new Grid();
+            Border topSheen = new Border
+            {
+                Height = 10,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = _barTopSheenBrush,
+                IsHitTestVisible = false
+            };
+            barShell.Children.Add(topSheen);
 
             Grid rootGrid = new Grid();
+            rootGrid.Margin = new Thickness(8, 0, 10, 0);
             rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -830,10 +911,7 @@ namespace MacOSTahoe
             leftStack.Orientation = Orientation.Horizontal;
             leftStack.VerticalAlignment = VerticalAlignment.Center;
 
-            Border sysMenuBtn = CreateBarButton(CreateAppleLogoPath(), delegate(object s, MouseButtonEventArgs e)
-            {
-                ShowMenuDropdown((FrameworkElement)s, BuildSystemMenuItems());
-            });
+            Border sysMenuBtn = CreateLeftMenuButton(CreateAppleLogoPath(), BuildSystemMenuItems);
             sysMenuBtn.Padding = new Thickness(9, 3, 9, 3);
             leftStack.Children.Add(sysMenuBtn);
 
@@ -843,10 +921,7 @@ namespace MacOSTahoe
             _activeAppText.FontSize = 13;
             _activeAppText.Foreground = Brushes.White;
             _activeAppText.VerticalAlignment = VerticalAlignment.Center;
-            Border appBtn = CreateBarButton(_activeAppText, delegate(object s, MouseButtonEventArgs e)
-            {
-                ShowMenuDropdown((FrameworkElement)s, BuildActiveAppMenuItems());
-            });
+            Border appBtn = CreateLeftMenuButton(_activeAppText, BuildActiveAppMenuItems);
             leftStack.Children.Add(appBtn);
 
             leftStack.Children.Add(CreateTextMenuButton("Файл", BuildFileMenuItems));
@@ -863,11 +938,61 @@ namespace MacOSTahoe
             rightStack.Orientation = Orientation.Horizontal;
             rightStack.VerticalAlignment = VerticalAlignment.Center;
 
+            // Compact Now Playing pill (event-driven, zero polling overhead)
+            StackPanel npInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _nowPlayingIconHost = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0),
+                Child = LiquidGlassTheme.CreateSfIcon("music", 12.0, LiquidGlassTheme.AccentBlueBrush)
+            };
+            npInner.Children.Add(_nowPlayingIconHost);
+            _nowPlayingTitle = new TextBlock
+            {
+                Text = "",
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = _barTextSoftBrush,
+                MaxWidth = 150.0,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            npInner.Children.Add(_nowPlayingTitle);
+
+            _nowPlayingBtn = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 2, 8, 2),
+                Margin = new Thickness(1, 2, 4, 2),
+                Background = _statusPillBrush,
+                BorderBrush = _statusPillBorderBrush,
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                Visibility = Visibility.Collapsed,
+                Child = npInner
+            };
+            _nowPlayingBtn.MouseEnter += delegate { _nowPlayingBtn.Background = _statusPillHoverBrush; };
+            _nowPlayingBtn.MouseLeave += delegate { _nowPlayingBtn.Background = _statusPillBrush; };
+            _nowPlayingBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (ShellController.Instance != null) ShellController.Instance.ToggleControlCenter();
+            };
+            _nowPlayingBtn.MouseDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (e.ChangedButton == MouseButton.Middle || e.ChangedButton == MouseButton.Right)
+                {
+                    e.Handled = true;
+                    NowPlayingManager.Instance.PlayPause();
+                }
+            };
+            rightStack.Children.Add(_nowPlayingBtn);
+
             _cpuMemText = new TextBlock();
             _cpuMemText.Text = "ОЗУ 42%";
             _cpuMemText.FontSize = 11.5;
             _cpuMemText.FontWeight = FontWeights.Medium;
-            _cpuMemText.Foreground = new SolidColorBrush(Color.FromArgb(220, 245, 245, 247));
+            _cpuMemText.Foreground = _barTextSecondaryBrush;
             _cpuMemText.VerticalAlignment = VerticalAlignment.Center;
             Border sysBtn = CreateBarButton(_cpuMemText, delegate(object s, MouseButtonEventArgs e)
             {
@@ -876,8 +1001,63 @@ namespace MacOSTahoe
             sysBtn.ToolTip = "Открыть Диспетчер задач";
             rightStack.Children.Add(sysBtn);
 
+            // Compact Space indicator pill (e.g., "1/2")
+            StackPanel spaceInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            spaceInner.Children.Add(LiquidGlassTheme.CreateSfIcon("spaces", 12.5, _barTextSoftBrush));
+            _spaceText = new TextBlock
+            {
+                Text = "1/1",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            spaceInner.Children.Add(_spaceText);
+
+            _spaceBtn = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(2, 2, 2, 2),
+                Background = _statusPillBrush,
+                BorderBrush = _statusPillBorderBrush,
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                ToolTip = "Пространства (клик — Mission Control, колёсико — переключение)",
+                Child = spaceInner
+            };
+            _spaceBtn.MouseEnter += delegate { _spaceBtn.Background = _statusPillHoverBrush; };
+            _spaceBtn.MouseLeave += delegate { _spaceBtn.Background = _statusPillBrush; };
+            _spaceBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (ShellController.Instance != null) ShellController.Instance.ToggleWindowSwitcher();
+            };
+            _spaceBtn.MouseWheel += delegate(object s, MouseWheelEventArgs e)
+            {
+                e.Handled = true;
+                if (ShellController.Instance != null && ShellController.Instance.Config != null)
+                {
+                    int count = (ShellController.Instance.Config.Spaces != null && ShellController.Instance.Config.Spaces.Count > 0)
+                        ? ShellController.Instance.Config.Spaces.Count
+                        : 1;
+                    int cur = ShellController.Instance.Config.CurrentSpaceIndex;
+                    if (cur < 0 || cur >= count) cur = 0;
+                    int next = (e.Delta > 0) ? (cur + 1) : (cur - 1);
+                    if (next < 0) next = 0;
+                    if (next >= count) next = count - 1;
+                    if (next != cur)
+                    {
+                        ShellController.Instance.SwitchToSpace(next);
+                    }
+                    UpdateSpaceIndicator();
+                }
+            };
+            rightStack.Children.Add(_spaceBtn);
+
             Border langBadge = new Border();
-            langBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255));
+            langBadge.BorderBrush = _langBorderBrush;
             langBadge.BorderThickness = new Thickness(1);
             langBadge.CornerRadius = new CornerRadius(3.5);
             langBadge.Padding = new Thickness(4, 0.5, 4, 0.5);
@@ -896,7 +1076,7 @@ namespace MacOSTahoe
             langBtn.ToolTip = "Переключить раскладку клавиатуры";
             rightStack.Children.Add(langBtn);
 
-            _networkIconHost = new Border();
+            _networkIconHost = new Border { VerticalAlignment = VerticalAlignment.Center };
             _networkBtn = CreateBarButton(_networkIconHost, delegate(object s, MouseButtonEventArgs e)
             {
                 ShellController.Instance.ToggleNetworkMenu();
@@ -905,15 +1085,26 @@ namespace MacOSTahoe
             UpdateNetworkIcon();
             rightStack.Children.Add(_networkBtn);
 
-            Border soundBtn = CreateBarButton(CreateVectorIcon("M2,6 L5,6 L9,2.5 L9,13.5 L5,10 L2,10 Z M11.5,5 C12.8,6.5 12.8,9.5 11.5,11 M13.8,3 C16,5.8 16,10.2 13.8,13", 16, 15, true),
-                delegate(object s, MouseButtonEventArgs e)
+            _soundIconHost = new Border { VerticalAlignment = VerticalAlignment.Center };
+            _soundBtn = CreateBarButton(_soundIconHost, delegate(object s, MouseButtonEventArgs e)
+            {
+                ShellController.Instance.ToggleSoundMenu();
+            });
+            _soundBtn.ToolTip = "Звук и аудиоустройства (колёсико — громкость)";
+            _soundBtn.MouseWheel += delegate(object s, MouseWheelEventArgs e)
+            {
+                e.Handled = true;
+                if (ShellController.Instance != null)
                 {
-                    ShellController.Instance.ToggleSoundMenu();
-                });
-            soundBtn.ToolTip = "Звук и аудиоустройства";
-            rightStack.Children.Add(soundBtn);
+                    double delta = (e.Delta > 0) ? 0.05 : -0.05;
+                    ShellController.Instance.AdjustVolumeByDelta(delta);
+                    UpdateSoundIcon();
+                }
+            };
+            UpdateSoundIcon();
+            rightStack.Children.Add(_soundBtn);
 
-            Border bgTasksBtn = CreateBarButton(CreateVectorIcon("M3,9.5 L7.5,5 L12,9.5", 15, 14, true),
+            Border bgTasksBtn = CreateBarButton(LiquidGlassTheme.CreateSfIcon("chevron-up", 14.0, Brushes.White),
                 delegate(object s, MouseButtonEventArgs e)
                 {
                     ShellController.Instance.ToggleBackgroundTasks();
@@ -921,7 +1112,7 @@ namespace MacOSTahoe
             bgTasksBtn.ToolTip = "Фоновые задачи и трей (Win+B)";
             rightStack.Children.Add(bgTasksBtn);
 
-            Border searchBtn = CreateBarButton(CreateVectorIcon("M10.5,6.5 A4.5,4.5 0 1,1 1.5,6.5 A4.5,4.5 0 1,1 10.5,6.5 M9.8,9.8 L14,14", 15, 15, true),
+            Border searchBtn = CreateBarButton(LiquidGlassTheme.CreateSfIcon("search", 14.0, Brushes.White),
                 delegate(object s, MouseButtonEventArgs e)
                 {
                     ShellController.Instance.ToggleSpotlight();
@@ -954,40 +1145,22 @@ namespace MacOSTahoe
             Grid.SetColumn(rightStack, 2);
             rootGrid.Children.Add(rightStack);
 
-            barBorder.Child = rootGrid;
+            barShell.Children.Add(rootGrid);
+            barBorder.Child = barShell;
             Content = barBorder;
+
+            UpdateSpaceIndicator();
+            UpdateNowPlayingPill();
         }
 
         private UIElement CreateAppleLogoPath()
         {
             WpfPath p = new WpfPath();
-            p.Data = Geometry.Parse("M 11.1,5.2 C 10.4,5.2 9.4,5.8 8.9,5.8 C 8.4,5.8 7.5,5.2 6.6,5.2 C 5.1,5.2 3.5,6.4 3.5,8.9 C 3.5,11.6 5.6,14.8 7.0,14.8 C 7.7,14.8 8.1,14.3 9.0,14.3 C 9.9,14.3 10.2,14.8 11.0,14.8 C 12.4,14.8 13.7,12.5 14.1,11.3 C 12.3,10.5 12.0,7.7 13.9,6.6 C 13.2,5.6 12.1,5.2 11.1,5.2 Z M 10.6,2.2 C 9.6,2.3 8.5,3.2 8.7,4.6 C 9.8,4.7 10.9,3.8 10.6,2.2 Z");
+            p.Data = _appleLogoGeom;
             p.Fill = Brushes.White;
             p.Stretch = Stretch.Uniform;
             p.Width = 13;
             p.Height = 15;
-            p.VerticalAlignment = VerticalAlignment.Center;
-            return p;
-        }
-
-        private UIElement CreateVectorIcon(string pathData, double w, double h, bool strokeOnly)
-        {
-            WpfPath p = new WpfPath();
-            p.Data = Geometry.Parse(pathData);
-            if (strokeOnly)
-            {
-                p.Stroke = Brushes.White;
-                p.StrokeThickness = 1.5;
-                p.StrokeStartLineCap = PenLineCap.Round;
-                p.StrokeEndLineCap = PenLineCap.Round;
-            }
-            else
-            {
-                p.Fill = Brushes.White;
-            }
-            p.Width = w;
-            p.Height = h;
-            p.Stretch = Stretch.Uniform;
             p.VerticalAlignment = VerticalAlignment.Center;
             return p;
         }
@@ -1020,24 +1193,39 @@ namespace MacOSTahoe
             return c;
         }
 
+        private Border CreateLeftMenuButton(UIElement child, Func<List<FrameworkElement>> menuBuilder)
+        {
+            Border b = CreateBarButton(child, delegate(object s, MouseButtonEventArgs e)
+            {
+                ShowMenuDropdown((FrameworkElement)s, menuBuilder(), false);
+            });
+            _leftMenuEntries.Add(new MenuButtonEntry { Button = b, Builder = menuBuilder });
+
+            b.MouseEnter += delegate
+            {
+                if (_activeMenuPopup != null && _activeMenuPopup.IsOpen && !ReferenceEquals(_activeMenuButton, b))
+                {
+                    ShowMenuDropdown(b, menuBuilder(), true);
+                }
+            };
+            return b;
+        }
+
         private Border CreateTextMenuButton(string text, Func<List<FrameworkElement>> menuBuilder)
         {
             TextBlock tb = new TextBlock();
             tb.Text = text;
             tb.FontSize = 13;
             tb.FontWeight = FontWeights.Medium;
-            tb.Foreground = new SolidColorBrush(Color.FromArgb(238, 255, 255, 255));
+            tb.Foreground = _barTextSoftBrush;
             tb.VerticalAlignment = VerticalAlignment.Center;
-            return CreateBarButton(tb, delegate(object s, MouseButtonEventArgs e)
-            {
-                ShowMenuDropdown((FrameworkElement)s, menuBuilder());
-            });
+            return CreateLeftMenuButton(tb, menuBuilder);
         }
 
         private Border CreateBarButton(UIElement child, MouseButtonEventHandler onClick)
         {
             Border b = new Border();
-            b.CornerRadius = new CornerRadius(5);
+            b.CornerRadius = new CornerRadius(6);
             b.Padding = new Thickness(7, 3, 7, 3);
             b.Margin = new Thickness(1, 2, 1, 2);
             b.Background = Brushes.Transparent;
@@ -1046,31 +1234,80 @@ namespace MacOSTahoe
 
             b.MouseEnter += delegate(object s, MouseEventArgs e)
             {
-                b.Background = new SolidColorBrush(Color.FromArgb(42, 255, 255, 255));
+                if (ReferenceEquals(_activeMenuButton, b) && _activeMenuPopup != null && _activeMenuPopup.IsOpen)
+                {
+                    b.Background = _barActivePillBrush;
+                }
+                else
+                {
+                    b.Background = _barHoverBrush;
+                }
             };
             b.MouseLeave += delegate(object s, MouseEventArgs e)
             {
-                b.Background = Brushes.Transparent;
+                if (ReferenceEquals(_activeMenuButton, b) && _activeMenuPopup != null && _activeMenuPopup.IsOpen)
+                {
+                    b.Background = _barActivePillBrush;
+                }
+                else
+                {
+                    b.Background = Brushes.Transparent;
+                }
             };
             b.MouseLeftButtonDown += onClick;
             return b;
         }
 
-        private void ShowMenuDropdown(FrameworkElement anchor, List<FrameworkElement> items)
+        private void CheckMenuScrubAtScreenPoint(int screenX, int screenY)
         {
+            for (int i = 0; i < _leftMenuEntries.Count; i++)
+            {
+                MenuButtonEntry entry = _leftMenuEntries[i];
+                if (entry.Button == null || !entry.Button.IsVisible) continue;
+                if (ReferenceEquals(entry.Button, _activeMenuButton)) continue;
+                try
+                {
+                    Point topLeft = entry.Button.PointToScreen(new Point(0.0, 0.0));
+                    Point bottomRight = entry.Button.PointToScreen(new Point(entry.Button.ActualWidth, entry.Button.ActualHeight));
+                    if (screenX >= topLeft.X && screenX <= bottomRight.X &&
+                        screenY >= topLeft.Y && screenY <= bottomRight.Y)
+                    {
+                        ShowMenuDropdown(entry.Button, entry.Builder(), true);
+                        return;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private void ShowMenuDropdown(FrameworkElement anchor, List<FrameworkElement> items, bool isScrub)
+        {
+            Border anchorBtn = anchor as Border;
+
             if (_activeMenuPopup != null && _activeMenuPopup.IsOpen)
             {
                 FrameworkElement prevTarget = _activeMenuPopup.PlacementTarget as FrameworkElement;
-                _activeMenuPopup.IsOpen = false;
-                if (prevTarget == anchor)
+                if (isScrub && ReferenceEquals(prevTarget, anchor)) return;
+
+                Popup oldPopup = _activeMenuPopup;
+                Border oldBtn = _activeMenuButton;
+                _activeMenuPopup = null;
+                _activeMenuButton = null;
+                if (oldBtn != null) oldBtn.Background = Brushes.Transparent;
+                oldPopup.IsOpen = false;
+
+                if (!isScrub && ReferenceEquals(prevTarget, anchor))
                 {
-                    _activeMenuPopup = null;
                     return;
                 }
             }
 
-            if (anchor != null && anchor == _lastMenuClosedTarget &&
-                (DateTime.UtcNow - _lastMenuClosedAt).TotalMilliseconds < 220.0)
+            if (isScrub)
+            {
+                _lastMenuClosedTarget = null;
+            }
+            else if (anchor != null && anchor == _lastMenuClosedTarget &&
+                     (DateTime.UtcNow - _lastMenuClosedAt).TotalMilliseconds < 220.0)
             {
                 _lastMenuClosedTarget = null;
                 return;
@@ -1083,76 +1320,171 @@ namespace MacOSTahoe
             popup.VerticalOffset = 3;
             popup.StaysOpen = false;
             popup.PopupAnimation = PopupAnimation.Fade;
-            popup.Closed += delegate
-            {
-                _lastMenuClosedTarget = anchor;
-                _lastMenuClosedAt = DateTime.UtcNow;
-                if (ReferenceEquals(_activeMenuPopup, popup))
-                {
-                    _activeMenuPopup = null;
-                }
-            };
 
             Border outer = new Border();
             outer.Margin = new Thickness(10, 4, 10, 14);
-            outer.Background = LiquidGlassTheme.CreateGlassBrush(234, 246);
+            outer.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
             outer.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
             outer.BorderThickness = new Thickness(1);
             outer.CornerRadius = new CornerRadius(12);
-            outer.Padding = new Thickness(5);
-            outer.MinWidth = 245;
-            outer.Effect = new DropShadowEffect
+            outer.MinWidth = 248;
+            outer.Effect = LiquidGlassTheme.CreateSoftShadow(22.0, 6.0, 0.55);
+
+            Grid outerInner = new Grid();
+            outerInner.SizeChanged += delegate
             {
-                BlurRadius = 22,
-                ShadowDepth = 6,
-                Opacity = 0.55,
-                Color = Colors.Black
+                double w = outerInner.ActualWidth;
+                double h = outerInner.ActualHeight;
+                if (w > 0.0 && h > 0.0)
+                {
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 11.0, 11.0);
+                    if (clip.CanFreeze) clip.Freeze();
+                    outerInner.Clip = clip;
+                }
             };
 
-            StackPanel stack = new StackPanel();
+            Border menuSheen = new Border
+            {
+                Height = 24.0,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                IsHitTestVisible = false
+            };
+            outerInner.Children.Add(menuSheen);
+
+            StackPanel stack = new StackPanel { Margin = new Thickness(5) };
             foreach (FrameworkElement el in items)
             {
                 stack.Children.Add(el);
             }
-            outer.Child = stack;
+            outerInner.Children.Add(stack);
+            outer.Child = outerInner;
             popup.Child = outer;
 
+            UIElement attachedPopupRoot = null;
+            MouseEventHandler scrubMoveHandler = null;
+
+            popup.Opened += delegate
+            {
+                try
+                {
+                    HwndSource popupSource = PresentationSource.FromVisual(outer) as HwndSource;
+                    UIElement popupRoot = popupSource != null ? (popupSource.RootVisual as UIElement) : null;
+                    if (popupRoot != null)
+                    {
+                        attachedPopupRoot = popupRoot;
+                        scrubMoveHandler = delegate(object ms, MouseEventArgs me)
+                        {
+                            if (!ReferenceEquals(_activeMenuPopup, popup) || !popup.IsOpen) return;
+                            NativeMethods.POINT pt;
+                            if (!NativeMethods.GetCursorPos(out pt)) return;
+                            CheckMenuScrubAtScreenPoint(pt.X, pt.Y);
+                        };
+                        popupRoot.AddHandler(UIElement.PreviewMouseMoveEvent, scrubMoveHandler, true);
+                    }
+                }
+                catch { }
+            };
+
+            popup.Closed += delegate
+            {
+                if (attachedPopupRoot != null && scrubMoveHandler != null)
+                {
+                    try { attachedPopupRoot.RemoveHandler(UIElement.PreviewMouseMoveEvent, scrubMoveHandler); } catch { }
+                    attachedPopupRoot = null;
+                    scrubMoveHandler = null;
+                }
+                _lastMenuClosedTarget = anchor;
+                _lastMenuClosedAt = DateTime.UtcNow;
+                if (ReferenceEquals(_activeMenuButton, anchorBtn) && anchorBtn != null)
+                {
+                    anchorBtn.Background = anchorBtn.IsMouseOver ? _barHoverBrush : Brushes.Transparent;
+                }
+                if (ReferenceEquals(_activeMenuPopup, popup))
+                {
+                    _activeMenuPopup = null;
+                    _activeMenuButton = null;
+                }
+            };
+
             _activeMenuPopup = popup;
+            _activeMenuButton = anchorBtn;
+            if (anchorBtn != null) anchorBtn.Background = _barActivePillBrush;
             popup.IsOpen = true;
+        }
+
+        private static void TintSfIcon(UIElement iconElem, Brush brush)
+        {
+            Viewbox vb = iconElem as Viewbox;
+            if (vb == null) return;
+            Canvas canvas = vb.Child as Canvas;
+            if (canvas == null) return;
+            for (int i = 0; i < canvas.Children.Count; i++)
+            {
+                WpfPath p = canvas.Children[i] as WpfPath;
+                if (p == null) continue;
+                if (p.Fill != null) p.Fill = brush;
+                if (p.Stroke != null) p.Stroke = brush;
+            }
         }
 
         private FrameworkElement CreateDropdownItem(string label, string shortcut, Action action)
         {
+            return CreateDropdownItem(label, shortcut, action, null);
+        }
+
+        private FrameworkElement CreateDropdownItem(string label, string shortcut, Action action, string sfIcon)
+        {
             Border itemBorder = new Border();
             itemBorder.CornerRadius = new CornerRadius(6);
-            itemBorder.Padding = new Thickness(10, 5, 10, 5);
+            itemBorder.Padding = new Thickness(8, 5, 10, 5);
             itemBorder.Background = Brushes.Transparent;
 
             Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Brush normalIconBrush = LiquidGlassTheme.SecondaryTextBrush;
+            Brush normalTextBrush = LiquidGlassTheme.PrimaryTextBrush;
+            Brush normalShortcutBrush = LiquidGlassTheme.MutedTextBrush;
+
+            UIElement iconElem = null;
+            if (!string.IsNullOrEmpty(sfIcon))
+            {
+                iconElem = LiquidGlassTheme.CreateSfIcon(sfIcon, 13.5, normalIconBrush);
+                FrameworkElement iconFe = iconElem as FrameworkElement;
+                if (iconFe != null)
+                {
+                    iconFe.VerticalAlignment = VerticalAlignment.Center;
+                    iconFe.HorizontalAlignment = HorizontalAlignment.Center;
+                }
+                Grid.SetColumn(iconElem, 0);
+                g.Children.Add(iconElem);
+            }
 
             TextBlock lbl = new TextBlock
             {
                 Text = label,
                 FontSize = 13,
-                Foreground = Brushes.White,
+                Foreground = normalTextBrush,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetColumn(lbl, 0);
+            Grid.SetColumn(lbl, 1);
             g.Children.Add(lbl);
 
+            TextBlock sc = null;
             if (!string.IsNullOrEmpty(shortcut))
             {
-                TextBlock sc = new TextBlock
+                sc = new TextBlock
                 {
                     Text = shortcut,
-                    FontSize = 12,
-                    Foreground = new SolidColorBrush(Color.FromArgb(145, 235, 235, 245)),
-                    Margin = new Thickness(20, 0, 0, 0),
+                    FontSize = 11.5,
+                    Foreground = normalShortcutBrush,
+                    Margin = new Thickness(18, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                Grid.SetColumn(sc, 1);
+                Grid.SetColumn(sc, 2);
                 g.Children.Add(sc);
             }
 
@@ -1161,10 +1493,16 @@ namespace MacOSTahoe
             itemBorder.MouseEnter += delegate(object s, MouseEventArgs e)
             {
                 itemBorder.Background = LiquidGlassTheme.AccentBlueBrush;
+                lbl.Foreground = Brushes.White;
+                if (sc != null) sc.Foreground = _menuShortcutHoverBrush;
+                if (iconElem != null) TintSfIcon(iconElem, Brushes.White);
             };
             itemBorder.MouseLeave += delegate(object s, MouseEventArgs e)
             {
                 itemBorder.Background = Brushes.Transparent;
+                lbl.Foreground = normalTextBrush;
+                if (sc != null) sc.Foreground = normalShortcutBrush;
+                if (iconElem != null) TintSfIcon(iconElem, normalIconBrush);
             };
             itemBorder.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
@@ -1178,7 +1516,7 @@ namespace MacOSTahoe
         {
             Border sep = new Border();
             sep.Height = 1;
-            sep.Background = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
+            sep.Background = LiquidGlassTheme.DividerBrush;
             sep.Margin = new Thickness(8, 4, 8, 4);
             return sep;
         }
@@ -1186,26 +1524,26 @@ namespace MacOSTahoe
         private List<FrameworkElement> BuildSystemMenuItems()
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }));
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }));
+            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
+            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Параметры Windows...", "Win+I", delegate() { ShellController.RunProcess("explorer.exe", "ms-settings:"); }));
-            list.Add(CreateDropdownItem("Microsoft Store...", "", delegate() { ShellController.RunProcess("explorer.exe", "ms-windows-store:"); }));
+            list.Add(CreateDropdownItem("Параметры Windows...", "Win+I", delegate() { ShellController.RunProcess("explorer.exe", "ms-settings:"); }, "settings"));
+            list.Add(CreateDropdownItem("Microsoft Store...", "", delegate() { ShellController.RunProcess("explorer.exe", "ms-windows-store:"); }, "apps"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Mission Control (все окна)", "F3", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }));
-            list.Add(CreateDropdownItem("Постановщик (Stage Manager)", "", delegate() { ShellController.Instance.ToggleStageManager(); }));
-            list.Add(CreateDropdownItem("Фоновые задачи и трей...", "Win+B", delegate() { ShellController.Instance.ToggleBackgroundTasks(); }));
-            list.Add(CreateDropdownItem("Диспетчер задач...", "Ctrl+Shift+Esc", delegate() { ShellController.RunProcess("taskmgr.exe", ""); }));
+            list.Add(CreateDropdownItem("Mission Control (все окна)", "F3", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
+            list.Add(CreateDropdownItem("Постановщик (Stage Manager)", "", delegate() { ShellController.Instance.ToggleStageManager(); }, "stage"));
+            list.Add(CreateDropdownItem("Фоновые задачи и трей...", "Win+B", delegate() { ShellController.Instance.ToggleBackgroundTasks(); }, "chevron-up"));
+            list.Add(CreateDropdownItem("Диспетчер задач...", "Ctrl+Shift+Esc", delegate() { ShellController.RunProcess("taskmgr.exe", ""); }, "cpu"));
             list.Add(CreateDropdownItem("Закрыть активное окно", "Alt+F4", delegate()
             {
                 IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
                 if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            }));
+            }, "close"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Спящий режим", "", delegate()
             {
                 NativeMethods.SetSuspendState(false, false, false);
-            }));
+            }, "sleep"));
             list.Add(CreateDropdownItem("Перезагрузка...", "", delegate()
             {
                 if (MessageBox.Show(this, "Перезагрузить компьютер сейчас?", "Перезагрузка",
@@ -1215,7 +1553,7 @@ namespace MacOSTahoe
                     NativeMethods.RestoreAllNativeShell();
                     ShellController.RunProcess("shutdown.exe", "/r /t 0");
                 }
-            }));
+            }, "restart"));
             list.Add(CreateDropdownItem("Выключение...", "", delegate()
             {
                 if (MessageBox.Show(this, "Выключить компьютер сейчас?", "Выключение",
@@ -1225,10 +1563,10 @@ namespace MacOSTahoe
                     NativeMethods.RestoreAllNativeShell();
                     ShellController.RunProcess("shutdown.exe", "/s /t 0");
                 }
-            }));
+            }, "power"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Заблокировать экран", "Win+L", delegate() { NativeMethods.LockWorkStation(); }));
-            list.Add(CreateDropdownItem("Выход из лаунчера", "", delegate() { ShellController.Instance.ShutdownAndRestoreWindows(); }));
+            list.Add(CreateDropdownItem("Заблокировать экран", "Win+L", delegate() { NativeMethods.LockWorkStation(); }, "lock"));
+            list.Add(CreateDropdownItem("Выход из лаунчера", "", delegate() { ShellController.Instance.ShutdownAndRestoreWindows(); }, "power"));
             return list;
         }
 
@@ -1236,49 +1574,49 @@ namespace MacOSTahoe
         {
             string app = ShellController.Instance.ActiveAppName;
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }));
-            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }));
+            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
+            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Свернуть «" + app + "»", "", delegate()
             {
                 IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
                 if (h != IntPtr.Zero) NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINIMIZED);
-            }));
-            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { ShellController.Instance.ToggleLaunchpad(); }));
-            list.Add(CreateDropdownItem("Обзор окон", "", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }));
+            }, "minimize"));
+            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { ShellController.Instance.ToggleLaunchpad(); }, "apps"));
+            list.Add(CreateDropdownItem("Обзор окон", "", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Закрыть «" + app + "»", "Alt+F4", delegate()
             {
                 IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
                 if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            }));
+            }, "close"));
             return list;
         }
 
         private List<FrameworkElement> BuildFileMenuItems()
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Новое окно Проводника", "Win+E", delegate() { ShellController.RunProcess("explorer.exe", ""); }));
-            list.Add(CreateDropdownItem("Открыть Терминал", "", delegate() { ShellController.RunProcess("wt.exe", ""); }));
+            list.Add(CreateDropdownItem("Новое окно Проводника", "Win+E", delegate() { ShellController.RunProcess("explorer.exe", ""); }, "folder"));
+            list.Add(CreateDropdownItem("Открыть Терминал", "", delegate() { ShellController.RunProcess("wt.exe", ""); }, "terminal"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Папка «Рабочий стол»", "", delegate()
             {
                 ShellController.RunProcess("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            }));
+            }, "desktop"));
             list.Add(CreateDropdownItem("Скриншот области...", "Win+Shift+S", delegate()
             {
-                ShellController.RunProcess("explorer.exe", "ms-screenclip:");
-            }));
+                ShellController.Instance.LaunchScreenshotTool();
+            }, "screenshot"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Очистить Корзину...", "", delegate()
             {
                 NativeMethods.EmptyRecycleBinAsync();
-            }));
+            }, "trash"));
             list.Add(CreateDropdownItem("Закрыть окно", "Alt+F4", delegate()
             {
                 IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
                 if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            }));
+            }, "close"));
             return list;
         }
 
@@ -1296,41 +1634,42 @@ namespace MacOSTahoe
         private List<FrameworkElement> BuildEditMenuItems()
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Отменить", "Ctrl+Z", delegate() { SendShortcutToLastWindow(0x5A); }));
-            list.Add(CreateDropdownItem("Повторить", "Ctrl+Y", delegate() { SendShortcutToLastWindow(0x59); }));
+            list.Add(CreateDropdownItem("Отменить", "Ctrl+Z", delegate() { SendShortcutToLastWindow(0x5A); }, "chevron-left"));
+            list.Add(CreateDropdownItem("Повторить", "Ctrl+Y", delegate() { SendShortcutToLastWindow(0x59); }, "chevron-right"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Вырезать", "Ctrl+X", delegate() { SendShortcutToLastWindow(0x58); }));
-            list.Add(CreateDropdownItem("Копировать", "Ctrl+C", delegate() { SendShortcutToLastWindow(0x43); }));
-            list.Add(CreateDropdownItem("Вставить", "Ctrl+V", delegate() { SendShortcutToLastWindow(0x56); }));
-            list.Add(CreateDropdownItem("Выделить всё", "Ctrl+A", delegate() { SendShortcutToLastWindow(0x41); }));
+            list.Add(CreateDropdownItem("Вырезать", "Ctrl+X", delegate() { SendShortcutToLastWindow(0x58); }, "minus"));
+            list.Add(CreateDropdownItem("Копировать", "Ctrl+C", delegate() { SendShortcutToLastWindow(0x43); }, "note"));
+            list.Add(CreateDropdownItem("Вставить", "Ctrl+V", delegate() { SendShortcutToLastWindow(0x56); }, "plus"));
+            list.Add(CreateDropdownItem("Выделить всё", "Ctrl+A", delegate() { SendShortcutToLastWindow(0x41); }, "check"));
             return list;
         }
 
         private List<FrameworkElement> BuildViewMenuItems()
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { ShellController.Instance.ToggleLaunchpad(); }));
-            list.Add(CreateDropdownItem("Быстрый поиск", "Alt+Пробел", delegate() { ShellController.Instance.ToggleSpotlight(); }));
-            list.Add(CreateDropdownItem("Обзор активных окон", "", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }));
+            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { ShellController.Instance.ToggleLaunchpad(); }, "apps"));
+            list.Add(CreateDropdownItem("Быстрый поиск", "Alt+Пробел", delegate() { ShellController.Instance.ToggleSpotlight(); }, "search"));
+            list.Add(CreateDropdownItem("Обзор активных окон", "", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem(
                 ShellController.Instance.IsDarkMode ? "Переключить на Светлую тему" : "Переключить на Тёмную тему",
                 "",
-                delegate() { ShellController.Instance.ToggleDarkMode(); }));
+                delegate() { ShellController.Instance.ToggleDarkMode(); },
+                ShellController.Instance.IsDarkMode ? "sun" : "moon"));
             list.Add(CreateDropdownItem(
                 ShellController.Instance.Config.ShowDesktopWidgets ? "Скрыть виджеты рабочего стола" : "Показать виджеты рабочего стола",
                 "",
-                delegate() { ShellController.Instance.ToggleDesktopWidgets(); }));
+                delegate() { ShellController.Instance.ToggleDesktopWidgets(); }, "widgets"));
             list.Add(CreateDropdownItem(
                 NativeMethods.AreDesktopIconsVisible() ? "Скрыть значки рабочего стола" : "Показать значки рабочего стола",
                 "",
-                delegate() { NativeMethods.ToggleDesktopIcons(); }));
+                delegate() { NativeMethods.ToggleDesktopIcons(); }, "eye"));
             list.Add(CreateDropdownItem(
                 ShellController.Instance.DockAutoHide ? "Закрепить Dock (всегда виден)" : "Скрывать Dock в полноэкранных окнах",
                 "",
-                delegate() { ShellController.Instance.ToggleDockAutoHide(); }));
+                delegate() { ShellController.Instance.ToggleDockAutoHide(); }, "dock"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }));
+            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
             return list;
         }
 
@@ -1340,49 +1679,49 @@ namespace MacOSTahoe
             list.Add(CreateDropdownItem("Рабочий стол", "", delegate()
             {
                 ShellController.RunProcess("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            }));
+            }, "desktop"));
             list.Add(CreateDropdownItem("Загрузки", "", delegate()
             {
                 string dl = IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
                 ShellController.RunProcess("explorer.exe", dl);
-            }));
+            }, "folder"));
             list.Add(CreateDropdownItem("Документы", "", delegate()
             {
                 ShellController.RunProcess("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-            }));
+            }, "note"));
             list.Add(CreateDropdownItem("Папка пользователя", "", delegate()
             {
                 ShellController.RunProcess("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-            }));
+            }, "folder"));
             list.Add(CreateDropdownItem("Этот компьютер", "", delegate()
             {
                 ShellController.RunProcess("explorer.exe", "shell:MyComputerFolder");
-            }));
+            }, "disk"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Корзина", "", delegate()
             {
                 ShellController.RunProcess("explorer.exe", "shell:RecycleBinFolder");
-            }));
+            }, "trash"));
             return list;
         }
 
         private List<FrameworkElement> BuildWindowMenuItems()
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Mission Control (все окна)", "F3", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }));
-            list.Add(CreateDropdownItem("Постановщик (Stage Manager)", "", delegate() { ShellController.Instance.ToggleStageManager(); }));
-            list.Add(CreateDropdownItem("Фоновые задачи и трей...", "Win+B", delegate() { ShellController.Instance.ToggleBackgroundTasks(); }));
-            list.Add(CreateDropdownItem("Переключатель программ...", "Alt+Tab", delegate() { ShellController.Instance.ShowAppSwitcher(false); }));
+            list.Add(CreateDropdownItem("Mission Control (все окна)", "F3", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
+            list.Add(CreateDropdownItem("Постановщик (Stage Manager)", "", delegate() { ShellController.Instance.ToggleStageManager(); }, "stage"));
+            list.Add(CreateDropdownItem("Фоновые задачи и трей...", "Win+B", delegate() { ShellController.Instance.ToggleBackgroundTasks(); }, "chevron-up"));
+            list.Add(CreateDropdownItem("Переключатель программ...", "Alt+Tab", delegate() { ShellController.Instance.ShowAppSwitcher(false); }, "windows"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Макеты привязки (Win + Z)...", "Win+Z", delegate() { SnapHelper.TriggerSnapLayouts(); }));
-            list.Add(CreateDropdownItem("Привязать окно слева (Snap Left)", "Win+←", delegate() { SnapHelper.SnapLeft(); }));
-            list.Add(CreateDropdownItem("Привязать окно справа (Snap Right)", "Win+→", delegate() { SnapHelper.SnapRight(); }));
+            list.Add(CreateDropdownItem("Макеты привязки (Win + Z)...", "Win+Z", delegate() { SnapHelper.TriggerSnapLayouts(); }, "windows"));
+            list.Add(CreateDropdownItem("Привязать окно слева (Snap Left)", "Win+←", delegate() { SnapHelper.SnapLeft(); }, "chevron-left"));
+            list.Add(CreateDropdownItem("Привязать окно справа (Snap Right)", "Win+→", delegate() { SnapHelper.SnapRight(); }, "chevron-right"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Свернуть окно", "", delegate()
             {
                 IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
                 if (h != IntPtr.Zero) NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINIMIZED);
-            }));
+            }, "minimize"));
             list.Add(CreateDropdownItem("Развернуть / Восстановить", "", delegate()
             {
                 IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
@@ -1393,21 +1732,71 @@ namespace MacOSTahoe
                     else
                         NativeMethods.ShowWindow(h, NativeMethods.SW_MAXIMIZE);
                 }
-            }));
+            }, "maximize"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Пункт управления", "", delegate() { ShellController.Instance.ToggleControlCenter(); }));
-            list.Add(CreateDropdownItem("Календарь", "", delegate() { ShellController.Instance.ToggleCalendarPopup(); }));
+            list.Add(CreateDropdownItem("Пункт управления", "", delegate() { ShellController.Instance.ToggleControlCenter(); }, "settings"));
+            list.Add(CreateDropdownItem("Календарь", "", delegate() { ShellController.Instance.ToggleCalendarPopup(); }, "calendar"));
             return list;
         }
 
         private List<FrameworkElement> BuildHelpMenuItems()
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Командная палитра и поиск...", "Alt+Пробел", delegate() { ShellController.Instance.ToggleSpotlight(); }));
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }));
+            list.Add(CreateDropdownItem("Командная палитра и поиск...", "Alt+Пробел", delegate() { ShellController.Instance.ToggleSpotlight(); }, "search"));
+            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }));
+            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
             return list;
+        }
+
+        private static string ResolveLangCode(IntPtr hkl)
+        {
+            int langId = (int)(hkl.ToInt64() & 0xFFFF);
+            string langCode = "EN";
+            if (langId == 0x0419) langCode = "RU";
+            else if (langId == 0x0409 || langId == 0x0809) langCode = "EN";
+            else if (langId > 0)
+            {
+                try
+                {
+                    CultureInfo ci = CultureInfo.GetCultureInfo(langId);
+                    if (!string.IsNullOrEmpty(ci.TwoLetterISOLanguageName))
+                    {
+                        langCode = ci.TwoLetterISOLanguageName.ToUpperInvariant();
+                    }
+                }
+                catch { }
+            }
+            return langCode;
+        }
+
+        private void ShowLayoutOsdForWindow(IntPtr targetHwnd, uint fallbackTid)
+        {
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            uint tid = fallbackTid;
+            if (fg != IntPtr.Zero && NativeMethods.IsWindow(fg))
+            {
+                uint pid;
+                tid = NativeMethods.GetWindowThreadProcessId(fg, out pid);
+            }
+            else if (targetHwnd != IntPtr.Zero && NativeMethods.IsWindow(targetHwnd))
+            {
+                uint pid;
+                tid = NativeMethods.GetWindowThreadProcessId(targetHwnd, out pid);
+            }
+            IntPtr hkl = NativeMethods.GetKeyboardLayout(tid);
+            string langCode = ResolveLangCode(hkl);
+            if (!Dispatcher.HasShutdownStarted)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (_langText != null) _langText.Text = langCode;
+                    if (ShellController.Instance != null)
+                    {
+                        ShellController.Instance.ShowOsd("command", langCode, -1.0);
+                    }
+                }));
+            }
         }
 
         private void SwitchKeyboardLayout()
@@ -1440,12 +1829,19 @@ namespace MacOSTahoe
                     if (after == before)
                     {
                         SendWinSpaceLayoutSwitch();
+                        Thread.Sleep(70);
                     }
+                    ShowLayoutOsdForWindow(h, tidBefore);
                 });
             }
             else
             {
-                ThreadPool.QueueUserWorkItem(delegate { SendWinSpaceLayoutSwitch(); });
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    SendWinSpaceLayoutSwitch();
+                    Thread.Sleep(70);
+                    ShowLayoutOsdForWindow(h, 0);
+                });
             }
         }
 
@@ -1475,24 +1871,15 @@ namespace MacOSTahoe
                 {
                     if (info.Kind == NetworkKind.Ethernet)
                     {
-                        // Ethernet LAN monitor/cable icon
-                        _networkIconHost.Child = CreateVectorIcon(
-                            "M2,3 C2,2.4 2.4,2 3,2 L13,2 C13.6,2 14,2.4 14,3 L14,10 C14,10.6 13.6,11 13,11 L10,11 L10,12.5 L12,12.5 L12,14 L4,14 L4,12.5 L6,12.5 L6,11 L3,11 C2.4,11 2,10.6 2,10 Z M3.5,3.5 L3.5,9.5 L12.5,9.5 L12.5,3.5 Z M5,5 L6.5,5 L6.5,8 L5,8 Z M7.2,5 L8.7,5 L8.7,8 L7.2,8 Z M9.5,5 L11,5 L11,8 L9.5,8 Z",
-                            16, 15, true);
+                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("ethernet", 15.0, Brushes.White);
                     }
                     else if (info.Kind == NetworkKind.WiFi)
                     {
-                        // Wi-Fi 3 arcs icon
-                        _networkIconHost.Child = CreateVectorIcon(
-                            "M1,6 C5.5,2 12.5,2 17,6 M3.8,9.2 C7,6.4 11,6.4 14.2,9.2 M6.8,12.2 C8.2,11 9.8,11 11.2,12.2 M9,15 A1,1 0 1,1 9.01,15",
-                            16, 15, true);
+                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("wifi", 15.0, Brushes.White);
                     }
                     else
                     {
-                        // Disconnected
-                        _networkIconHost.Child = CreateVectorIcon(
-                            "M2,14 L14,2 M1,6 C5.5,2 12.5,2 17,6 M9,15 A1,1 0 1,1 9.01,15",
-                            16, 15, true);
+                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("wifi", 15.0, _dimmedWhiteBrush);
                     }
                 }
             }
@@ -1500,6 +1887,78 @@ namespace MacOSTahoe
             {
                 _networkBtn.ToolTip = info.ConnectionTitle;
             }
+        }
+
+        private void UpdateSoundIcon()
+        {
+            if (_soundIconHost == null) return;
+            try
+            {
+                bool isMuted;
+                int vol = AudioHelper.GetMasterVolume(out isMuted);
+                string iconState;
+                if (isMuted || vol <= 0) iconState = "volume-mute";
+                else if (vol <= 35) iconState = "volume-low";
+                else iconState = "volume";
+
+                if (!string.Equals(iconState, _lastSoundIconState, StringComparison.Ordinal) || _soundIconHost.Child == null)
+                {
+                    _lastSoundIconState = iconState;
+                    _soundIconHost.Child = LiquidGlassTheme.CreateSfIcon(iconState, 15.0, (iconState == "volume-mute") ? _dimmedWhiteBrush : Brushes.White);
+                }
+                if (_soundBtn != null)
+                {
+                    _soundBtn.ToolTip = isMuted
+                        ? "Звук выключен (колёсико — громкость)"
+                        : string.Format("Громкость {0}% (колёсико — регулировка)", vol);
+                }
+            }
+            catch { }
+        }
+
+        public void UpdateSpaceIndicator()
+        {
+            if (_spaceText == null || _spaceBtn == null) return;
+            try
+            {
+                if (ShellController.Instance == null || ShellController.Instance.Config == null) return;
+                List<string> spaces = ShellController.Instance.Config.Spaces;
+                int total = (spaces != null && spaces.Count > 0) ? spaces.Count : 1;
+                int cur = ShellController.Instance.Config.CurrentSpaceIndex;
+                if (cur < 0) cur = 0;
+                if (cur >= total) cur = total - 1;
+                string label = (cur + 1).ToString(CultureInfo.InvariantCulture) + "/" + total.ToString(CultureInfo.InvariantCulture);
+                if (!string.Equals(label, _lastSpaceLabel, StringComparison.Ordinal))
+                {
+                    _lastSpaceLabel = label;
+                    _spaceText.Text = label;
+                }
+            }
+            catch { }
+        }
+
+        private void UpdateNowPlayingPill()
+        {
+            if (_nowPlayingBtn == null || _nowPlayingTitle == null) return;
+            try
+            {
+                NowPlayingInfo info = NowPlayingManager.Instance.CurrentInfo;
+                if (info != null && info.HasActiveMedia && !string.IsNullOrEmpty(info.Title))
+                {
+                    _nowPlayingTitle.Text = info.Title;
+                    _nowPlayingIconHost.Child = LiquidGlassTheme.CreateSfIcon(
+                        "music", 12.0,
+                        info.IsPlaying ? LiquidGlassTheme.AccentBlueBrush : _dimmedWhiteBrush);
+                    _nowPlayingBtn.ToolTip = string.Format("{0} — {1} ({2})\nЛКМ: Пункт управления • ПКМ/СКМ: Пуск/Пауза",
+                        info.Title, info.Artist, info.IsPlaying ? "Играет" : "Пауза");
+                    _nowPlayingBtn.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _nowPlayingBtn.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch { }
         }
 
         private void OnPollTick(object sender, EventArgs e)
@@ -1515,6 +1974,13 @@ namespace MacOSTahoe
                 NetworkHelper.RefreshStatusAsync();
                 UpdateNetworkIcon();
             }
+
+            _soundPollCounter++;
+            if (_soundPollCounter % 2 == 0)
+            {
+                UpdateSoundIcon();
+            }
+            UpdateSpaceIndicator();
 
             if (!_suspendedForFullscreen && _appBarRegistered && ShellController.Instance.Config.ShowTopBar && SystemParameters.WorkArea.Top < 26)
             {
@@ -1540,23 +2006,7 @@ namespace MacOSTahoe
                 uint pid;
                 uint tid = NativeMethods.GetWindowThreadProcessId(fg, out pid);
                 IntPtr hkl = NativeMethods.GetKeyboardLayout(tid);
-                int langId = (int)(hkl.ToInt64() & 0xFFFF);
-                string langCode = "EN";
-                if (langId == 0x0419) langCode = "RU";
-                else if (langId == 0x0409 || langId == 0x0809) langCode = "EN";
-                else if (langId > 0)
-                {
-                    try
-                    {
-                        CultureInfo ci = CultureInfo.GetCultureInfo(langId);
-                        if (!string.IsNullOrEmpty(ci.TwoLetterISOLanguageName))
-                        {
-                            langCode = ci.TwoLetterISOLanguageName.ToUpperInvariant();
-                        }
-                    }
-                    catch { }
-                }
-                _langText.Text = langCode;
+                _langText.Text = ResolveLangCode(hkl);
 
                 if (pid != _selfPid && _selfPid != 0)
                 {

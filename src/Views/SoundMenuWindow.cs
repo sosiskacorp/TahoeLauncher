@@ -1,37 +1,69 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 
 namespace MacOSTahoe
 {
     public class SoundMenuWindow : Window
     {
+        private static readonly Brush _pillInactiveDark = FreezeBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _pillInactiveLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
+        private static readonly Brush _pillHoverDark = FreezeBrush(Color.FromArgb(72, 255, 255, 255));
+        private static readonly Brush _pillHoverLight = FreezeBrush(Color.FromArgb(42, 18, 24, 38));
+        private static readonly Brush _progressTrackDark = FreezeBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _progressTrackLight = FreezeBrush(Color.FromArgb(34, 18, 24, 38));
+        private static readonly Brush _coverBgDark = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _coverBgLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
+
         private Border _card;
+        private Grid _cardInner;
+        private Border _sheenOverlay;
         private TranslateTransform _translateTransform;
+        private ScaleTransform _scaleTransform;
         private bool _isClosing = false;
 
-        private Slider _volSlider;
+        private TextBlock _volTitle;
         private TextBlock _volLabel;
-        private TextBlock _muteBtn;
+        private Border _muteBtn;
+        private Action<double> _setVolVisual;
         private bool _suppressVolumeEvent = false;
+        private TextBlock _outHeader;
         private StackPanel _devicesStack;
 
-        // Rich Miniplayer Elements
+        // Now Playing Elements
+        private Border _mediaCard;
+        private Border _coverBorder;
         private Image _coverImage;
-        private TextBlock _coverFallback;
+        private Border _coverFallback;
         private TextBlock _mediaTitle;
         private TextBlock _mediaArtist;
+        private Border _mediaSourceIconHost;
         private TextBlock _mediaSourceBadge;
-        private TextBlock _playBtnIcon;
-        private ProgressBar _timelineProgress;
+        private Border _prevBtn;
+        private Border _playBtn;
+        private Border _nextBtn;
+        private bool _lastPlayingState = false;
+        private Border _timelineTrack;
+        private Border _timelineFill;
         private TextBlock _timeElapsed;
         private TextBlock _timeTotal;
+
+        private Border _soundSettingsBtn;
+        private Border _soundSettingsIconHost;
+        private TextBlock _soundSettingsText;
+
+        private static Brush FreezeBrush(Color c)
+        {
+            SolidColorBrush b = new SolidColorBrush(c);
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
 
         public SoundMenuWindow()
         {
@@ -41,7 +73,7 @@ namespace MacOSTahoe
             ResizeMode = ResizeMode.NoResize;
             Topmost = true;
             ShowInTaskbar = false;
-            Width = 330;
+            Width = 336;
             SizeToContent = SizeToContent.Height;
             MaxHeight = SystemParameters.WorkArea.Height - 40;
             Background = Brushes.Transparent;
@@ -97,107 +129,134 @@ namespace MacOSTahoe
 
         private void BuildUI()
         {
-            Border card = new Border
+            _translateTransform = new TranslateTransform(0.0, 0.0);
+            _scaleTransform = new ScaleTransform(1.0, 1.0);
+            TransformGroup tg = new TransformGroup();
+            tg.Children.Add(_scaleTransform);
+            tg.Children.Add(_translateTransform);
+
+            _card = new Border
             {
                 Margin = new Thickness(12),
-                CornerRadius = new CornerRadius(22),
-                Background = LiquidGlassTheme.CreateGlassBrush(228, 244),
+                CornerRadius = new CornerRadius(24),
+                Background = LiquidGlassTheme.CreateCardGlassBrush(true),
                 BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(14),
-                Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 8, Opacity = 0.6, Color = Colors.Black }
+                Effect = LiquidGlassTheme.CreateSoftShadow(28.0, 8.0, 0.55),
+                RenderTransformOrigin = new Point(0.5, 0.0),
+                RenderTransform = tg
             };
-            _card = card;
-            _translateTransform = new TranslateTransform(0, 0);
-            _card.RenderTransform = _translateTransform;
 
-            StackPanel root = new StackPanel();
+            _cardInner = new Grid();
+            _cardInner.SizeChanged += delegate
+            {
+                double w = _cardInner.ActualWidth;
+                double h = _cardInner.ActualHeight;
+                if (w > 0.0 && h > 0.0)
+                {
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 23.0, 23.0);
+                    if (clip.CanFreeze) clip.Freeze();
+                    _cardInner.Clip = clip;
+                }
+            };
 
-            // 1. VOLUME HEADER & SLIDER
-            Grid volHeader = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            _sheenOverlay = new Border
+            {
+                Height = 32.0,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                IsHitTestVisible = false
+            };
+            _cardInner.Children.Add(_sheenOverlay);
+
+            StackPanel root = new StackPanel { Margin = new Thickness(14) };
+
+            // 1. VOLUME HEADER & LIQUID GLASS PILL SLIDER
+            Grid volHeader = new Grid { Margin = new Thickness(0, 0, 0, 7) };
             volHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             volHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            TextBlock volTitle = new TextBlock
+            _volTitle = new TextBlock
             {
                 Text = "Громкость",
                 FontSize = 13.5,
                 FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White
+                Foreground = LiquidGlassTheme.PrimaryTextBrush
             };
-            Grid.SetColumn(volTitle, 0);
-            volHeader.Children.Add(volTitle);
+            Grid.SetColumn(_volTitle, 0);
+            volHeader.Children.Add(_volTitle);
 
             _volLabel = new TextBlock
             {
                 Text = "75%",
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromArgb(200, 235, 235, 245))
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(_volLabel, 1);
             volHeader.Children.Add(_volLabel);
             root.Children.Add(volHeader);
 
             Grid sliderRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+            sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             sliderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            _muteBtn = new TextBlock
+            _muteBtn = new Border
             {
-                Text = "🔊",
-                FontSize = 14,
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(14),
+                Background = LiquidGlassTheme.IsDarkMode ? _pillInactiveDark : _pillInactiveLight,
+                Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                ToolTip = "Выключить / включить звук",
+                Child = LiquidGlassTheme.CreateSfIcon("volume", 14.5, LiquidGlassTheme.PrimaryTextBrush)
             };
-            _muteBtn.MouseLeftButtonDown += delegate
+            _muteBtn.MouseEnter += delegate { _muteBtn.Background = LiquidGlassTheme.IsDarkMode ? _pillHoverDark : _pillHoverLight; };
+            _muteBtn.MouseLeave += delegate { _muteBtn.Background = LiquidGlassTheme.IsDarkMode ? _pillInactiveDark : _pillInactiveLight; };
+            _muteBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
+                e.Handled = true;
                 AudioHelper.ToggleMute();
                 RefreshSound();
             };
             Grid.SetColumn(_muteBtn, 0);
             sliderRow.Children.Add(_muteBtn);
 
-            _volSlider = new Slider
-            {
-                Minimum = 0,
-                Maximum = 100,
-                Value = 75,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 0, 0)
-            };
-            _volSlider.ValueChanged += delegate
+            Border volPill = LiquidGlassTheme.CreateMacPillSlider(0.75, "volume", delegate(double v01)
             {
                 if (_suppressVolumeEvent) return;
-                int val = (int)_volSlider.Value;
-                _volLabel.Text = val + "%";
-                if (_muteBtn != null) _muteBtn.Text = (val == 0) ? "🔇" : (val < 50 ? "🔉" : "🔊");
+                int val = Math.Max(0, Math.Min(100, (int)Math.Round(v01 * 100.0)));
+                _volLabel.Text = val.ToString(CultureInfo.InvariantCulture) + "%";
+                UpdateMuteIcon(false, val);
                 AudioHelper.SetMasterVolume(val);
-            };
-            Grid.SetColumn(_volSlider, 1);
-            sliderRow.Children.Add(_volSlider);
+            }, out _setVolVisual);
+            Grid.SetColumn(volPill, 1);
+            sliderRow.Children.Add(volPill);
             root.Children.Add(sliderRow);
 
             // 2. OUTPUT DEVICES SECTION
-            TextBlock outHeader = new TextBlock
+            _outHeader = new TextBlock
             {
                 Text = "ВЫХОД ЗВУКА",
                 FontSize = 10.5,
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromArgb(160, 235, 235, 245)),
-                Margin = new Thickness(0, 0, 0, 6)
+                Foreground = LiquidGlassTheme.MutedTextBrush,
+                Margin = new Thickness(2, 0, 0, 6)
             };
-            root.Children.Add(outHeader);
+            root.Children.Add(_outHeader);
 
             _devicesStack = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             root.Children.Add(_devicesStack);
 
-            // 3. NOW PLAYING RICH CARD
-            Border mediaCard = new Border
+            // 3. NOW PLAYING LIQUID GLASS CARD
+            _mediaCard = new Border
             {
                 CornerRadius = new CornerRadius(14),
-                Background = new SolidColorBrush(Color.FromArgb(32, 255, 255, 255)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 10, 10, 10),
                 Margin = new Thickness(0, 0, 0, 10)
@@ -205,27 +264,37 @@ namespace MacOSTahoe
 
             StackPanel mediaRoot = new StackPanel();
 
-            // Track details row (Cover + Info)
             Grid trackRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             trackRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
             trackRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            Border coverBorder = new Border
+            _coverBorder = new Border
             {
                 Width = 44,
                 Height = 44,
                 CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush(Color.FromArgb(45, 255, 255, 255)),
-                ClipToBounds = true,
+                Background = _coverBgDark,
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Left
             };
             Grid coverGrid = new Grid();
-            _coverFallback = new TextBlock
+            coverGrid.SizeChanged += delegate
             {
-                Text = "🎵",
-                FontSize = 20,
+                double w = coverGrid.ActualWidth;
+                double h = coverGrid.ActualHeight;
+                if (w > 0.0 && h > 0.0)
+                {
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 9.0, 9.0);
+                    if (clip.CanFreeze) clip.Freeze();
+                    coverGrid.Clip = clip;
+                }
+            };
+            _coverFallback = new Border
+            {
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = LiquidGlassTheme.CreateSfIcon("music", 20.0, LiquidGlassTheme.AccentBlueBrush)
             };
             _coverImage = new Image
             {
@@ -235,24 +304,35 @@ namespace MacOSTahoe
             };
             coverGrid.Children.Add(_coverFallback);
             coverGrid.Children.Add(_coverImage);
-            coverBorder.Child = coverGrid;
-            Grid.SetColumn(coverBorder, 0);
-            trackRow.Children.Add(coverBorder);
+            _coverBorder.Child = coverGrid;
+            Grid.SetColumn(_coverBorder, 0);
+            trackRow.Children.Add(_coverBorder);
 
-            StackPanel trackCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            StackPanel trackCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+            StackPanel sourceRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _mediaSourceIconHost = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0),
+                Child = LiquidGlassTheme.CreateSfIcon("music", 11.0, LiquidGlassTheme.AccentBlueBrush)
+            };
             _mediaSourceBadge = new TextBlock
             {
-                Text = "🎵 Яндекс Музыка",
+                Text = "Яндекс Музыка",
                 FontSize = 10,
                 FontWeight = FontWeights.Bold,
-                Foreground = LiquidGlassTheme.AccentBlueBrush
+                Foreground = LiquidGlassTheme.AccentBlueBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
+            sourceRow.Children.Add(_mediaSourceIconHost);
+            sourceRow.Children.Add(_mediaSourceBadge);
+
             _mediaTitle = new TextBlock
             {
                 Text = "Музыка не играет",
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 1, 0, 0)
             };
@@ -260,19 +340,18 @@ namespace MacOSTahoe
             {
                 Text = "Запустите плеер",
                 FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromArgb(170, 235, 235, 245)),
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 1, 0, 0)
             };
-            trackCol.Children.Add(_mediaSourceBadge);
+            trackCol.Children.Add(sourceRow);
             trackCol.Children.Add(_mediaTitle);
             trackCol.Children.Add(_mediaArtist);
             Grid.SetColumn(trackCol, 1);
             trackRow.Children.Add(trackCol);
-
             mediaRoot.Children.Add(trackRow);
 
-            // Timeline Track Bar
+            // Clean timeline pill
             Grid timelineGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             timelineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             timelineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -283,133 +362,143 @@ namespace MacOSTahoe
                 Text = "00:00",
                 FontSize = 9.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromArgb(160, 235, 235, 245))
+                Foreground = LiquidGlassTheme.MutedTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(_timeElapsed, 0);
             timelineGrid.Children.Add(_timeElapsed);
 
-            _timelineProgress = new ProgressBar
+            _timelineTrack = new Border
             {
-                Height = 4,
-                Minimum = 0,
-                Maximum = 180,
-                Value = 0,
-                Margin = new Thickness(6, 0, 6, 0),
-                Foreground = LiquidGlassTheme.AccentBlueBrush,
-                Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
-                BorderThickness = new Thickness(0),
+                Height = 5.0,
+                CornerRadius = new CornerRadius(2.5),
+                Background = _progressTrackDark,
+                Margin = new Thickness(8, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ClipToBounds = true
+            };
+            _timelineFill = new Border
+            {
+                Height = 5.0,
+                Width = 0.0,
+                CornerRadius = new CornerRadius(2.5),
+                Background = LiquidGlassTheme.CreateAccentGradientBrush(),
+                HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetColumn(_timelineProgress, 1);
-            timelineGrid.Children.Add(_timelineProgress);
+            _timelineTrack.Child = _timelineFill;
+            _timelineTrack.SizeChanged += delegate { UpdateTimelineFill(); };
+            Grid.SetColumn(_timelineTrack, 1);
+            timelineGrid.Children.Add(_timelineTrack);
 
             _timeTotal = new TextBlock
             {
                 Text = "03:00",
                 FontSize = 9.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromArgb(160, 235, 235, 245))
+                Foreground = LiquidGlassTheme.MutedTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(_timeTotal, 2);
             timelineGrid.Children.Add(_timeTotal);
-
             mediaRoot.Children.Add(timelineGrid);
 
-            // Playback Controls (Prev, Play/Pause, Next)
+            // Playback Controls
             StackPanel controls = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 2, 0, 0)
             };
+            _prevBtn = CreateMediaChip("prev", 28.0, false, delegate { NowPlayingManager.Instance.PreviousTrack(); });
+            controls.Children.Add(_prevBtn);
 
-            // Previous Button
-            Border prevBtn = CreateMediaChip("⏮", delegate { NowPlayingManager.Instance.PreviousTrack(); });
-            controls.Children.Add(prevBtn);
+            _playBtn = CreateMediaChip("play", 34.0, true, delegate { NowPlayingManager.Instance.PlayPause(); });
+            _playBtn.Margin = new Thickness(12, 0, 12, 0);
+            controls.Children.Add(_playBtn);
 
-            // Play/Pause Button
-            Border playBtn = new Border
-            {
-                Width = 32,
-                Height = 32,
-                CornerRadius = new CornerRadius(16),
-                Background = LiquidGlassTheme.AccentBlueBrush,
-                Cursor = Cursors.Hand,
-                Margin = new Thickness(14, 0, 14, 0)
-            };
-            _playBtnIcon = new TextBlock
-            {
-                Text = "▶",
-                FontSize = 13,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            playBtn.Child = _playBtnIcon;
-            playBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                e.Handled = true;
-                NowPlayingManager.Instance.PlayPause();
-            };
-            controls.Children.Add(playBtn);
-
-            // Next Button
-            Border nextBtn = CreateMediaChip("⏭", delegate { NowPlayingManager.Instance.NextTrack(); });
-            controls.Children.Add(nextBtn);
+            _nextBtn = CreateMediaChip("next", 28.0, false, delegate { NowPlayingManager.Instance.NextTrack(); });
+            controls.Children.Add(_nextBtn);
 
             mediaRoot.Children.Add(controls);
-            mediaCard.Child = mediaRoot;
-            root.Children.Add(mediaCard);
+            _mediaCard.Child = mediaRoot;
+            root.Children.Add(_mediaCard);
 
             // 4. SETTINGS LINK
-            Border soundSettingsBtn = new Border
+            _soundSettingsBtn = new Border
             {
-                CornerRadius = new CornerRadius(8),
-                Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
-                Padding = new Thickness(8, 6, 8, 6),
+                CornerRadius = new CornerRadius(10),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 7, 10, 7),
                 Cursor = Cursors.Hand
             };
-            soundSettingsBtn.Child = new TextBlock
+            StackPanel ssInner = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            _soundSettingsIconHost = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 7, 0),
+                Child = LiquidGlassTheme.CreateSfIcon("settings", 13.5, LiquidGlassTheme.SecondaryTextBrush)
+            };
+            _soundSettingsText = new TextBlock
             {
                 Text = "Параметры звука Windows...",
                 FontSize = 11.5,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center
+                FontWeight = FontWeights.Medium,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
             };
-            soundSettingsBtn.MouseEnter += delegate { soundSettingsBtn.Background = LiquidGlassTheme.AccentBlueBrush; };
-            soundSettingsBtn.MouseLeave += delegate { soundSettingsBtn.Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)); };
-            soundSettingsBtn.MouseLeftButtonDown += delegate
+            ssInner.Children.Add(_soundSettingsIconHost);
+            ssInner.Children.Add(_soundSettingsText);
+            _soundSettingsBtn.Child = ssInner;
+
+            _soundSettingsBtn.MouseEnter += delegate
             {
+                _soundSettingsBtn.Background = LiquidGlassTheme.CreateAccentGradientBrush();
+                _soundSettingsText.Foreground = Brushes.White;
+                _soundSettingsIconHost.Child = LiquidGlassTheme.CreateSfIcon("settings", 13.5, Brushes.White);
+            };
+            _soundSettingsBtn.MouseLeave += delegate
+            {
+                _soundSettingsBtn.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+                _soundSettingsText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+                _soundSettingsIconHost.Child = LiquidGlassTheme.CreateSfIcon("settings", 13.5, LiquidGlassTheme.SecondaryTextBrush);
+            };
+            _soundSettingsBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
                 ShellController.RunProcess("explorer.exe", "ms-settings:sound");
                 HideAnimated();
             };
-            root.Children.Add(soundSettingsBtn);
+            root.Children.Add(_soundSettingsBtn);
 
-            card.Child = root;
-            Content = card;
+            _cardInner.Children.Add(root);
+            _card.Child = _cardInner;
+            Content = _card;
         }
 
-        private Border CreateMediaChip(string icon, Action onClick)
+        private Border CreateMediaChip(string sfIcon, double size, bool accent, Action onClick)
         {
             Border chip = new Border
             {
-                Width = 28,
-                Height = 28,
-                CornerRadius = new CornerRadius(14),
-                Background = new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)),
+                Width = size,
+                Height = size,
+                CornerRadius = new CornerRadius(size / 2.0),
+                Background = accent
+                    ? (Brush)LiquidGlassTheme.CreateAccentGradientBrush()
+                    : (LiquidGlassTheme.IsDarkMode ? _pillInactiveDark : _pillInactiveLight),
                 Cursor = Cursors.Hand
             };
-            TextBlock tb = new TextBlock
+            chip.Child = LiquidGlassTheme.CreateSfIcon(sfIcon, accent ? 14.5 : 13.0, accent ? Brushes.White : LiquidGlassTheme.PrimaryTextBrush);
+            chip.MouseEnter += delegate
             {
-                Text = icon,
-                FontSize = 12,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                if (!accent) chip.Background = LiquidGlassTheme.IsDarkMode ? _pillHoverDark : _pillHoverLight;
             };
-            chip.Child = tb;
-            chip.MouseEnter += delegate { chip.Background = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)); };
-            chip.MouseLeave += delegate { chip.Background = new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)); };
+            chip.MouseLeave += delegate
+            {
+                if (!accent) chip.Background = LiquidGlassTheme.IsDarkMode ? _pillInactiveDark : _pillInactiveLight;
+            };
             chip.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
@@ -418,60 +507,109 @@ namespace MacOSTahoe
             return chip;
         }
 
+        private void UpdateMuteIcon(bool isMuted, int vol)
+        {
+            if (_muteBtn == null) return;
+            string icon = (isMuted || vol <= 0) ? "volume-mute" : (vol <= 35 ? "volume-low" : "volume");
+            _muteBtn.Child = LiquidGlassTheme.CreateSfIcon(icon, 14.5, LiquidGlassTheme.PrimaryTextBrush);
+        }
+
+        private void ApplyThemeVisuals()
+        {
+            bool dark = LiquidGlassTheme.IsDarkMode;
+            _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
+            _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
+
+            _volTitle.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            _volLabel.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            _outHeader.Foreground = LiquidGlassTheme.MutedTextBrush;
+            _muteBtn.Background = dark ? _pillInactiveDark : _pillInactiveLight;
+
+            _mediaCard.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+            _mediaCard.BorderBrush = LiquidGlassTheme.DividerBrush;
+            _coverBorder.Background = dark ? _coverBgDark : _coverBgLight;
+            _coverBorder.BorderBrush = LiquidGlassTheme.DividerBrush;
+            _mediaTitle.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            _mediaArtist.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            _timeElapsed.Foreground = LiquidGlassTheme.MutedTextBrush;
+            _timeTotal.Foreground = LiquidGlassTheme.MutedTextBrush;
+            _timelineTrack.Background = dark ? _progressTrackDark : _progressTrackLight;
+
+            _prevBtn.Background = dark ? _pillInactiveDark : _pillInactiveLight;
+            _prevBtn.Child = LiquidGlassTheme.CreateSfIcon("prev", 13.0, LiquidGlassTheme.PrimaryTextBrush);
+            _nextBtn.Background = dark ? _pillInactiveDark : _pillInactiveLight;
+            _nextBtn.Child = LiquidGlassTheme.CreateSfIcon("next", 13.0, LiquidGlassTheme.PrimaryTextBrush);
+
+            _soundSettingsBtn.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+            _soundSettingsBtn.BorderBrush = LiquidGlassTheme.DividerBrush;
+            _soundSettingsText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            _soundSettingsIconHost.Child = LiquidGlassTheme.CreateSfIcon("settings", 13.5, LiquidGlassTheme.SecondaryTextBrush);
+        }
+
         public void RefreshSound()
         {
+            ApplyThemeVisuals();
+
             bool isMuted;
             int vol = AudioHelper.GetMasterVolume(out isMuted);
-            _suppressVolumeEvent = true;
-            try
+            if (_setVolVisual != null)
             {
-                _volSlider.Value = vol;
+                _suppressVolumeEvent = true;
+                try { _setVolVisual(isMuted ? 0.0 : (vol / 100.0)); }
+                finally { _suppressVolumeEvent = false; }
             }
-            finally
-            {
-                _suppressVolumeEvent = false;
-            }
-            _volLabel.Text = isMuted ? "Без звука" : (vol + "%");
-            if (_muteBtn != null)
-            {
-                _muteBtn.Text = (isMuted || vol == 0) ? "🔇" : (vol < 50 ? "🔉" : "🔊");
-            }
+            _volLabel.Text = isMuted ? "Без звука" : (vol.ToString(CultureInfo.InvariantCulture) + "%");
+            UpdateMuteIcon(isMuted, vol);
 
             _devicesStack.Children.Clear();
             List<AudioDeviceItem> devices = AudioHelper.GetPlaybackDevices();
-
             for (int i = 0; i < devices.Count; i++)
             {
-                AudioDeviceItem dev = devices[i];
-                Border row = CreateDeviceRow(dev);
-                _devicesStack.Children.Add(row);
+                _devicesStack.Children.Add(CreateDeviceRow(devices[i]));
             }
 
             UpdateNowPlayingUI();
         }
 
+        private static string MapDeviceSfIcon(AudioDeviceType type)
+        {
+            switch (type)
+            {
+                case AudioDeviceType.Bluetooth: return "bluetooth";
+                case AudioDeviceType.Display: return "desktop";
+                case AudioDeviceType.Headphones: return "music";
+                default: return "volume";
+            }
+        }
+
         private Border CreateDeviceRow(AudioDeviceItem dev)
         {
+            Brush normalBg = LiquidGlassTheme.CreateGlassTileBrush(false);
             Border row = new Border
             {
-                CornerRadius = new CornerRadius(8),
-                Background = dev.IsDefault ? LiquidGlassTheme.AccentBlueBrush : new SolidColorBrush(Color.FromArgb(25, 255, 255, 255)),
-                Padding = new Thickness(8, 6, 8, 6),
+                CornerRadius = new CornerRadius(10),
+                Background = dev.IsDefault ? (Brush)LiquidGlassTheme.CreateAccentGradientBrush() : normalBg,
+                BorderBrush = dev.IsDefault ? Brushes.Transparent : LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(9, 7, 9, 7),
                 Margin = new Thickness(0, 2, 0, 2),
                 Cursor = Cursors.Hand
             };
 
             Grid g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            TextBlock icon = new TextBlock
+            Brush fg = dev.IsDefault ? Brushes.White : LiquidGlassTheme.PrimaryTextBrush;
+            UIElement icon = LiquidGlassTheme.CreateSfIcon(MapDeviceSfIcon(dev.DeviceType), 13.5, fg);
+            FrameworkElement iconFe = icon as FrameworkElement;
+            if (iconFe != null)
             {
-                Text = dev.TypeIcon,
-                FontSize = 12,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+                iconFe.HorizontalAlignment = HorizontalAlignment.Left;
+                iconFe.VerticalAlignment = VerticalAlignment.Center;
+            }
             Grid.SetColumn(icon, 0);
             g.Children.Add(icon);
 
@@ -480,7 +618,7 @@ namespace MacOSTahoe
                 Text = dev.Name,
                 FontSize = 11.5,
                 FontWeight = dev.IsDefault ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = Brushes.White,
+                Foreground = fg,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -489,14 +627,13 @@ namespace MacOSTahoe
 
             if (dev.IsDefault)
             {
-                TextBlock check = new TextBlock
+                UIElement check = LiquidGlassTheme.CreateSfIcon("check", 13.0, Brushes.White);
+                FrameworkElement checkFe = check as FrameworkElement;
+                if (checkFe != null)
                 {
-                    Text = "✓",
-                    FontSize = 12,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = Brushes.White,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
+                    checkFe.VerticalAlignment = VerticalAlignment.Center;
+                    checkFe.Margin = new Thickness(6, 0, 0, 0);
+                }
                 Grid.SetColumn(check, 2);
                 g.Children.Add(check);
             }
@@ -505,13 +642,12 @@ namespace MacOSTahoe
 
             row.MouseEnter += delegate
             {
-                if (!dev.IsDefault) row.Background = new SolidColorBrush(Color.FromArgb(50, 255, 255, 255));
+                if (!dev.IsDefault) row.Background = LiquidGlassTheme.CreateHoverPillBrush();
             };
             row.MouseLeave += delegate
             {
-                if (!dev.IsDefault) row.Background = new SolidColorBrush(Color.FromArgb(25, 255, 255, 255));
+                if (!dev.IsDefault) row.Background = normalBg;
             };
-
             row.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
@@ -522,18 +658,34 @@ namespace MacOSTahoe
             return row;
         }
 
+        private void UpdateTimelineFill()
+        {
+            if (_timelineTrack == null || _timelineFill == null) return;
+            double trackW = _timelineTrack.ActualWidth;
+            if (trackW <= 0.0) return;
+
+            NowPlayingInfo info = NowPlayingManager.Instance.CurrentInfo;
+            int cur = info != null ? Math.Max(0, info.PositionSeconds) : 0;
+            int total = info != null ? Math.Max(1, info.DurationSeconds) : 180;
+            double ratio = Math.Max(0.0, Math.Min(1.0, (double)cur / (double)total));
+            _timelineFill.Width = ratio <= 0.002 ? 0.0 : Math.Max(5.0, trackW * ratio);
+        }
+
         private void UpdateNowPlayingUI()
         {
             NowPlayingInfo info = NowPlayingManager.Instance.CurrentInfo;
+            if (info == null) return;
 
-            _mediaSourceBadge.Text = "🎵 " + info.SourceApp;
+            _mediaSourceBadge.Text = info.SourceApp;
             _mediaTitle.Text = info.Title;
             _mediaArtist.Text = info.Artist;
 
-            // Play/Pause icon
-            _playBtnIcon.Text = info.IsPlaying ? "⏸" : "▶";
+            if (_playBtn.Child == null || _lastPlayingState != info.IsPlaying)
+            {
+                _lastPlayingState = info.IsPlaying;
+                _playBtn.Child = LiquidGlassTheme.CreateSfIcon(info.IsPlaying ? "pause" : "play", 14.5, Brushes.White);
+            }
 
-            // Cover Image
             if (info.CoverImage != null)
             {
                 _coverImage.Source = info.CoverImage;
@@ -547,22 +699,17 @@ namespace MacOSTahoe
                 _coverFallback.Visibility = Visibility.Visible;
             }
 
-            // Timeline
-            int cur = info.PositionSeconds;
+            int cur = Math.Max(0, info.PositionSeconds);
             int total = Math.Max(1, info.DurationSeconds);
             _timeElapsed.Text = FormatTime(cur);
             _timeTotal.Text = FormatTime(total);
-
-            _timelineProgress.Maximum = total;
-            _timelineProgress.Value = Math.Min(cur, total);
+            UpdateTimelineFill();
         }
 
-        private string FormatTime(int seconds)
+        private static string FormatTime(int seconds)
         {
             if (seconds < 0) seconds = 0;
-            int m = seconds / 60;
-            int s = seconds % 60;
-            return string.Format("{0:D2}:{1:D2}", m, s);
+            return string.Format("{0:D2}:{1:D2}", seconds / 60, seconds % 60);
         }
 
         public void ShowAnimated()
@@ -571,17 +718,30 @@ namespace MacOSTahoe
             RefreshSound();
             Left = Math.Max(10, SystemParameters.PrimaryScreenWidth - Width - 70);
             Top = (ShellController.Instance != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
+            if (_scaleTransform != null)
+            {
+                _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                _scaleTransform.ScaleX = 0.94;
+                _scaleTransform.ScaleY = 0.94;
+            }
+            if (_translateTransform != null)
+            {
+                _translateTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                _translateTransform.Y = -14.0;
+            }
+            _card.Opacity = 0.0;
             Show();
             Activate();
 
-            AnimationHelper.SlideDownAndFadeIn(_card, _translateTransform, -16.0, 180);
+            AnimationHelper.SpringSlideDownIn(_card, _translateTransform, _scaleTransform, -14.0, 240);
         }
 
         public void HideAnimated(Action onCompleted = null)
         {
             if (_isClosing || !IsVisible) return;
             _isClosing = true;
-            AnimationHelper.SlideUpAndFadeOut(_card, _translateTransform, -14.0, 130, delegate
+            AnimationHelper.SlideUpAndFadeOut(_card, _translateTransform, -12.0, 130, delegate
             {
                 Hide();
                 _isClosing = false;

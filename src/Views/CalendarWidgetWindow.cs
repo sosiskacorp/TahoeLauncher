@@ -1,44 +1,63 @@
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
-using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Data;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
-using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
-using System.Windows.Threading;
-using Microsoft.Win32;
-using IOPath = System.IO.Path;
-using WpfPath = System.Windows.Shapes.Path;
 
 namespace MacOSTahoe
 {
     public class CalendarWidgetWindow : Window
     {
+        private static readonly CultureInfo RuCulture = new CultureInfo("ru-RU");
+        private static readonly Brush _weekendHeaderBrush = FreezeBrush(Color.FromArgb(205, 255, 105, 97));
+        private static readonly Brush _calBadgeBgDark = FreezeBrush(Color.FromArgb(46, 10, 132, 255));
+        private static readonly Brush _calBadgeBgLight = FreezeBrush(Color.FromArgb(30, 10, 132, 255));
+        private static readonly Brush _navBtnBgDark = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _navBtnBgLight = FreezeBrush(Color.FromArgb(24, 18, 24, 38));
+        private static readonly DropShadowEffect _todayGlowEffect = CreateFrozenBlueGlow();
+
         private TextBlock _bigTime;
         private TextBlock _bigDate;
+        private Border _calBadge;
+        private Border _calCard;
+        private Border _prevBtn;
+        private Border _todayBtn;
+        private TextBlock _todayBtnText;
+        private Border _nextBtn;
         private TextBlock _monthTitleText;
         private UniformGrid _calGrid;
         private DateTime _displayedMonth;
-        private TranslateTransform _translateTransform;
+
         private Border _card;
+        private Grid _cardInner;
+        private Border _sheenOverlay;
+        private TranslateTransform _translateTransform;
+        private ScaleTransform _scaleTransform;
         private bool _isClosing = false;
+
+        private static Brush FreezeBrush(Color c)
+        {
+            SolidColorBrush b = new SolidColorBrush(c);
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static DropShadowEffect CreateFrozenBlueGlow()
+        {
+            DropShadowEffect glow = new DropShadowEffect
+            {
+                Color = Color.FromRgb(10, 132, 255),
+                BlurRadius = 12.0,
+                ShadowDepth = 0.0,
+                Opacity = 0.72
+            };
+            if (glow.CanFreeze) glow.Freeze();
+            return glow;
+        }
 
         public CalendarWidgetWindow()
         {
@@ -48,7 +67,7 @@ namespace MacOSTahoe
             ResizeMode = ResizeMode.NoResize;
             Topmost = true;
             ShowInTaskbar = false;
-            Width = 340;
+            Width = 344;
             SizeToContent = SizeToContent.Height;
             MaxHeight = SystemParameters.WorkArea.Height - 40;
             Background = Brushes.Transparent;
@@ -90,93 +109,169 @@ namespace MacOSTahoe
 
         private void BuildUI()
         {
-            Border card = new Border
+            _translateTransform = new TranslateTransform(0.0, 0.0);
+            _scaleTransform = new ScaleTransform(1.0, 1.0);
+            TransformGroup tg = new TransformGroup();
+            tg.Children.Add(_scaleTransform);
+            tg.Children.Add(_translateTransform);
+
+            _card = new Border
             {
                 Margin = new Thickness(12),
                 CornerRadius = new CornerRadius(24),
-                Background = LiquidGlassTheme.CreateGlassBrush(226, 242),
+                Background = LiquidGlassTheme.CreateCardGlassBrush(true),
                 BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(16),
-                Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 8, Opacity = 0.6, Color = Colors.Black }
+                Effect = LiquidGlassTheme.CreateSoftShadow(28.0, 8.0, 0.55),
+                RenderTransformOrigin = new Point(0.5, 0.0),
+                RenderTransform = tg
             };
 
-            StackPanel root = new StackPanel();
+            _cardInner = new Grid();
+            _cardInner.SizeChanged += delegate
+            {
+                double w = _cardInner.ActualWidth;
+                double h = _cardInner.ActualHeight;
+                if (w > 0.0 && h > 0.0)
+                {
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 23.0, 23.0);
+                    if (clip.CanFreeze) clip.Freeze();
+                    _cardInner.Clip = clip;
+                }
+            };
+
+            _sheenOverlay = new Border
+            {
+                Height = 36.0,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                IsHitTestVisible = false
+            };
+            _cardInner.Children.Add(_sheenOverlay);
+
+            StackPanel root = new StackPanel { Margin = new Thickness(16) };
+
+            // Header: Time + macOS Calendar SF badge
+            Grid headerRow = new Grid();
+            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _bigTime = new TextBlock
             {
                 Text = DateTime.Now.ToString("HH:mm"),
-                FontSize = 44,
+                FontSize = 42,
                 FontWeight = FontWeights.Light,
-                Foreground = Brushes.White
+                Foreground = LiquidGlassTheme.PrimaryTextBrush
             };
-            root.Children.Add(_bigTime);
+            Grid.SetColumn(_bigTime, 0);
+            headerRow.Children.Add(_bigTime);
 
-            CultureInfo ru = new CultureInfo("ru-RU");
+            _calBadge = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(11),
+                Background = _calBadgeBgDark,
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = LiquidGlassTheme.CreateSfIcon("calendar", 18.0, LiquidGlassTheme.AccentBlueBrush)
+            };
+            Grid.SetColumn(_calBadge, 1);
+            headerRow.Children.Add(_calBadge);
+            root.Children.Add(headerRow);
+
             _bigDate = new TextBlock
             {
-                Text = DateTime.Now.ToString("dddd, d MMMM yyyy г.", ru),
+                Text = FormatBigDate(DateTime.Now),
                 FontSize = 13.5,
                 FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Color.FromArgb(195, 235, 235, 245)),
-                Margin = new Thickness(0, 0, 0, 14)
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                Margin = new Thickness(0, 1, 0, 14)
             };
             root.Children.Add(_bigDate);
 
-            Border calCard = new Border
+            // Inner Calendar Glass Card
+            _calCard = new Border
             {
                 CornerRadius = new CornerRadius(16),
-                Background = new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 10, 12, 10)
+                Padding = new Thickness(12, 10, 12, 12)
             };
 
             StackPanel calInner = new StackPanel();
 
-            Grid navRow = new Grid { Margin = new Thickness(2, 0, 2, 8) };
+            Grid navRow = new Grid { Margin = new Thickness(2, 0, 2, 10) };
             navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            Border prevBtn = CreateMonthNavBtn("◀", delegate
+            _prevBtn = CreateIconNavBtn("chevron-left", delegate
             {
                 _displayedMonth = _displayedMonth.AddMonths(-1);
                 RebuildCalendarGrid();
             });
-            Grid.SetColumn(prevBtn, 0);
-            navRow.Children.Add(prevBtn);
+            Grid.SetColumn(_prevBtn, 0);
+            navRow.Children.Add(_prevBtn);
 
             _monthTitleText = new TextBlock
             {
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(_monthTitleText, 1);
             navRow.Children.Add(_monthTitleText);
 
-            Border todayBtn = CreateMonthNavBtn("Сегодня", delegate
+            _todayBtnText = new TextBlock
             {
+                Text = "Сегодня",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _todayBtn = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = _navBtnBgDark,
+                Padding = new Thickness(9, 4, 9, 4),
+                Margin = new Thickness(0, 0, 6, 0),
+                Cursor = Cursors.Hand,
+                Child = _todayBtnText
+            };
+            _todayBtn.MouseEnter += delegate
+            {
+                _todayBtn.Background = LiquidGlassTheme.CreateAccentGradientBrush();
+                _todayBtnText.Foreground = Brushes.White;
+            };
+            _todayBtn.MouseLeave += delegate
+            {
+                _todayBtn.Background = LiquidGlassTheme.IsDarkMode ? _navBtnBgDark : _navBtnBgLight;
+                _todayBtnText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            };
+            _todayBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
                 DateTime t = DateTime.Today;
                 _displayedMonth = new DateTime(t.Year, t.Month, 1);
                 RebuildCalendarGrid();
-            });
-            todayBtn.Margin = new Thickness(0, 0, 6, 0);
-            todayBtn.Padding = new Thickness(8, 3, 8, 3);
-            Grid.SetColumn(todayBtn, 2);
-            navRow.Children.Add(todayBtn);
+            };
+            Grid.SetColumn(_todayBtn, 2);
+            navRow.Children.Add(_todayBtn);
 
-            Border nextBtn = CreateMonthNavBtn("▶", delegate
+            _nextBtn = CreateIconNavBtn("chevron-right", delegate
             {
                 _displayedMonth = _displayedMonth.AddMonths(1);
                 RebuildCalendarGrid();
             });
-            Grid.SetColumn(nextBtn, 3);
-            navRow.Children.Add(nextBtn);
+            Grid.SetColumn(_nextBtn, 3);
+            navRow.Children.Add(_nextBtn);
 
             calInner.Children.Add(navRow);
 
@@ -184,34 +279,35 @@ namespace MacOSTahoe
             RebuildCalendarGrid();
             calInner.Children.Add(_calGrid);
 
-            calCard.Child = calInner;
-            root.Children.Add(calCard);
+            _calCard.Child = calInner;
+            root.Children.Add(_calCard);
 
-            card.Child = root;
-            _card = card;
-            _translateTransform = new TranslateTransform(0, 0);
-            _card.RenderTransform = _translateTransform;
-            Content = card;
+            _cardInner.Children.Add(root);
+            _card.Child = _cardInner;
+            Content = _card;
         }
 
-        private Border CreateMonthNavBtn(string text, Action onClick)
+        private Border CreateIconNavBtn(string sfIcon, Action onClick)
         {
             Border b = new Border
             {
-                CornerRadius = new CornerRadius(7),
-                Background = new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)),
-                Padding = new Thickness(7, 3, 7, 3),
-                Cursor = Cursors.Hand
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(8),
+                Background = LiquidGlassTheme.IsDarkMode ? _navBtnBgDark : _navBtnBgLight,
+                Cursor = Cursors.Hand,
+                Child = LiquidGlassTheme.CreateSfIcon(sfIcon, 12.0, LiquidGlassTheme.PrimaryTextBrush)
             };
-            b.Child = new TextBlock
+            b.MouseEnter += delegate
             {
-                Text = text,
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White
+                b.Background = LiquidGlassTheme.CreateAccentGradientBrush();
+                b.Child = LiquidGlassTheme.CreateSfIcon(sfIcon, 12.0, Brushes.White);
             };
-            b.MouseEnter += delegate { b.Background = LiquidGlassTheme.AccentBlueBrush; };
-            b.MouseLeave += delegate { b.Background = new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)); };
+            b.MouseLeave += delegate
+            {
+                b.Background = LiquidGlassTheme.IsDarkMode ? _navBtnBgDark : _navBtnBgLight;
+                b.Child = LiquidGlassTheme.CreateSfIcon(sfIcon, 12.0, LiquidGlassTheme.PrimaryTextBrush);
+            };
             b.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
@@ -220,19 +316,54 @@ namespace MacOSTahoe
             return b;
         }
 
+        private static string FormatBigDate(DateTime dt)
+        {
+            string raw = dt.ToString("dddd, d MMMM yyyy г.", RuCulture);
+            if (!string.IsNullOrEmpty(raw))
+            {
+                raw = char.ToUpper(raw[0], RuCulture) + raw.Substring(1);
+            }
+            return raw;
+        }
+
+        private void ApplyThemeVisuals()
+        {
+            bool dark = LiquidGlassTheme.IsDarkMode;
+            _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
+            _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
+
+            _bigTime.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            _bigDate.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            _calBadge.Background = dark ? _calBadgeBgDark : _calBadgeBgLight;
+            _calBadge.BorderBrush = LiquidGlassTheme.DividerBrush;
+
+            _calCard.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+            _calCard.BorderBrush = LiquidGlassTheme.DividerBrush;
+            _monthTitleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+
+            Brush navBg = dark ? _navBtnBgDark : _navBtnBgLight;
+            _prevBtn.Background = navBg;
+            _prevBtn.Child = LiquidGlassTheme.CreateSfIcon("chevron-left", 12.0, LiquidGlassTheme.PrimaryTextBrush);
+            _nextBtn.Background = navBg;
+            _nextBtn.Child = LiquidGlassTheme.CreateSfIcon("chevron-right", 12.0, LiquidGlassTheme.PrimaryTextBrush);
+            _todayBtn.Background = navBg;
+            _todayBtnText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+        }
+
         private void RebuildCalendarGrid()
         {
             if (_calGrid == null) return;
             _calGrid.Children.Clear();
 
-            CultureInfo ru = new CultureInfo("ru-RU");
-            string monthTitle = _displayedMonth.ToString("MMMM yyyy", ru);
+            string monthTitle = _displayedMonth.ToString("MMMM yyyy", RuCulture);
             if (!string.IsNullOrEmpty(monthTitle))
             {
-                monthTitle = char.ToUpper(monthTitle[0]) + monthTitle.Substring(1);
+                monthTitle = char.ToUpper(monthTitle[0], RuCulture) + monthTitle.Substring(1);
             }
             if (_monthTitleText != null) _monthTitleText.Text = monthTitle;
 
+            Brush muted = LiquidGlassTheme.MutedTextBrush;
             string[] days = new string[] { "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС" };
             for (int i = 0; i < 7; i++)
             {
@@ -241,9 +372,7 @@ namespace MacOSTahoe
                     Text = days[i],
                     FontSize = 10.5,
                     FontWeight = FontWeights.Bold,
-                    Foreground = (i >= 5)
-                        ? new SolidColorBrush(Color.FromArgb(180, 255, 105, 97))
-                        : new SolidColorBrush(Color.FromArgb(150, 235, 235, 245)),
+                    Foreground = (i >= 5) ? _weekendHeaderBrush : muted,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 2, 0, 6)
                 });
@@ -257,29 +386,43 @@ namespace MacOSTahoe
 
             for (int b = 0; b < offset; b++)
             {
-                _calGrid.Children.Add(new Border { Width = 28, Height = 28 });
+                _calGrid.Children.Add(new Border { Width = 30, Height = 30 });
             }
+
+            Brush primary = LiquidGlassTheme.PrimaryTextBrush;
+            Brush secondary = LiquidGlassTheme.SecondaryTextBrush;
 
             for (int d = 1; d <= daysInMonth; d++)
             {
                 bool isToday = isCurrentMonth && (d == today.Day);
+                int dayOfWeekCol = (offset + d - 1) % 7;
+                bool isWeekend = (dayOfWeekCol >= 5);
+
                 Border dayPill = new Border
                 {
-                    Width = 28,
-                    Height = 28,
-                    CornerRadius = new CornerRadius(14),
-                    Background = isToday ? new SolidColorBrush(Color.FromRgb(255, 69, 58)) : Brushes.Transparent,
+                    Width = 30,
+                    Height = 30,
+                    CornerRadius = new CornerRadius(15),
+                    Background = isToday ? (Brush)LiquidGlassTheme.CreateAccentGradientBrush() : Brushes.Transparent,
+                    Effect = isToday ? _todayGlowEffect : null,
                     Margin = new Thickness(1)
                 };
                 dayPill.Child = new TextBlock
                 {
-                    Text = d.ToString(),
+                    Text = d.ToString(CultureInfo.InvariantCulture),
                     FontSize = 12,
                     FontWeight = isToday ? FontWeights.Bold : FontWeights.Medium,
-                    Foreground = Brushes.White,
+                    Foreground = isToday ? Brushes.White : (isWeekend ? secondary : primary),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
+
+                if (!isToday)
+                {
+                    dayPill.MouseEnter += delegate { dayPill.Background = LiquidGlassTheme.CreateHoverPillBrush(); };
+                    dayPill.MouseLeave += delegate { dayPill.Background = Brushes.Transparent; };
+                }
+
                 _calGrid.Children.Add(dayPill);
             }
         }
@@ -293,17 +436,30 @@ namespace MacOSTahoe
             RebuildCalendarGrid();
             Left = SystemParameters.PrimaryScreenWidth - Width - 12;
             Top = (ShellController.Instance != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
+            if (_scaleTransform != null)
+            {
+                _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                _scaleTransform.ScaleX = 0.94;
+                _scaleTransform.ScaleY = 0.94;
+            }
+            if (_translateTransform != null)
+            {
+                _translateTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                _translateTransform.Y = -14.0;
+            }
+            _card.Opacity = 0.0;
             Show();
             Activate();
 
-            AnimationHelper.SlideDownAndFadeIn(_card, _translateTransform, -16.0, 180);
+            AnimationHelper.SpringSlideDownIn(_card, _translateTransform, _scaleTransform, -14.0, 240);
         }
 
         public void HideAnimated(Action onCompleted = null)
         {
             if (_isClosing || !IsVisible) return;
             _isClosing = true;
-            AnimationHelper.SlideUpAndFadeOut(_card, _translateTransform, -14.0, 130, delegate
+            AnimationHelper.SlideUpAndFadeOut(_card, _translateTransform, -12.0, 130, delegate
             {
                 Hide();
                 _isClosing = false;
@@ -313,13 +469,10 @@ namespace MacOSTahoe
 
         public void RefreshState()
         {
-            CultureInfo ru = new CultureInfo("ru-RU");
-            _bigTime.Text = DateTime.Now.ToString("HH:mm");
-            _bigDate.Text = DateTime.Now.ToString("dddd, d MMMM yyyy г.", ru);
+            ApplyThemeVisuals();
+            DateTime now = DateTime.Now;
+            _bigTime.Text = now.ToString("HH:mm");
+            _bigDate.Text = FormatBigDate(now);
         }
     }
-
-    // =========================================================================
-    // 10. ABOUT SYSTEM WINDOW (О системе — Динамическое определение железа ПК)
-    // =========================================================================
 }
