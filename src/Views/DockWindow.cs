@@ -30,11 +30,58 @@ namespace MacOSTahoe
 {
     public class DockWindow : Window
     {
+        private sealed class DockItemAnimState
+        {
+            public double HoverLift;
+            public double PressScale = 1.0;
+            public double TargetPressScale = 1.0;
+            public double PressVelocity;
+            public bool IsPressed;
+            public bool LaunchFullBounce = true;
+            public double LastSeenBounceStart = -100.0;
+        }
+
+        // Frozen shared brushes, geometries & effects (0-allocation reuse)
+        private static readonly Brush _shelfAmbientBackingBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(40, 6, 8, 14)));
+        private static readonly LinearGradientBrush _innerTopRimBrush = CreateFrozenHorizontalHighlightBrush();
+        private static readonly Brush _separatorBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)));
+        private static readonly Brush _runningDotBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(245, 255, 255, 255)));
+        private static readonly DropShadowEffect _shelfAmbientShadowEffect = LiquidGlassTheme.CreateSoftShadow(36.0, 12.0, 0.54);
+        private static readonly DropShadowEffect _shelfContactShadowEffect = LiquidGlassTheme.CreateSoftShadow(14.0, 3.0, 0.36);
+        private static readonly DropShadowEffect _iconShadowEffect = LiquidGlassTheme.CreateSoftShadow(10.0, 4.0, 0.42);
+        private static readonly DropShadowEffect _dotGlowEffect = CreateFrozenGlowShadow(6.0, 0.90, Colors.White);
+
+        private static readonly Brush _tooltipPointerFillBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(244, 16, 18, 26)));
+        private static readonly Brush _tooltipPointerStrokeBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(62, 255, 255, 255)));
+        private static readonly Geometry _tooltipPointerFillGeom = FreezeGeometry(Geometry.Parse("M 0.5,0 L 13.5,0 L 7,6.5 Z"));
+        private static readonly Geometry _tooltipPointerStrokeGeom = FreezeGeometry(Geometry.Parse("M 0.5,0 L 7,6.5 L 13.5,0"));
+        private static readonly DropShadowEffect _tooltipShadowEffect = LiquidGlassTheme.CreateSoftShadow(14.0, 4.0, 0.48);
+
+        private static readonly Brush _menuSeparatorBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)));
+        private static readonly Brush _menuIconBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(236, 240, 244, 255)));
+        private static readonly Brush _menuMutedTextBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(162, 220, 224, 236)));
+        private static readonly Brush _menuDangerHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(222, 255, 69, 58)));
+        private static readonly Brush _menuDangerIconBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(245, 255, 105, 97)));
+        private static readonly DropShadowEffect _menuShadowEffect = LiquidGlassTheme.CreateSoftShadow(24.0, 8.0, 0.56);
+
         private Grid _outerRoot;
+        private Border _glassShelfShadow;
         private Border _glassShelf;
+        private Border _glassShelfSheen;
         private StackPanel _itemsPanel;
+
+        private StackPanel _tooltipContainer;
         private Border _tooltipPill;
         private TextBlock _tooltipText;
+        private Grid _tooltipPointerHost;
+        private TranslateTransform _tooltipTransform;
+        private TranslateTransform _tooltipPointerTransform;
+        private string _lastTooltipText = "";
+        private double _tooltipCurrentX = 0.0;
+        private double _tooltipCurrentY = 0.0;
+        private double _tooltipOpacity = 0.0;
+        private bool _tooltipHasPos = false;
+
         private TranslateTransform _dockSlideTransform;
         private Popup _dockContextMenuPopup;
 
@@ -52,6 +99,48 @@ namespace MacOSTahoe
         private bool _screenshotUiActive;
         private bool _edgeRevealedInFullscreen;
         private int _edgeHits;
+        private int _scanCount = 0;
+        private bool _lastDarkMode = true;
+
+        private readonly Dictionary<DockAppItem, DockItemAnimState> _animStates =
+            new Dictionary<DockAppItem, DockItemAnimState>();
+
+        private static Brush FreezeBrush(Brush b)
+        {
+            if (b != null && b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static Geometry FreezeGeometry(Geometry g)
+        {
+            if (g != null && g.CanFreeze) g.Freeze();
+            return g;
+        }
+
+        private static LinearGradientBrush CreateFrozenHorizontalHighlightBrush()
+        {
+            LinearGradientBrush b = new LinearGradientBrush();
+            b.StartPoint = new Point(0, 0);
+            b.EndPoint = new Point(1, 0);
+            b.GradientStops.Add(new GradientStop(Color.FromArgb(16, 255, 255, 255), 0.0));
+            b.GradientStops.Add(new GradientStop(Color.FromArgb(132, 255, 255, 255), 0.5));
+            b.GradientStops.Add(new GradientStop(Color.FromArgb(16, 255, 255, 255), 1.0));
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static DropShadowEffect CreateFrozenGlowShadow(double blur, double opacity, Color color)
+        {
+            DropShadowEffect e = new DropShadowEffect
+            {
+                BlurRadius = blur,
+                ShadowDepth = 0,
+                Opacity = opacity,
+                Color = color
+            };
+            if (e.CanFreeze) e.Freeze();
+            return e;
+        }
 
         public void EnsureRenderingActive()
         {
@@ -131,7 +220,7 @@ namespace MacOSTahoe
             FontFamily = LiquidGlassTheme.UiFont;
 
             Width = Math.Min(1800, SystemParameters.PrimaryScreenWidth);
-            Height = 152;
+            Height = 180;
             Left = (SystemParameters.PrimaryScreenWidth - Width) / 2.0;
             Top = SystemParameters.PrimaryScreenHeight - Height;
 
@@ -163,7 +252,7 @@ namespace MacOSTahoe
             EnsureRenderingActive();
 
             _windowScanTimer = new DispatcherTimer();
-            _windowScanTimer.Interval = TimeSpan.FromMilliseconds(1500); // 1.5s instead of 600ms
+            _windowScanTimer.Interval = TimeSpan.FromMilliseconds(1500);
             _windowScanTimer.Tick += OnScanRunningWindows;
             _windowScanTimer.Start();
             // Defer the first scan: enumerating every top-level window sends WM_GETTEXT to
@@ -202,7 +291,7 @@ namespace MacOSTahoe
             try
             {
                 Width = Math.Min(1800, SystemParameters.PrimaryScreenWidth);
-                Height = 152;
+                Height = 180;
                 Left = (SystemParameters.PrimaryScreenWidth - Width) / 2.0;
                 Top = SystemParameters.PrimaryScreenHeight - Height;
                 EnsureRenderingActive();
@@ -369,12 +458,28 @@ namespace MacOSTahoe
 
         private void BuildUI()
         {
+            _lastDarkMode = LiquidGlassTheme.IsDarkMode;
+
             _outerRoot = new Grid();
             _outerRoot.Background = null;
             _outerRoot.ClipToBounds = false;
             _dockSlideTransform = new TranslateTransform(0, 0);
             _outerRoot.RenderTransform = _dockSlideTransform;
 
+            // Layer 1: Wide soft ambient glass shadow beneath the floating shelf
+            _glassShelfShadow = new Border();
+            _glassShelfShadow.Height = BaseIconSize + 14;
+            _glassShelfShadow.Width = 300.0;
+            _glassShelfShadow.HorizontalAlignment = HorizontalAlignment.Center;
+            _glassShelfShadow.VerticalAlignment = VerticalAlignment.Bottom;
+            _glassShelfShadow.Margin = new Thickness(0, 0, 0, 8);
+            _glassShelfShadow.CornerRadius = new CornerRadius(22);
+            _glassShelfShadow.Background = _shelfAmbientBackingBrush;
+            _glassShelfShadow.Effect = _shelfAmbientShadowEffect;
+            _glassShelfShadow.IsHitTestVisible = false;
+            _outerRoot.Children.Add(_glassShelfShadow);
+
+            // Layer 2: Multi-stop refractive Tahoe Liquid Glass shelf + inner top 1px specular sheen
             _glassShelf = new Border();
             _glassShelf.Height = BaseIconSize + 14;
             _glassShelf.Width = 300.0;
@@ -382,16 +487,31 @@ namespace MacOSTahoe
             _glassShelf.VerticalAlignment = VerticalAlignment.Bottom;
             _glassShelf.Margin = new Thickness(0, 0, 0, 8);
             _glassShelf.CornerRadius = new CornerRadius(22);
-            _glassShelf.Background = LiquidGlassTheme.CreateGlassBrush(168, 196);
+            _glassShelf.Background = LiquidGlassTheme.CreateGlassBrush(172, 206);
             _glassShelf.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
-            _glassShelf.BorderThickness = new Thickness(1);
-            _glassShelf.Effect = new DropShadowEffect
-            {
-                BlurRadius = 26,
-                ShadowDepth = 8,
-                Opacity = 0.56,
-                Color = Colors.Black
-            };
+            _glassShelf.BorderThickness = new Thickness(1.0);
+            _glassShelf.Effect = _shelfContactShadowEffect;
+            _glassShelf.IsHitTestVisible = false;
+
+            Grid shelfInner = new Grid();
+            shelfInner.IsHitTestVisible = false;
+
+            _glassShelfSheen = new Border();
+            _glassShelfSheen.Height = 24.0;
+            _glassShelfSheen.VerticalAlignment = VerticalAlignment.Top;
+            _glassShelfSheen.CornerRadius = new CornerRadius(21, 21, 6, 6);
+            _glassShelfSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            _glassShelfSheen.IsHitTestVisible = false;
+            shelfInner.Children.Add(_glassShelfSheen);
+
+            Border innerTopHighlight = new Border();
+            innerTopHighlight.CornerRadius = new CornerRadius(21);
+            innerTopHighlight.BorderBrush = _innerTopRimBrush;
+            innerTopHighlight.BorderThickness = new Thickness(0, 1, 0, 0);
+            innerTopHighlight.IsHitTestVisible = false;
+            shelfInner.Children.Add(innerTopHighlight);
+
+            _glassShelf.Child = shelfInner;
             _outerRoot.Children.Add(_glassShelf);
 
             _itemsPanel = new StackPanel();
@@ -404,54 +524,127 @@ namespace MacOSTahoe
             RebuildDockVisuals();
             _outerRoot.Children.Add(_itemsPanel);
 
+            // Floating macOS Tahoe tooltip bubble with downward pointer triangle
+            _tooltipContainer = new StackPanel();
+            _tooltipContainer.Orientation = Orientation.Vertical;
+            _tooltipContainer.HorizontalAlignment = HorizontalAlignment.Left;
+            _tooltipContainer.VerticalAlignment = VerticalAlignment.Bottom;
+            _tooltipContainer.Visibility = Visibility.Hidden;
+            _tooltipContainer.Opacity = 0.0;
+            _tooltipContainer.IsHitTestVisible = false;
+            _tooltipContainer.Effect = _tooltipShadowEffect;
+            _tooltipTransform = new TranslateTransform(0, 0);
+            _tooltipContainer.RenderTransform = _tooltipTransform;
+
             _tooltipPill = new Border();
-            _tooltipPill.HorizontalAlignment = HorizontalAlignment.Left;
-            _tooltipPill.VerticalAlignment = VerticalAlignment.Bottom;
-            _tooltipPill.Background = LiquidGlassTheme.CreateGlassBrush(228, 242);
+            _tooltipPill.HorizontalAlignment = HorizontalAlignment.Center;
+            _tooltipPill.Background = LiquidGlassTheme.CreateGlassBrush(232, 246);
             _tooltipPill.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
             _tooltipPill.BorderThickness = new Thickness(1);
-            _tooltipPill.CornerRadius = new CornerRadius(8);
-            _tooltipPill.Padding = new Thickness(11, 4, 11, 4);
-            _tooltipPill.Visibility = Visibility.Hidden;
-            _tooltipPill.IsHitTestVisible = false;
-            _tooltipPill.Effect = new DropShadowEffect
-            {
-                BlurRadius = 14,
-                ShadowDepth = 4,
-                Opacity = 0.45,
-                Color = Colors.Black
-            };
+            _tooltipPill.CornerRadius = new CornerRadius(9);
+            _tooltipPill.Padding = new Thickness(12, 5, 12, 5);
 
             _tooltipText = new TextBlock();
             _tooltipText.Foreground = Brushes.White;
             _tooltipText.FontSize = 12.5;
-            _tooltipText.FontWeight = FontWeights.Medium;
+            _tooltipText.FontWeight = FontWeights.SemiBold;
             _tooltipPill.Child = _tooltipText;
-            _outerRoot.Children.Add(_tooltipPill);
+            _tooltipContainer.Children.Add(_tooltipPill);
+
+            _tooltipPointerHost = new Grid();
+            _tooltipPointerHost.Width = 14.0;
+            _tooltipPointerHost.Height = 7.0;
+            _tooltipPointerHost.HorizontalAlignment = HorizontalAlignment.Center;
+            _tooltipPointerHost.Margin = new Thickness(0, -1, 0, 0);
+            _tooltipPointerTransform = new TranslateTransform(0, 0);
+            _tooltipPointerHost.RenderTransform = _tooltipPointerTransform;
+
+            WpfPath pointerFill = new WpfPath
+            {
+                Data = _tooltipPointerFillGeom,
+                Fill = _tooltipPointerFillBrush,
+                SnapsToDevicePixels = false
+            };
+            WpfPath pointerStroke = new WpfPath
+            {
+                Data = _tooltipPointerStrokeGeom,
+                Stroke = _tooltipPointerStrokeBrush,
+                StrokeThickness = 1.0,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                SnapsToDevicePixels = false
+            };
+            _tooltipPointerHost.Children.Add(pointerFill);
+            _tooltipPointerHost.Children.Add(pointerStroke);
+            _tooltipContainer.Children.Add(_tooltipPointerHost);
+
+            _outerRoot.Children.Add(_tooltipContainer);
 
             Content = _outerRoot;
+        }
+
+        private void ApplyDockThemeVisuals()
+        {
+            if (_glassShelf != null)
+            {
+                _glassShelf.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            }
+            if (_glassShelfSheen != null)
+            {
+                _glassShelfSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            }
+            if (_tooltipPill != null)
+            {
+                _tooltipPill.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            }
+        }
+
+        private DockItemAnimState GetOrCreateAnimState(DockAppItem item)
+        {
+            DockItemAnimState state;
+            if (!_animStates.TryGetValue(item, out state))
+            {
+                state = new DockItemAnimState();
+                state.LastSeenBounceStart = item.BounceStartTime;
+                _animStates[item] = state;
+            }
+            return state;
         }
 
         public void RebuildDockVisuals()
         {
             if (_itemsPanel == null) return;
             _itemsPanel.Children.Clear();
+            _animStates.Clear();
+
+            double initialRowW = 0.0;
+            if (ShellController.Instance != null && ShellController.Instance.DockItems != null)
+            {
+                foreach (DockAppItem item in ShellController.Instance.DockItems)
+                {
+                    initialRowW += item.IsSeparator ? 15.0 : (BaseIconSize + ItemMarginX * 2.0);
+                }
+            }
+            double shelfW = Math.Max(200.0, initialRowW + 24.0);
+            double shelfH = BaseIconSize + 14;
+            if (_glassShelfShadow != null)
+            {
+                _glassShelfShadow.Height = shelfH;
+                _glassShelfShadow.Width = shelfW;
+            }
             if (_glassShelf != null)
             {
-                _glassShelf.Height = BaseIconSize + 14;
-                double initialRowW = 0.0;
-                if (ShellController.Instance != null && ShellController.Instance.DockItems != null)
-                {
-                    foreach (DockAppItem item in ShellController.Instance.DockItems)
-                    {
-                        initialRowW += item.IsSeparator ? 15.0 : (BaseIconSize + ItemMarginX * 2.0);
-                    }
-                }
-                _glassShelf.Width = Math.Max(200.0, initialRowW + 24.0);
+                _glassShelf.Height = shelfH;
+                _glassShelf.Width = shelfW;
             }
-            foreach (DockAppItem item in ShellController.Instance.DockItems)
+
+            if (ShellController.Instance != null && ShellController.Instance.DockItems != null)
             {
-                _itemsPanel.Children.Add(CreateDockItemElement(item));
+                foreach (DockAppItem item in ShellController.Instance.DockItems)
+                {
+                    _itemsPanel.Children.Add(CreateDockItemElement(item));
+                }
             }
             OnScanRunningWindows(null, EventArgs.Empty);
         }
@@ -465,7 +658,7 @@ namespace MacOSTahoe
                 sep.Height = Math.Max(28, BaseIconSize - 12);
                 sep.VerticalAlignment = VerticalAlignment.Bottom;
                 sep.Margin = new Thickness(7, 0, 7, 6);
-                sep.Background = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255));
+                sep.Background = _separatorBrush;
                 item.RootContainer = sep;
                 return sep;
             }
@@ -489,13 +682,7 @@ namespace MacOSTahoe
                 : ShellController.Instance.GetIcon(item.IconFile);
             img.Stretch = Stretch.Uniform;
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-            img.Effect = new DropShadowEffect
-            {
-                BlurRadius = 10,
-                ShadowDepth = 4,
-                Opacity = 0.42,
-                Color = Colors.Black
-            };
+            img.Effect = _iconShadowEffect;
 
             TransformGroup tg = new TransformGroup();
             ScaleTransform st = new ScaleTransform(1.0, 1.0);
@@ -513,18 +700,12 @@ namespace MacOSTahoe
             dot.Width = 4.5;
             dot.Height = 4.5;
             dot.CornerRadius = new CornerRadius(2.5);
-            dot.Background = Brushes.White;
+            dot.Background = _runningDotBrush;
             dot.HorizontalAlignment = HorizontalAlignment.Center;
             dot.VerticalAlignment = VerticalAlignment.Bottom;
             dot.Margin = new Thickness(0, 0, 0, -6);
             dot.Visibility = item.IsRunning ? Visibility.Visible : Visibility.Hidden;
-            dot.Effect = new DropShadowEffect
-            {
-                BlurRadius = 6,
-                ShadowDepth = 0,
-                Opacity = 0.9,
-                Color = Colors.White
-            };
+            dot.Effect = _dotGlowEffect;
             wrapper.Children.Add(dot);
 
             container.Child = wrapper;
@@ -535,22 +716,169 @@ namespace MacOSTahoe
             item.RunningDot = dot;
             item.CurrentSize = BaseIconSize;
             item.TargetSize = BaseIconSize;
+            GetOrCreateAnimState(item);
 
             container.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
-                ShellController.Instance.LaunchOrFocusDockItem(item);
+                if (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen)
+                {
+                    _dockContextMenuPopup.IsOpen = false;
+                }
+                DockItemAnimState anim = GetOrCreateAnimState(item);
+                anim.IsPressed = true;
+                anim.TargetPressScale = 0.90;
+                container.CaptureMouse();
+                EnsureRenderingActive();
+            };
+
+            container.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                DockItemAnimState anim = GetOrCreateAnimState(item);
+                bool wasPressed = anim.IsPressed;
+                anim.IsPressed = false;
+                anim.TargetPressScale = 1.0;
+                if (container.IsMouseCaptured) container.ReleaseMouseCapture();
+
+                if (wasPressed)
+                {
+                    Point p = e.GetPosition(container);
+                    double w = container.ActualWidth > 0 ? container.ActualWidth : BaseIconSize;
+                    double h = container.ActualHeight > 0 ? container.ActualHeight : BaseIconSize;
+                    if (p.X >= -18.0 && p.X <= w + 18.0 && p.Y >= -36.0 && p.Y <= h + 24.0)
+                    {
+                        bool wasAlreadyActive = item.IsRunning || item.IsAppsLauncher || item.IsWindowSwitcher ||
+                                                item.IsTrash || item.IsDesktopFolder;
+                        anim.LaunchFullBounce = !wasAlreadyActive;
+                        if (ShellController.Instance != null)
+                        {
+                            ShellController.Instance.LaunchOrFocusDockItem(item);
+                        }
+                        anim.LastSeenBounceStart = item.BounceStartTime;
+                        anim.PressVelocity += 1.4;
+                    }
+                }
+                EnsureRenderingActive();
+            };
+
+            container.LostMouseCapture += delegate
+            {
+                DockItemAnimState anim = GetOrCreateAnimState(item);
+                if (anim.IsPressed)
+                {
+                    anim.IsPressed = false;
+                    anim.TargetPressScale = 1.0;
+                    EnsureRenderingActive();
+                }
             };
 
             container.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
+                DockItemAnimState anim = GetOrCreateAnimState(item);
+                anim.IsPressed = false;
+                anim.TargetPressScale = 1.0;
+                if (container.IsMouseCaptured) container.ReleaseMouseCapture();
                 ShowDockContextMenu(item);
+                EnsureRenderingActive();
             };
 
             return container;
         }
 
+        private List<OpenWindowEntry> GetWindowsForDockItem(DockAppItem item)
+        {
+            List<OpenWindowEntry> matched = new List<OpenWindowEntry>();
+            if (item == null || item.IsSeparator || item.IsTrash || item.IsAppsLauncher || item.IsWindowSwitcher)
+            {
+                return matched;
+            }
+            if (ShellController.Instance == null) return matched;
+
+            List<OpenWindowEntry> allWins = ShellController.Instance.GetOpenApplicationWindows();
+            if (item.IsExplorer)
+            {
+                for (int i = 0; i < allWins.Count; i++)
+                {
+                    OpenWindowEntry w = allWins[i];
+                    if (string.Equals(w.AppTitle, "Проводник", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched.Add(w);
+                    }
+                    else if (w.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(w.Hwnd))
+                    {
+                        StringBuilder cls = new StringBuilder(64);
+                        NativeMethods.GetClassName(w.Hwnd, cls, cls.Capacity);
+                        string c = cls.ToString();
+                        if (c == "CabinetWClass" || c == "ExploreWClass")
+                        {
+                            matched.Add(w);
+                        }
+                    }
+                }
+                return matched;
+            }
+
+            HashSet<string> procSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (item.ProcessNames != null)
+            {
+                for (int i = 0; i < item.ProcessNames.Length; i++)
+                {
+                    if (!string.IsNullOrEmpty(item.ProcessNames[i]))
+                    {
+                        procSet.Add(item.ProcessNames[i]);
+                    }
+                }
+            }
+            if (procSet.Count == 0 && !string.IsNullOrEmpty(item.LaunchCommand) && !item.LaunchCommand.StartsWith("@", StringComparison.Ordinal))
+            {
+                try
+                {
+                    string baseName = IOPath.GetFileNameWithoutExtension(item.LaunchCommand);
+                    if (!string.IsNullOrEmpty(baseName)) procSet.Add(baseName);
+                }
+                catch { }
+            }
+
+            for (int i = 0; i < allWins.Count; i++)
+            {
+                OpenWindowEntry w = allWins[i];
+                bool isMatch = (item.ActiveHwnd != IntPtr.Zero && w.Hwnd == item.ActiveHwnd) ||
+                               (!string.IsNullOrEmpty(w.ProcessName) && procSet.Contains(w.ProcessName));
+                if (isMatch)
+                {
+                    matched.Add(w);
+                }
+            }
+            return matched;
+        }
+
+        private static string FormatCountNoun(long count, string one, string few, string many)
+        {
+            long abs = count < 0 ? -count : count;
+            long mod100 = abs % 100;
+            long mod10 = abs % 10;
+            string noun;
+            if (mod100 >= 11 && mod100 <= 14) noun = many;
+            else if (mod10 == 1) noun = one;
+            else if (mod10 >= 2 && mod10 <= 4) noun = few;
+            else noun = many;
+            return count.ToString(CultureInfo.InvariantCulture) + " " + noun;
+        }
+
+        private void ScheduleDelayedRescan(int delayMs)
+        {
+            DispatcherTimer t = new DispatcherTimer();
+            t.Interval = TimeSpan.FromMilliseconds(delayMs);
+            t.Tick += delegate
+            {
+                t.Stop();
+                OnScanRunningWindows(null, EventArgs.Empty);
+            };
+            t.Start();
+        }
+
         private void ShowDockContextMenu(DockAppItem item)
         {
+            if (item == null || item.IsSeparator) return;
             if (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen)
             {
                 _dockContextMenuPopup.IsOpen = false;
@@ -560,40 +888,159 @@ namespace MacOSTahoe
             popup.AllowsTransparency = true;
             popup.PlacementTarget = item.RootContainer;
             popup.Placement = PlacementMode.Top;
-            popup.VerticalOffset = -10;
+            popup.VerticalOffset = -12;
             popup.StaysOpen = false;
-            popup.PopupAnimation = PopupAnimation.Fade;
+            popup.PopupAnimation = PopupAnimation.None;
 
+            ScaleTransform menuScale = new ScaleTransform(1.0, 1.0);
             Border outer = new Border
             {
-                Margin = new Thickness(10),
-                Background = LiquidGlassTheme.CreateGlassBrush(234, 246),
+                Margin = new Thickness(14),
+                Background = LiquidGlassTheme.CreateGlassBrush(234, 248),
                 BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(5),
-                MinWidth = 220,
-                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black }
+                MinWidth = 236,
+                MaxWidth = 310,
+                Opacity = 0.0,
+                RenderTransformOrigin = new Point(0.5, 1.0),
+                RenderTransform = menuScale,
+                Effect = _menuShadowEffect
             };
 
-            StackPanel stack = new StackPanel();
-            stack.Children.Add(CreateDockMenuRow("▶  Открыть «" + item.Name + "»", delegate
+            Grid innerGrid = new Grid();
+            Border topSheen = new Border
             {
-                popup.IsOpen = false;
-                ShellController.Instance.LaunchOrFocusDockItem(item);
-            }));
+                Height = 22.0,
+                VerticalAlignment = VerticalAlignment.Top,
+                CornerRadius = new CornerRadius(13, 13, 0, 0),
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                IsHitTestVisible = false
+            };
+            innerGrid.Children.Add(topSheen);
 
-            if (!item.IsAppsLauncher && !item.IsWindowSwitcher && !item.IsTrash)
+            StackPanel stack = new StackPanel
             {
-                stack.Children.Add(CreateDockMenuRow("➕  Новое окно", delegate
+                Margin = new Thickness(5)
+            };
+
+            List<OpenWindowEntry> appWindows = GetWindowsForDockItem(item);
+            long trashCount = 0;
+            bool trashQueried = item.IsTrash && NativeMethods.GetTrashItemCount(out trashCount);
+
+            // Header section
+            string subtitle;
+            if (item.IsTrash)
+            {
+                subtitle = (trashQueried && trashCount > 0)
+                    ? FormatCountNoun(trashCount, "объект в корзине", "объекта в корзине", "объектов в корзине")
+                    : "Корзина пуста";
+            }
+            else if (item.IsAppsLauncher)
+            {
+                subtitle = "Лаунчер приложений";
+            }
+            else if (item.IsWindowSwitcher)
+            {
+                subtitle = "Обзор окон и рабочих столов";
+            }
+            else if (appWindows.Count > 0)
+            {
+                subtitle = FormatCountNoun(appWindows.Count, "открытое окно", "открытых окна", "открытых окон");
+            }
+            else
+            {
+                subtitle = "Не запущено";
+            }
+            stack.Children.Add(CreateDockMenuHeader(item.Name, subtitle));
+
+            // List open windows of this app
+            if (appWindows.Count > 0)
+            {
+                stack.Children.Add(CreateDockSeparator());
+                IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+                int winCap = Math.Min(appWindows.Count, 8);
+                for (int i = 0; i < winCap; i++)
+                {
+                    OpenWindowEntry winEntry = appWindows[i];
+                    bool isForeground = (winEntry.Hwnd == fgHwnd);
+                    string sfName = isForeground ? "check" : (winEntry.IsMinimized ? "minimize" : "windows");
+                    string title = string.IsNullOrEmpty(winEntry.WindowTitle) ? item.Name : winEntry.WindowTitle;
+                    stack.Children.Add(CreateDockMenuRow(sfName, title, false, delegate
+                    {
+                        popup.IsOpen = false;
+                        if (winEntry.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(winEntry.Hwnd))
+                        {
+                            if (ShellController.Instance != null)
+                            {
+                                ShellController.Instance.RevealWindowForActivation(winEntry.Hwnd);
+                            }
+                            NativeMethods.ForceForegroundWindow(winEntry.Hwnd);
+                            if (ShellController.Instance != null)
+                            {
+                                ShellController.Instance.NoteWindowActivated(winEntry.Pid, winEntry.Hwnd);
+                            }
+                        }
+                    }));
+                }
+            }
+
+            stack.Children.Add(CreateDockSeparator());
+
+            // Primary actions
+            if (item.IsTrash)
+            {
+                stack.Children.Add(CreateDockMenuRow("folder", "Открыть Корзину", false, delegate
+                {
+                    popup.IsOpen = false;
+                    if (ShellController.Instance != null) ShellController.Instance.LaunchOrFocusDockItem(item);
+                }));
+                string emptyLabel = (trashQueried && trashCount > 0)
+                    ? ("Очистить корзину (" + trashCount.ToString(CultureInfo.InvariantCulture) + ")")
+                    : "Очистить корзину";
+                stack.Children.Add(CreateDockMenuRow("trash", emptyLabel, true, delegate
+                {
+                    popup.IsOpen = false;
+                    NativeMethods.EmptyRecycleBinAsync();
+                }));
+            }
+            else if (item.IsAppsLauncher || item.IsWindowSwitcher)
+            {
+                string openIcon = item.IsAppsLauncher ? "apps" : "windows";
+                stack.Children.Add(CreateDockMenuRow(openIcon, "Открыть «" + item.Name + "»", false, delegate
+                {
+                    popup.IsOpen = false;
+                    if (ShellController.Instance != null) ShellController.Instance.LaunchOrFocusDockItem(item);
+                }));
+            }
+            else
+            {
+                if (appWindows.Count == 0 || item.IsDesktopFolder)
+                {
+                    string openIcon = item.IsDesktopFolder ? "folder" : "play";
+                    stack.Children.Add(CreateDockMenuRow(openIcon, "Открыть «" + item.Name + "»", false, delegate
+                    {
+                        popup.IsOpen = false;
+                        if (ShellController.Instance != null) ShellController.Instance.LaunchOrFocusDockItem(item);
+                    }));
+                }
+
+                stack.Children.Add(CreateDockMenuRow("windows", "Показать все окна", false, delegate
+                {
+                    popup.IsOpen = false;
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleAppExpose();
+                }));
+
+                stack.Children.Add(CreateDockMenuRow("plus", "Новое окно", false, delegate
                 {
                     popup.IsOpen = false;
                     ShellController.RunProcess(item.LaunchCommand, item.LaunchArgs);
+                    ScheduleDelayedRescan(550);
                 }));
 
                 if (!item.IsDesktopFolder && !item.IsExplorer)
                 {
-                    stack.Children.Add(CreateDockMenuRow("🛡  Запустить от имени администратора", delegate
+                    stack.Children.Add(CreateDockMenuRow("shield", "Запустить от имени администратора", false, delegate
                     {
                         popup.IsOpen = false;
                         ShellController.RunProcessEx(item.LaunchCommand, item.LaunchArgs, true);
@@ -602,7 +1049,7 @@ namespace MacOSTahoe
 
                 if (!string.IsNullOrEmpty(item.LaunchCommand) && item.LaunchCommand.IndexOf('\\') >= 0 && File.Exists(item.LaunchCommand))
                 {
-                    stack.Children.Add(CreateDockMenuRow("📂  Открыть расположение файла", delegate
+                    stack.Children.Add(CreateDockMenuRow("folder", "Открыть расположение файла", false, delegate
                     {
                         popup.IsOpen = false;
                         ShellController.OpenFileLocation(item.LaunchCommand);
@@ -610,20 +1057,11 @@ namespace MacOSTahoe
                 }
             }
 
-            if (item.IsTrash)
-            {
-                stack.Children.Add(CreateDockMenuRow("🗑  Очистить Корзину", delegate
-                {
-                    popup.IsOpen = false;
-                    NativeMethods.EmptyRecycleBinAsync();
-                }));
-            }
-
-            // Pin / Unpin / Move options
+            // Pin / Unpin / Reorder
             if (item.IsDynamic)
             {
                 stack.Children.Add(CreateDockSeparator());
-                stack.Children.Add(CreateDockMenuRow("📌  Закрепить в Dock", delegate
+                stack.Children.Add(CreateDockMenuRow("pin", "Закрепить в Dock", false, delegate
                 {
                     popup.IsOpen = false;
                     string exePath = item.LaunchCommand;
@@ -640,46 +1078,34 @@ namespace MacOSTahoe
                         }
                     }
                     catch { }
-                    ShellController.Instance.PinAppToDock(item.Name, exePath, "");
+                    if (ShellController.Instance != null)
+                    {
+                        ShellController.Instance.PinAppToDock(item.Name, exePath, "");
+                    }
                 }));
             }
             else if (item.IsPinned && !item.IsExplorer && !item.IsAppsLauncher && !item.IsTrash && !item.IsDesktopFolder)
             {
                 stack.Children.Add(CreateDockSeparator());
-                stack.Children.Add(CreateDockMenuRow("◀  Переместить влево", delegate
+                stack.Children.Add(CreateDockMenuRow("chevron-left", "Переместить влево", false, delegate
                 {
                     popup.IsOpen = false;
-                    ShellController.Instance.MovePinnedDockItem(item.Id, -1);
+                    if (ShellController.Instance != null) ShellController.Instance.MovePinnedDockItem(item.Id, -1);
                 }));
-                stack.Children.Add(CreateDockMenuRow("▶  Переместить вправо", delegate
+                stack.Children.Add(CreateDockMenuRow("chevron-right", "Переместить вправо", false, delegate
                 {
                     popup.IsOpen = false;
-                    ShellController.Instance.MovePinnedDockItem(item.Id, 1);
+                    if (ShellController.Instance != null) ShellController.Instance.MovePinnedDockItem(item.Id, 1);
                 }));
-                stack.Children.Add(CreateDockMenuRow("❌  Открепить из Dock", delegate
+                stack.Children.Add(CreateDockMenuRow("minus", "Убрать из Dock", false, delegate
                 {
                     popup.IsOpen = false;
-                    ShellController.Instance.UnpinAppFromDock(item.Id);
-                }));
-            }
-
-            if (item.ActiveHwnd != IntPtr.Zero)
-            {
-                stack.Children.Add(CreateDockSeparator());
-                stack.Children.Add(CreateDockMenuRow("🗕  Свернуть / Показать", delegate
-                {
-                    popup.IsOpen = false;
-                    ShellController.Instance.LaunchOrFocusDockItem(item);
-                }));
-                stack.Children.Add(CreateDockMenuRow("✕  Закрыть окно", delegate
-                {
-                    popup.IsOpen = false;
-                    IntPtr h = ShellController.Instance.ResolveDockItemWindow(item);
-                    if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    if (ShellController.Instance != null) ShellController.Instance.UnpinAppFromDock(item.Id);
                 }));
             }
 
-            if (!item.IsSeparator && !item.IsTrash && !item.IsAppsLauncher && !item.IsWindowSwitcher)
+            // Spaces assignment
+            if (!item.IsSeparator && !item.IsTrash && !item.IsAppsLauncher && !item.IsWindowSwitcher && ShellController.Instance != null)
             {
                 string spaceKey = item.Name;
                 if (item.ProcessNames != null && item.ProcessNames.Length > 0 && !string.IsNullOrEmpty(item.ProcessNames[0]))
@@ -697,19 +1123,27 @@ namespace MacOSTahoe
                 int curSpace = ShellController.Instance.Config.CurrentSpaceIndex;
                 int assignedSpace = ShellController.Instance.GetAppSpaceAssignment(spaceKey);
                 stack.Children.Add(CreateDockSeparator());
-                stack.Children.Add(CreateDockMenuRow("🖥  Назначить на: Рабочий стол " + (curSpace + 1).ToString(), delegate
-                {
-                    popup.IsOpen = false;
-                    ShellController.Instance.AssignAppToSpace(spaceKey, curSpace);
-                }));
-                stack.Children.Add(CreateDockMenuRow("🌐  Назначить на: Все рабочие столы", delegate
-                {
-                    popup.IsOpen = false;
-                    ShellController.Instance.AssignAppToSpace(spaceKey, -1);
-                }));
+                stack.Children.Add(CreateDockMenuRow(
+                    assignedSpace == curSpace ? "check" : "desktop",
+                    "Назначить на: Рабочий стол " + (curSpace + 1).ToString(CultureInfo.InvariantCulture),
+                    false,
+                    delegate
+                    {
+                        popup.IsOpen = false;
+                        ShellController.Instance.AssignAppToSpace(spaceKey, curSpace);
+                    }));
+                stack.Children.Add(CreateDockMenuRow(
+                    assignedSpace == -1 ? "check" : "spaces",
+                    "Назначить на: Все рабочие столы",
+                    false,
+                    delegate
+                    {
+                        popup.IsOpen = false;
+                        ShellController.Instance.AssignAppToSpace(spaceKey, -1);
+                    }));
                 if (assignedSpace != -2)
                 {
-                    stack.Children.Add(CreateDockMenuRow("⚪  Назначить на: Нет (по умолчанию)", delegate
+                    stack.Children.Add(CreateDockMenuRow("minus", "Назначить на: Нет (по умолчанию)", false, delegate
                     {
                         popup.IsOpen = false;
                         ShellController.Instance.ClearAppSpaceAssignment(spaceKey);
@@ -717,17 +1151,134 @@ namespace MacOSTahoe
                 }
             }
 
+            // Running app controls: Скрыть / Показать & Завершить
+            if (!item.IsTrash && !item.IsAppsLauncher && !item.IsWindowSwitcher &&
+                (appWindows.Count > 0 || item.ActiveHwnd != IntPtr.Zero))
+            {
+                bool anyVisible = false;
+                for (int i = 0; i < appWindows.Count; i++)
+                {
+                    if (!appWindows[i].IsMinimized)
+                    {
+                        anyVisible = true;
+                        break;
+                    }
+                }
+                if (appWindows.Count == 0 && item.ActiveHwnd != IntPtr.Zero && NativeMethods.IsWindow(item.ActiveHwnd))
+                {
+                    anyVisible = !NativeMethods.IsIconic(item.ActiveHwnd);
+                }
+
+                stack.Children.Add(CreateDockSeparator());
+                if (anyVisible || appWindows.Count == 0)
+                {
+                    stack.Children.Add(CreateDockMenuRow("eye", "Скрыть", false, delegate
+                    {
+                        popup.IsOpen = false;
+                        if (appWindows.Count > 0)
+                        {
+                            for (int i = 0; i < appWindows.Count; i++)
+                            {
+                                IntPtr hwnd = appWindows[i].Hwnd;
+                                if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
+                                {
+                                    NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOWMINIMIZED);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            IntPtr h = ShellController.Instance != null ? ShellController.Instance.ResolveDockItemWindow(item) : item.ActiveHwnd;
+                            if (h != IntPtr.Zero && NativeMethods.IsWindow(h))
+                            {
+                                NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINIMIZED);
+                            }
+                        }
+                        ScheduleDelayedRescan(250);
+                    }));
+                }
+                else
+                {
+                    stack.Children.Add(CreateDockMenuRow("eye", "Показать", false, delegate
+                    {
+                        popup.IsOpen = false;
+                        OpenWindowEntry first = appWindows[0];
+                        if (first.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(first.Hwnd))
+                        {
+                            if (ShellController.Instance != null) ShellController.Instance.RevealWindowForActivation(first.Hwnd);
+                            NativeMethods.ForceForegroundWindow(first.Hwnd);
+                            if (ShellController.Instance != null) ShellController.Instance.NoteWindowActivated(first.Pid, first.Hwnd);
+                        }
+                    }));
+                }
+
+                stack.Children.Add(CreateDockMenuRow("power", "Завершить", true, delegate
+                {
+                    popup.IsOpen = false;
+                    if (appWindows.Count > 0)
+                    {
+                        for (int i = 0; i < appWindows.Count; i++)
+                        {
+                            IntPtr hwnd = appWindows[i].Hwnd;
+                            if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
+                            {
+                                NativeMethods.PostMessage(hwnd, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        IntPtr h = ShellController.Instance != null ? ShellController.Instance.ResolveDockItemWindow(item) : item.ActiveHwnd;
+                        if (h != IntPtr.Zero && NativeMethods.IsWindow(h))
+                        {
+                            NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                        }
+                    }
+                    ScheduleDelayedRescan(350);
+                }));
+            }
+
             stack.Children.Add(CreateDockSeparator());
-            stack.Children.Add(CreateDockMenuRow("⚙  Настройки Dock и лаунчера...", delegate
+            stack.Children.Add(CreateDockMenuRow("settings", "Настройки Dock и лаунчера...", false, delegate
             {
                 popup.IsOpen = false;
-                ShellController.Instance.ShowLauncherSettings();
+                if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings();
             }));
 
-            outer.Child = stack;
+            innerGrid.Children.Add(stack);
+            outer.Child = innerGrid;
             popup.Child = outer;
             _dockContextMenuPopup = popup;
             popup.IsOpen = true;
+            AnimationHelper.SpringPopIn(outer, menuScale, 0.92, 180, null);
+        }
+
+        private FrameworkElement CreateDockMenuHeader(string title, string subtitle)
+        {
+            StackPanel sp = new StackPanel
+            {
+                Margin = new Thickness(10, 5, 10, 4)
+            };
+            sp.Children.Add(new TextBlock
+            {
+                Text = title ?? "",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            if (!string.IsNullOrEmpty(subtitle))
+            {
+                sp.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontSize = 11.0,
+                    Foreground = _menuMutedTextBrush,
+                    Margin = new Thickness(0, 1, 0, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
+            return sp;
         }
 
         private FrameworkElement CreateDockSeparator()
@@ -735,33 +1286,212 @@ namespace MacOSTahoe
             return new Border
             {
                 Height = 1,
-                Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+                Background = _menuSeparatorBrush,
                 Margin = new Thickness(8, 4, 8, 4)
             };
         }
 
-        private FrameworkElement CreateDockMenuRow(string text, Action onClick)
+        private FrameworkElement CreateDockMenuRow(string sfIconName, string text, bool isDestructive, Action onClick)
         {
             Border row = new Border
             {
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(10, 5, 10, 5),
-                Background = Brushes.Transparent
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 6, 10, 6),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand
             };
-            row.Child = new TextBlock
+
+            StackPanel content = new StackPanel
             {
-                Text = text,
-                FontSize = 13,
-                Foreground = Brushes.White
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
             };
-            row.MouseEnter += delegate { row.Background = LiquidGlassTheme.AccentBlueBrush; };
-            row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
-            row.MouseLeftButtonDown += delegate { if (onClick != null) onClick(); };
+
+            Brush defaultIconBrush = isDestructive ? _menuDangerIconBrush : _menuIconBrush;
+            UIElement iconElem = LiquidGlassTheme.CreateSfIcon(sfIconName, 14.0, defaultIconBrush);
+            FrameworkElement iconFe = iconElem as FrameworkElement;
+            if (iconFe != null)
+            {
+                iconFe.Margin = new Thickness(0, 0, 9, 0);
+                iconFe.VerticalAlignment = VerticalAlignment.Center;
+            }
+            content.Children.Add(iconElem);
+
+            TextBlock label = new TextBlock
+            {
+                Text = text ?? "",
+                FontSize = 12.8,
+                FontWeight = FontWeights.Medium,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 235.0
+            };
+            content.Children.Add(label);
+
+            row.Child = content;
+            row.MouseEnter += delegate
+            {
+                row.Background = isDestructive ? _menuDangerHoverBrush : LiquidGlassTheme.AccentBlueBrush;
+            };
+            row.MouseLeave += delegate
+            {
+                row.Background = Brushes.Transparent;
+            };
+            row.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (onClick != null) onClick();
+            };
             return row;
+        }
+
+        private static bool EvaluateBounce(double elapsed, bool fullBounce, out double offsetY, out double squashX, out double squashY)
+        {
+            if (elapsed < 0.0)
+            {
+                offsetY = 0.0;
+                squashX = 1.0;
+                squashY = 1.0;
+                return false;
+            }
+
+            if (fullBounce)
+            {
+                if (elapsed >= 1.15)
+                {
+                    offsetY = 0.0;
+                    squashX = 1.0;
+                    squashY = 1.0;
+                    return false;
+                }
+                if (elapsed < 0.06)
+                {
+                    double u = elapsed / 0.06;
+                    double s = Math.Sin(Math.PI * u);
+                    offsetY = 0.0;
+                    squashX = 1.0 + 0.09 * s;
+                    squashY = 1.0 - 0.10 * s;
+                }
+                else if (elapsed < 0.50)
+                {
+                    double u = (elapsed - 0.06) / 0.44;
+                    offsetY = 26.0 * 4.0 * u * (1.0 - u);
+                    double velFactor = Math.Abs(1.0 - 2.0 * u);
+                    squashX = 1.0 - 0.045 * velFactor;
+                    squashY = 1.0 + 0.055 * velFactor;
+                }
+                else if (elapsed < 0.60)
+                {
+                    double u = (elapsed - 0.50) / 0.10;
+                    double s = Math.Sin(Math.PI * u);
+                    offsetY = 0.0;
+                    squashX = 1.0 + 0.095 * s;
+                    squashY = 1.0 - 0.105 * s;
+                }
+                else if (elapsed < 0.94)
+                {
+                    double u = (elapsed - 0.60) / 0.34;
+                    offsetY = 11.0 * 4.0 * u * (1.0 - u);
+                    double velFactor = Math.Abs(1.0 - 2.0 * u);
+                    squashX = 1.0 - 0.025 * velFactor;
+                    squashY = 1.0 + 0.030 * velFactor;
+                }
+                else if (elapsed < 1.04)
+                {
+                    double u = (elapsed - 0.94) / 0.10;
+                    double s = Math.Sin(Math.PI * u);
+                    offsetY = 0.0;
+                    squashX = 1.0 + 0.040 * s;
+                    squashY = 1.0 - 0.045 * s;
+                }
+                else
+                {
+                    offsetY = 0.0;
+                    squashX = 1.0;
+                    squashY = 1.0;
+                }
+                return true;
+            }
+            else
+            {
+                if (elapsed >= 0.68)
+                {
+                    offsetY = 0.0;
+                    squashX = 1.0;
+                    squashY = 1.0;
+                    return false;
+                }
+                if (elapsed < 0.05)
+                {
+                    double u = elapsed / 0.05;
+                    double s = Math.Sin(Math.PI * u);
+                    offsetY = 0.0;
+                    squashX = 1.0 + 0.06 * s;
+                    squashY = 1.0 - 0.07 * s;
+                }
+                else if (elapsed < 0.43)
+                {
+                    double u = (elapsed - 0.05) / 0.38;
+                    offsetY = 14.0 * 4.0 * u * (1.0 - u);
+                    double velFactor = Math.Abs(1.0 - 2.0 * u);
+                    squashX = 1.0 - 0.030 * velFactor;
+                    squashY = 1.0 + 0.035 * velFactor;
+                }
+                else if (elapsed < 0.52)
+                {
+                    double u = (elapsed - 0.43) / 0.09;
+                    double s = Math.Sin(Math.PI * u);
+                    offsetY = 0.0;
+                    squashX = 1.0 + 0.050 * s;
+                    squashY = 1.0 - 0.055 * s;
+                }
+                else
+                {
+                    offsetY = 0.0;
+                    squashX = 1.0;
+                    squashY = 1.0;
+                }
+                return true;
+            }
+        }
+
+        private static void StepPressSpring(DockItemAnimState anim, double dt)
+        {
+            double stiffness = anim.IsPressed ? 540.0 : 380.0;
+            double damping = anim.IsPressed ? 38.0 : 22.0;
+
+            double remaining = Math.Min(dt, 0.05);
+            while (remaining > 0.0)
+            {
+                double h = remaining > 0.008 ? 0.008 : remaining;
+                double disp = anim.PressScale - anim.TargetPressScale;
+                double accel = (-stiffness * disp) - (damping * anim.PressVelocity);
+                anim.PressVelocity += accel * h;
+                anim.PressScale += anim.PressVelocity * h;
+                remaining -= h;
+            }
+
+            if (anim.PressScale < 0.80) anim.PressScale = 0.80;
+            else if (anim.PressScale > 1.12) anim.PressScale = 1.12;
+
+            if (!anim.IsPressed &&
+                Math.Abs(anim.PressScale - 1.0) < 0.002 &&
+                Math.Abs(anim.PressVelocity) < 0.015)
+            {
+                anim.PressScale = 1.0;
+                anim.PressVelocity = 0.0;
+            }
         }
 
         private void OnRenderFrame(object sender, EventArgs e)
         {
+            if (ShellController.Instance == null || ShellController.Instance.DockItems == null)
+            {
+                StopRendering();
+                return;
+            }
+
             double now = ElapsedSeconds;
             double dt = now - _lastFrameTime;
             if (dt <= 0.0 || dt > 0.1) dt = 0.016;
@@ -840,9 +1570,11 @@ namespace MacOSTahoe
             DockAppItem hoveredClosest = null;
             double closestDist = 9999.0;
 
-            double totalShelfWidth = 22.0;
-            double sizeLerp = 1.0 - Math.Exp(-25.0 * dt);
+            double zoomRadius = Math.Max(130.0, baseSize * 2.65);
+            double totalShelfWidth = 24.0;
+            double sizeLerp = 1.0 - Math.Exp(-24.0 * dt);
             double curBaseX = rowStartLeft;
+            bool anyBounceActive = false;
 
             for (int i = 0; i < items.Count; i++)
             {
@@ -854,21 +1586,27 @@ namespace MacOSTahoe
                     continue;
                 }
 
+                DockItemAnimState anim = GetOrCreateAnimState(item);
+                if (item.BounceStartTime != anim.LastSeenBounceStart)
+                {
+                    anim.LastSeenBounceStart = item.BounceStartTime;
+                }
+
                 double slotWidth = baseSize + ItemMarginX * 2.0;
                 double baseCenterX = curBaseX + (slotWidth / 2.0);
                 curBaseX += slotWidth;
 
                 double dx = Math.Abs(cursorScreenX - baseCenterX);
 
-                if (dockActiveHover && dx < 130.0)
+                if (dockActiveHover && dx < zoomRadius)
                 {
-                    double norm = dx / 130.0;
+                    double norm = dx / zoomRadius;
                     double wave = (1.0 + Math.Cos(Math.PI * norm)) * 0.5;
                     wave = wave * wave;
                     item.TargetSize = baseSize + maxZoom * wave;
-                    item.TargetLift = 9.0 * wave;
+                    item.TargetLift = 10.0 * wave;
 
-                    if (dx < closestDist && dx < 32.0)
+                    if (dx < closestDist && dx < Math.Max(32.0, slotWidth * 0.55))
                     {
                         closestDist = dx;
                         hoveredClosest = item;
@@ -880,15 +1618,30 @@ namespace MacOSTahoe
                     item.TargetLift = 0.0;
                 }
 
-                double bounceOffset = 0.0;
+                double bounceOffset;
+                double squashX;
+                double squashY;
                 double bounceElapsed = now - item.BounceStartTime;
-                if (bounceElapsed >= 0.0 && bounceElapsed < 1.2)
+                if (EvaluateBounce(bounceElapsed, anim.LaunchFullBounce, out bounceOffset, out squashX, out squashY))
                 {
-                    bounceOffset = Math.Abs(Math.Sin(bounceElapsed * Math.PI * 2.4)) * Math.Exp(-bounceElapsed * 1.8) * 24.0;
+                    anyBounceActive = true;
                 }
 
+                StepPressSpring(anim, dt);
+
                 item.CurrentSize += (item.TargetSize - item.CurrentSize) * sizeLerp;
-                item.CurrentLift += ((item.TargetLift + bounceOffset) - item.CurrentLift) * sizeLerp;
+                if (!dockActiveHover && Math.Abs(item.CurrentSize - baseSize) < 0.08)
+                {
+                    item.CurrentSize = baseSize;
+                }
+
+                anim.HoverLift += (item.TargetLift - anim.HoverLift) * sizeLerp;
+                if (!dockActiveHover && Math.Abs(anim.HoverLift) < 0.08)
+                {
+                    anim.HoverLift = 0.0;
+                }
+
+                item.CurrentLift = anim.HoverLift + bounceOffset;
 
                 if (item.IconWrapper != null)
                 {
@@ -897,8 +1650,8 @@ namespace MacOSTahoe
                 }
                 if (item.IconScaleTransform != null)
                 {
-                    item.IconScaleTransform.ScaleX = 1.0;
-                    item.IconScaleTransform.ScaleY = 1.0;
+                    item.IconScaleTransform.ScaleX = anim.PressScale * squashX;
+                    item.IconScaleTransform.ScaleY = anim.PressScale * squashY;
                 }
                 if (item.IconTranslateTransform != null)
                 {
@@ -909,49 +1662,123 @@ namespace MacOSTahoe
             }
 
             double shelfW = Math.Max(200.0, totalShelfWidth);
-            if (double.IsNaN(_glassShelf.Width) || Math.Abs(_glassShelf.Width - shelfW) > 0.5)
+            double shelfH = baseSize + 14;
+            if (double.IsNaN(_glassShelf.Width) || Math.Abs(_glassShelf.Width - shelfW) > 0.35)
             {
                 _glassShelf.Width = shelfW;
+                if (_glassShelfShadow != null) _glassShelfShadow.Width = shelfW;
             }
-            if (_glassShelf.Height != baseSize + 14)
+            if (_glassShelf.Height != shelfH)
             {
-                _glassShelf.Height = baseSize + 14;
+                _glassShelf.Height = shelfH;
+                if (_glassShelfShadow != null) _glassShelfShadow.Height = shelfH;
             }
 
-            if (hoveredClosest != null && dockActiveHover && !popupOpen)
+            // Smoothly gliding & fading tooltip bubble with downward pointer
+            if (hoveredClosest != null && hoveredClosest.RootContainer != null && dockActiveHover && !popupOpen)
             {
-                _tooltipText.Text = hoveredClosest.Name;
-                if (_tooltipPill.Visibility != Visibility.Visible) _tooltipPill.Visibility = Visibility.Visible;
-                if (_tooltipPill.ActualWidth <= 0)
+                string tipTitle = hoveredClosest.Name ?? "";
+                if (!string.Equals(_lastTooltipText, tipTitle, StringComparison.Ordinal))
                 {
-                    _tooltipPill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    _lastTooltipText = tipTitle;
+                    _tooltipText.Text = tipTitle;
+                    _tooltipContainer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 }
-                double tipW = _tooltipPill.ActualWidth > 0 ? _tooltipPill.ActualWidth : _tooltipPill.DesiredSize.Width;
-                Point centerPt = hoveredClosest.RootContainer.TranslatePoint(
-                    new Point(hoveredClosest.RootContainer.ActualWidth / 2.0, 0), _outerRoot);
-                double pillLeft = centerPt.X - (tipW / 2.0);
-                double maxLeft = Math.Max(8.0, ActualWidth - tipW - 8.0);
-                if (pillLeft < 8.0) pillLeft = 8.0;
-                else if (pillLeft > maxLeft) pillLeft = maxLeft;
-                double pillBottom = 18.0 + hoveredClosest.CurrentSize + hoveredClosest.CurrentLift;
-                _tooltipPill.Margin = new Thickness(pillLeft, 0, 0, pillBottom);
+                else if (_tooltipContainer.DesiredSize.Width <= 0)
+                {
+                    _tooltipContainer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                }
+
+                if (_tooltipContainer.Visibility != Visibility.Visible)
+                {
+                    _tooltipContainer.Visibility = Visibility.Visible;
+                }
+
+                double tipW = _tooltipContainer.DesiredSize.Width > 0 ? _tooltipContainer.DesiredSize.Width : _tooltipContainer.ActualWidth;
+                double iconW = hoveredClosest.RootContainer.ActualWidth > 0 ? hoveredClosest.RootContainer.ActualWidth : hoveredClosest.CurrentSize;
+                Point centerPt = hoveredClosest.RootContainer.TranslatePoint(new Point(iconW / 2.0, 0), _outerRoot);
+
+                double desiredLeft = centerPt.X - (tipW / 2.0);
+                double winW = ActualWidth > 0 ? ActualWidth : Width;
+                double maxLeft = Math.Max(8.0, winW - tipW - 8.0);
+                double clampedLeft = desiredLeft;
+                if (clampedLeft < 8.0) clampedLeft = 8.0;
+                else if (clampedLeft > maxLeft) clampedLeft = maxLeft;
+
+                double pillBottom = 14.0 + hoveredClosest.CurrentSize + hoveredClosest.CurrentLift + 6.0;
+                double targetY = -pillBottom;
+
+                if (!_tooltipHasPos || _tooltipOpacity < 0.02)
+                {
+                    _tooltipCurrentX = clampedLeft;
+                    _tooltipCurrentY = targetY + 5.0;
+                    _tooltipHasPos = true;
+                }
+                else
+                {
+                    double tipLerp = 1.0 - Math.Exp(-24.0 * dt);
+                    _tooltipCurrentX += (clampedLeft - _tooltipCurrentX) * tipLerp;
+                    _tooltipCurrentY += (targetY - _tooltipCurrentY) * tipLerp;
+                }
+
+                double fadeInLerp = 1.0 - Math.Exp(-24.0 * dt);
+                _tooltipOpacity += (1.0 - _tooltipOpacity) * fadeInLerp;
+                if (_tooltipOpacity > 0.995) _tooltipOpacity = 1.0;
+
+                _tooltipContainer.Opacity = _tooltipOpacity;
+                _tooltipTransform.X = _tooltipCurrentX;
+                _tooltipTransform.Y = _tooltipCurrentY;
+
+                // Keep pointer aimed at the hovered icon even if bubble is near edge
+                double pointerShift = centerPt.X - (_tooltipCurrentX + tipW / 2.0);
+                double maxPointerShift = Math.Max(0.0, (tipW / 2.0) - 14.0);
+                if (pointerShift < -maxPointerShift) pointerShift = -maxPointerShift;
+                else if (pointerShift > maxPointerShift) pointerShift = maxPointerShift;
+                _tooltipPointerTransform.X = pointerShift;
             }
-            else
+            else if (_tooltipOpacity > 0.0)
             {
-                if (_tooltipPill.Visibility != Visibility.Hidden)
-                    _tooltipPill.Visibility = Visibility.Hidden;
+                double fadeOutLerp = 1.0 - Math.Exp(-20.0 * dt);
+                _tooltipOpacity += (0.0 - _tooltipOpacity) * fadeOutLerp;
+                _tooltipCurrentY += 4.0 * fadeOutLerp;
+                _tooltipTransform.Y = _tooltipCurrentY;
+
+                if (_tooltipOpacity <= 0.01)
+                {
+                    _tooltipOpacity = 0.0;
+                    _tooltipHasPos = false;
+                    _tooltipContainer.Opacity = 0.0;
+                    if (_tooltipContainer.Visibility != Visibility.Hidden)
+                    {
+                        _tooltipContainer.Visibility = Visibility.Hidden;
+                    }
+                }
+                else
+                {
+                    _tooltipContainer.Opacity = _tooltipOpacity;
+                }
             }
 
-            // Idle check: if mouse is outside dock and icons settled, STOP rendering loop to save 100% idle CPU
+            // Idle check: if mouse is outside dock and all springs/bounces/tooltips settled, STOP rendering loop for 0% idle CPU
             bool anyActive = dockActiveHover || _dockRevealedByMouse || (Math.Abs(_currentSlideY - _targetSlideY) > 0.4);
-            bool anyItemMoving = false;
-            for (int i = 0; i < items.Count; i++)
+            bool anyItemMoving = anyBounceActive || (_tooltipOpacity > 0.01);
+            if (!anyItemMoving)
             {
-                DockAppItem it = items[i];
-                if (Math.Abs(it.CurrentSize - baseSize) > 0.2 || Math.Abs(it.CurrentLift) > 0.2 || (now - it.BounceStartTime < 1.3))
+                for (int i = 0; i < items.Count; i++)
                 {
-                    anyItemMoving = true;
-                    break;
+                    DockAppItem it = items[i];
+                    if (it.IsSeparator) continue;
+                    DockItemAnimState anim = GetOrCreateAnimState(it);
+                    if (Math.Abs(it.CurrentSize - baseSize) > 0.15 ||
+                        Math.Abs(it.CurrentLift) > 0.15 ||
+                        Math.Abs(anim.HoverLift) > 0.10 ||
+                        anim.IsPressed ||
+                        Math.Abs(anim.PressScale - 1.0) > 0.002 ||
+                        Math.Abs(anim.PressVelocity) > 0.015)
+                    {
+                        anyItemMoving = true;
+                        break;
+                    }
                 }
             }
 
@@ -963,27 +1790,41 @@ namespace MacOSTahoe
                 if (double.IsNaN(_glassShelf.Width) || Math.Abs(_glassShelf.Width - idleShelfW) > 0.5)
                 {
                     _glassShelf.Width = idleShelfW;
+                    if (_glassShelfShadow != null) _glassShelfShadow.Width = idleShelfW;
                 }
                 for (int i = 0; i < items.Count; i++)
                 {
-                    items[i].CurrentSize = baseSize;
-                    items[i].CurrentLift = 0.0;
-                    if (items[i].IconWrapper != null && !items[i].IsSeparator)
+                    DockAppItem it = items[i];
+                    it.CurrentSize = baseSize;
+                    it.CurrentLift = 0.0;
+                    if (it.IsSeparator) continue;
+
+                    DockItemAnimState anim = GetOrCreateAnimState(it);
+                    anim.HoverLift = 0.0;
+                    anim.PressScale = 1.0;
+                    anim.TargetPressScale = 1.0;
+                    anim.PressVelocity = 0.0;
+                    anim.IsPressed = false;
+
+                    if (it.IconWrapper != null)
                     {
-                        items[i].IconWrapper.Width = baseSize;
-                        items[i].IconWrapper.Height = baseSize;
+                        it.IconWrapper.Width = baseSize;
+                        it.IconWrapper.Height = baseSize;
                     }
-                    if (items[i].IconScaleTransform != null)
+                    if (it.IconScaleTransform != null)
                     {
-                        items[i].IconScaleTransform.ScaleX = 1.0;
-                        items[i].IconScaleTransform.ScaleY = 1.0;
+                        it.IconScaleTransform.ScaleX = 1.0;
+                        it.IconScaleTransform.ScaleY = 1.0;
                     }
-                    if (items[i].IconTranslateTransform != null)
+                    if (it.IconTranslateTransform != null)
                     {
-                        items[i].IconTranslateTransform.Y = 0.0;
+                        it.IconTranslateTransform.Y = 0.0;
                     }
                 }
-                if (_tooltipPill.Visibility != Visibility.Hidden) _tooltipPill.Visibility = Visibility.Hidden;
+                _tooltipOpacity = 0.0;
+                _tooltipHasPos = false;
+                _tooltipContainer.Opacity = 0.0;
+                if (_tooltipContainer.Visibility != Visibility.Hidden) _tooltipContainer.Visibility = Visibility.Hidden;
                 StopRendering();
             }
         }
@@ -992,6 +1833,21 @@ namespace MacOSTahoe
         {
             try
             {
+                if (ShellController.Instance == null) return;
+
+                bool darkNow = LiquidGlassTheme.IsDarkMode;
+                if (darkNow != _lastDarkMode)
+                {
+                    _lastDarkMode = darkNow;
+                    ApplyDockThemeVisuals();
+                }
+
+                _scanCount++;
+                if (_scanCount == 1 || (_scanCount % 2) == 0)
+                {
+                    ShellController.Instance.RefreshTrashIcon();
+                }
+
                 double now = ElapsedSeconds;
                 Dictionary<string, IntPtr> procWindows = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, uint> procPids = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
@@ -1101,14 +1957,6 @@ namespace MacOSTahoe
                     return true;
                 }, IntPtr.Zero);
 
-                NativeMethods.SHQUERYRBINFO rbInfo = new NativeMethods.SHQUERYRBINFO();
-                rbInfo.cbSize = Marshal.SizeOf(rbInfo);
-                bool trashHasItems = false;
-                if (NativeMethods.SHQueryRecycleBin(null, ref rbInfo) == 0 && rbInfo.i64NumItems > 0)
-                {
-                    trashHasItems = true;
-                }
-
                 HashSet<string> claimedProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 List<DockAppItem> items = ShellController.Instance.DockItems;
 
@@ -1118,12 +1966,13 @@ namespace MacOSTahoe
                     if (item.IsSeparator || item.IsDynamic) continue;
                     if (item.IsTrash)
                     {
-                        string targetTrashIcon = trashHasItems ? "trash-full.png" : "trash.png";
-                        if (item.IconFile != targetTrashIcon)
+                        if (item.IconImage != null && !string.IsNullOrEmpty(item.IconFile))
                         {
-                            item.IconFile = targetTrashIcon;
-                            if (item.IconImage != null)
-                                item.IconImage.Source = ShellController.Instance.GetIcon(targetTrashIcon);
+                            BitmapImage expected = ShellController.Instance.GetIcon(item.IconFile);
+                            if (expected != null && !object.ReferenceEquals(item.IconImage.Source, expected))
+                            {
+                                item.IconImage.Source = expected;
+                            }
                         }
                         continue;
                     }
@@ -1171,6 +2020,7 @@ namespace MacOSTahoe
                     }
                     else
                     {
+                        _animStates.Remove(dyn);
                         _itemsPanel.Children.Remove(dyn.RootContainer);
                         items.RemoveAt(i);
                     }

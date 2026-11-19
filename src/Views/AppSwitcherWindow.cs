@@ -21,16 +21,46 @@ namespace MacOSTahoe
 {
     public class AppSwitcherWindow : Window
     {
+        private const double CapsuleRadius = 24.0;
+
+        private static readonly Brush _selectionPillDarkBg = CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            new GradientStop(Color.FromArgb(64, 255, 255, 255), 0.0),
+            new GradientStop(Color.FromArgb(36, 235, 244, 255), 1.0));
+        private static readonly Brush _selectionPillDarkBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)));
+
+        private static readonly Brush _selectionPillLightBg = CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            new GradientStop(Color.FromArgb(36, 18, 26, 44), 0.0),
+            new GradientStop(Color.FromArgb(20, 18, 26, 44), 1.0));
+        private static readonly Brush _selectionPillLightBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(92, 10, 132, 255)));
+
+        private static readonly Brush _hintsBgDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)));
+        private static readonly Brush _hintsBgLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(22, 18, 26, 44)));
+
+        private static readonly Brush _badgeRimBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(165, 255, 255, 255)));
+        private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(36.0, 10.0, 0.46);
+        private static readonly DropShadowEffect _iconShadow = LiquidGlassTheme.CreateSoftShadow(10.0, 3.0, 0.34);
+        private static readonly DropShadowEffect _badgeShadow = LiquidGlassTheme.CreateSoftShadow(6.0, 2.0, 0.36);
+
         private StackPanel _iconsStack;
         private TextBlock _appNameText;
         private Border _glassCard;
+        private Grid _capsuleInner;
+        private Border _sheenOverlay;
+        private Border _hintsBar;
+        private TextBlock _hintsText;
         private ScaleTransform _scaleTransform;
+
         private bool _isClosing = false;
         private bool _windowMode = false;
         private bool _holdAltToCommit = false;
         private DispatcherTimer _altReleaseWatchdog;
         private List<OpenWindowEntry> _apps = new List<OpenWindowEntry>();
+        private List<int> _windowCounts = new List<int>();
         private List<Border> _itemCards = new List<Border>();
+        private List<Border> _selectionPills = new List<Border>();
+        private List<ScaleTransform> _iconScales = new List<ScaleTransform>();
         private int _selectedIndex = 0;
         private int _hideToken = 0;
         private DateTime _shownAt = DateTime.MinValue;
@@ -45,6 +75,28 @@ namespace MacOSTahoe
         /// to swallow the matching Tab key-up so the target app never sees a stray Tab.</summary>
         private static volatile int _lastClosedTick = 0;
         private static volatile bool _hasClosedOnce = false;
+
+        private static Brush FreezeBrush(Brush b)
+        {
+            if (b != null && b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static LinearGradientBrush CreateFrozenLinearBrush(Point start, Point end, params GradientStop[] stops)
+        {
+            LinearGradientBrush b = new LinearGradientBrush();
+            b.StartPoint = start;
+            b.EndPoint = end;
+            if (stops != null)
+            {
+                for (int i = 0; i < stops.Length; i++)
+                {
+                    b.GradientStops.Add(stops[i]);
+                }
+            }
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
 
         public static bool UsedWithin(int milliseconds)
         {
@@ -114,47 +166,49 @@ namespace MacOSTahoe
 
         private void BuildUI()
         {
+            _scaleTransform = new ScaleTransform(1.0, 1.0);
+
             _glassCard = new Border
             {
-                CornerRadius = new CornerRadius(22),
-                Background = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(0, 1),
-                    GradientStops = new GradientStopCollection
-                    {
-                        new GradientStop(Color.FromArgb(175, 42, 45, 58), 0.0),
-                        new GradientStop(Color.FromArgb(195, 24, 26, 36), 1.0)
-                    }
-                },
-                BorderBrush = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(0, 1),
-                    GradientStops = new GradientStopCollection
-                    {
-                        new GradientStop(Color.FromArgb(140, 255, 255, 255), 0.0),
-                        new GradientStop(Color.FromArgb(40, 255, 255, 255), 1.0)
-                    }
-                },
+                CornerRadius = new CornerRadius(CapsuleRadius),
+                Background = LiquidGlassTheme.CreateCardGlassBrush(true),
+                BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(16, 14, 16, 12),
                 Margin = new Thickness(36), // Margin prevents drop shadow clipping
                 HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = _scaleTransform,
+                Effect = _cardShadow
             };
-            _glassCard.Effect = new DropShadowEffect
+
+            _capsuleInner = new Grid();
+            _capsuleInner.SizeChanged += delegate
             {
-                BlurRadius = 36,
-                ShadowDepth = 8,
-                Opacity = 0.38,
-                Color = Colors.Black
+                double w = _capsuleInner.ActualWidth;
+                double h = _capsuleInner.ActualHeight;
+                if (w > 0.0 && h > 0.0)
+                {
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), CapsuleRadius - 1.0, CapsuleRadius - 1.0);
+                    if (clip.CanFreeze) clip.Freeze();
+                    _capsuleInner.Clip = clip;
+                }
             };
+
+            _sheenOverlay = new Border
+            {
+                Height = 32.0,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = LiquidGlassTheme.CreateTopSheenBrush(),
+                IsHitTestVisible = false
+            };
+            _capsuleInner.Children.Add(_sheenOverlay);
 
             StackPanel root = new StackPanel
             {
                 Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(18, 16, 18, 13)
             };
 
             ScrollViewer sv = new ScrollViewer
@@ -176,27 +230,81 @@ namespace MacOSTahoe
             _appNameText = new TextBlock
             {
                 Text = "",
-                FontSize = 13.0,
+                FontSize = 13.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(245, 245, 247)),
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 8, 0, 0),
-                TextAlignment = TextAlignment.Center
-            };
-            _appNameText.Effect = new DropShadowEffect
-            {
-                BlurRadius = 4,
-                ShadowDepth = 1,
-                Opacity = 0.6,
-                Color = Colors.Black
+                Margin = new Thickness(0, 9, 0, 0),
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = Math.Max(300, SystemParameters.PrimaryScreenWidth - 180)
             };
             root.Children.Add(_appNameText);
 
-            _scaleTransform = new ScaleTransform(1.0, 1.0);
-            _glassCard.RenderTransform = _scaleTransform;
-            _glassCard.RenderTransformOrigin = new Point(0.5, 0.5);
-            _glassCard.Child = root;
+            _hintsBar = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 4, 12, 4),
+                Margin = new Thickness(0, 8, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                IsHitTestVisible = false
+            };
+
+            _hintsText = new TextBlock
+            {
+                Text = "Tab / → вперед · ← назад · Q закрыть · H скрыть · Enter открыть · Esc отмена",
+                FontSize = 11.0,
+                FontWeight = FontWeights.Medium,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = Math.Max(300, SystemParameters.PrimaryScreenWidth - 160)
+            };
+            _hintsBar.Child = _hintsText;
+            root.Children.Add(_hintsBar);
+
+            _capsuleInner.Children.Add(root);
+            _glassCard.Child = _capsuleInner;
             Content = _glassCard;
+
+            ApplyThemeVisuals();
+        }
+
+        private void ApplyThemeVisuals()
+        {
+            bool dark = LiquidGlassTheme.IsDarkMode;
+            if (_glassCard != null)
+            {
+                _glassCard.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
+                _glassCard.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            }
+            if (_sheenOverlay != null)
+            {
+                _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            }
+            if (_appNameText != null)
+            {
+                _appNameText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            }
+            if (_hintsBar != null)
+            {
+                _hintsBar.Background = dark ? _hintsBgDark : _hintsBgLight;
+                _hintsBar.BorderBrush = LiquidGlassTheme.DividerBrush;
+            }
+            if (_hintsText != null)
+            {
+                _hintsText.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            }
+
+            Brush pillBg = dark ? _selectionPillDarkBg : _selectionPillLightBg;
+            Brush pillBorder = dark ? _selectionPillDarkBorder : _selectionPillLightBorder;
+            for (int i = 0; i < _selectionPills.Count; i++)
+            {
+                _selectionPills[i].Background = pillBg;
+                _selectionPills[i].BorderBrush = pillBorder;
+            }
         }
 
         private static bool IsAnyAltDown()
@@ -266,6 +374,16 @@ namespace MacOSTahoe
                     return;
                 }
 
+                List<OpenWindowEntry> allWins = ShellController.Instance.GetOpenApplicationWindows();
+                Dictionary<string, int> titleCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < allWins.Count; i++)
+                {
+                    string key = allWins[i].AppTitle ?? "";
+                    int cnt;
+                    if (titleCounts.TryGetValue(key, out cnt)) titleCounts[key] = cnt + 1;
+                    else titleCounts[key] = 1;
+                }
+
                 // Order by MRU recency FIRST so deduplicating by AppTitle keeps the most
                 // recently used process instance when multiple processes share a name.
                 raw = OrderByRecency(raw);
@@ -282,42 +400,56 @@ namespace MacOSTahoe
                     }
                 }
 
+                _windowCounts.Clear();
                 if (unique.Count <= 1)
                 {
-                    List<OpenWindowEntry> allWins = ShellController.Instance.GetOpenApplicationWindows();
                     if (allWins.Count >= 2)
                     {
                         _apps = allWins;
                         _windowMode = true;
+                        for (int i = 0; i < _apps.Count; i++) _windowCounts.Add(1);
                     }
                     else
                     {
                         _apps = unique;
                         _windowMode = false;
+                        for (int i = 0; i < _apps.Count; i++)
+                        {
+                            int c;
+                            _windowCounts.Add(titleCounts.TryGetValue(_apps[i].AppTitle ?? "", out c) ? c : 1);
+                        }
                     }
                 }
                 else
                 {
                     _apps = unique;
                     _windowMode = false;
+                    for (int i = 0; i < _apps.Count; i++)
+                    {
+                        int c;
+                        _windowCounts.Add(titleCounts.TryGetValue(_apps[i].AppTitle ?? "", out c) ? c : 1);
+                    }
                 }
 
+                ApplyThemeVisuals();
                 RebuildVisuals();
 
                 _selectedIndex = PickDefaultSelection(backward);
-                HighlightSelection();
+                HighlightSelection(false);
 
                 _holdAltToCommit = holdAltToCommit;
                 _isClosing = false;
                 _shownAt = DateTime.UtcNow;
                 Active = true;
                 _glassCard.Opacity = 0.0;
+                _scaleTransform.ScaleX = 0.90;
+                _scaleTransform.ScaleY = 0.90;
                 Show();
                 Activate();
                 UpdateLayout();
                 Left = (SystemParameters.PrimaryScreenWidth - ActualWidth) / 2.0;
                 Top = (SystemParameters.PrimaryScreenHeight - ActualHeight) / 2.0;
-                AnimationHelper.ScaleAndFadeIn(_glassCard, _scaleTransform, 0.94, 150);
+                AnimationHelper.SpringPopIn(_glassCard, _scaleTransform, 0.90, 200, null);
 
                 if (_holdAltToCommit) StartAltWatchdog();
                 else StopAltWatchdog();
@@ -338,7 +470,7 @@ namespace MacOSTahoe
                 {
                     _selectedIndex = (_selectedIndex - 1 + _apps.Count) % _apps.Count;
                 }
-                HighlightSelection();
+                HighlightSelection(true);
             }
         }
 
@@ -446,66 +578,140 @@ namespace MacOSTahoe
         {
             _iconsStack.Children.Clear();
             _itemCards.Clear();
+            _selectionPills.Clear();
+            _iconScales.Clear();
+
+            bool dark = LiquidGlassTheme.IsDarkMode;
+            Brush pillBg = dark ? _selectionPillDarkBg : _selectionPillLightBg;
+            Brush pillBorder = dark ? _selectionPillDarkBorder : _selectionPillLightBorder;
 
             for (int i = 0; i < _apps.Count; i++)
             {
                 int idx = i;
                 OpenWindowEntry app = _apps[i];
+                int winCount = (i < _windowCounts.Count) ? _windowCounts[i] : 1;
 
                 Border card = new Border
                 {
-                    Width = 68,
-                    Height = 68,
-                    CornerRadius = new CornerRadius(14),
+                    Width = 76,
+                    Height = 76,
+                    CornerRadius = new CornerRadius(16),
                     Background = Brushes.Transparent,
-                    BorderBrush = Brushes.Transparent,
-                    BorderThickness = new Thickness(1),
-                    Margin = new Thickness(4, 0, 4, 0),
+                    Margin = new Thickness(4, 2, 4, 2),
                     Cursor = Cursors.Hand
                 };
 
-                Grid iconGrid = new Grid();
+                Grid cardGrid = new Grid();
+
+                Border pill = new Border
+                {
+                    CornerRadius = new CornerRadius(16),
+                    Background = pillBg,
+                    BorderBrush = pillBorder,
+                    BorderThickness = new Thickness(1),
+                    Opacity = 0.0,
+                    IsHitTestVisible = false
+                };
+                cardGrid.Children.Add(pill);
+
+                ScaleTransform iconScale = new ScaleTransform(1.0, 1.0);
                 Image iconImg = new Image
                 {
                     Width = 50,
                     Height = 50,
                     Stretch = Stretch.Uniform,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = iconScale,
+                    Effect = _iconShadow
                 };
                 RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
-                iconImg.Source = app.Icon != null ? app.Icon : ShellController.Instance.DefaultAppIcon;
-                iconGrid.Children.Add(iconImg);
+                iconImg.Source = app.Icon != null
+                    ? app.Icon
+                    : (ShellController.Instance != null ? ShellController.Instance.DefaultAppIcon : null);
+                cardGrid.Children.Add(iconImg);
 
-                card.Child = iconGrid;
+                if (!_windowMode && winCount > 1)
+                {
+                    Border countBadge = new Border
+                    {
+                        MinWidth = 18,
+                        Height = 18,
+                        CornerRadius = new CornerRadius(9),
+                        Padding = new Thickness(5, 0, 5, 0),
+                        Background = LiquidGlassTheme.CreateAccentGradientBrush(),
+                        BorderBrush = _badgeRimBrush,
+                        BorderThickness = new Thickness(0.85),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(0, 5, 5, 0),
+                        Effect = _badgeShadow,
+                        IsHitTestVisible = false
+                    };
+                    countBadge.Child = new TextBlock
+                    {
+                        Text = winCount.ToString(CultureInfo.InvariantCulture),
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    cardGrid.Children.Add(countBadge);
+                }
+
+                card.Child = cardGrid;
 
                 card.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
                 {
                     _selectedIndex = idx;
-                    HighlightSelection();
+                    HighlightSelection(false);
                     CommitSelection();
                 };
 
                 _itemCards.Add(card);
+                _selectionPills.Add(pill);
+                _iconScales.Add(iconScale);
                 _iconsStack.Children.Add(card);
             }
         }
 
-        private void HighlightSelection()
+        private void HighlightSelection(bool animate)
         {
             if (_selectedIndex < 0 || _selectedIndex >= _apps.Count) return;
 
             for (int i = 0; i < _itemCards.Count; i++)
             {
-                if (i == _selectedIndex)
+                bool isSelected = (i == _selectedIndex);
+                double targetOpacity = isSelected ? 1.0 : 0.0;
+                double targetScale = isSelected ? 1.10 : 1.0;
+
+                if (animate)
                 {
-                    _itemCards[i].Background = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255));
-                    _itemCards[i].BorderBrush = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255));
+                    if (i < _selectionPills.Count)
+                    {
+                        AnimationHelper.AnimateOpacity(_selectionPills[i], targetOpacity, 110);
+                    }
+                    if (i < _iconScales.Count)
+                    {
+                        AnimationHelper.AnimateScale(_iconScales[i], targetScale, 130);
+                    }
                 }
                 else
                 {
-                    _itemCards[i].Background = Brushes.Transparent;
-                    _itemCards[i].BorderBrush = Brushes.Transparent;
+                    if (i < _selectionPills.Count)
+                    {
+                        _selectionPills[i].BeginAnimation(UIElement.OpacityProperty, null);
+                        _selectionPills[i].Opacity = targetOpacity;
+                    }
+                    if (i < _iconScales.Count)
+                    {
+                        _iconScales[i].BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        _iconScales[i].BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                        _iconScales[i].ScaleX = targetScale;
+                        _iconScales[i].ScaleY = targetScale;
+                    }
                 }
             }
 
@@ -526,7 +732,7 @@ namespace MacOSTahoe
             StopAltWatchdog();
             _isClosing = true;
             int token = ++_hideToken;
-            AnimationHelper.ScaleAndFadeOut(_glassCard, _scaleTransform, 0.96, 120, delegate
+            AnimationHelper.ScaleAndFadeOut(_glassCard, _scaleTransform, 0.94, 120, delegate
             {
                 // A newer Alt+Tab reopened the panel: this close is obsolete.
                 if (token != _hideToken) return;
@@ -594,6 +800,7 @@ namespace MacOSTahoe
             }
 
             _apps.RemoveAt(_selectedIndex);
+            if (_selectedIndex < _windowCounts.Count) _windowCounts.RemoveAt(_selectedIndex);
             if (_apps.Count == 0)
             {
                 Active = false;
@@ -606,7 +813,7 @@ namespace MacOSTahoe
 
             if (_selectedIndex >= _apps.Count) _selectedIndex = _apps.Count - 1;
             RebuildVisuals();
-            HighlightSelection();
+            HighlightSelection(false);
             UpdateLayout();
             Left = (SystemParameters.PrimaryScreenWidth - ActualWidth) / 2.0;
             Top = (SystemParameters.PrimaryScreenHeight - ActualHeight) / 2.0;
@@ -615,6 +822,11 @@ namespace MacOSTahoe
         public void HideSelectedApp()
         {
             if (!IsVisible || _selectedIndex < 0 || _selectedIndex >= _apps.Count) return;
+            _hideToken++;
+            _glassCard.BeginAnimation(UIElement.OpacityProperty, null);
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _isClosing = false;
             Active = false;
             _holdAltToCommit = false;
             StopAltWatchdog();
@@ -631,6 +843,9 @@ namespace MacOSTahoe
         {
             // Drop a running close animation, then hide immediately.
             _hideToken++;
+            _glassCard.BeginAnimation(UIElement.OpacityProperty, null);
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
             _isClosing = false;
             Active = false;
             _holdAltToCommit = false;
