@@ -56,6 +56,7 @@ namespace MacOSTahoe
         public SplitViewDividerWindow SplitViewDivider;
         public SplitViewPickerWindow SplitViewPicker;
         public BackgroundTasksWindow BackgroundTasks;
+        public OsdHudWindow OsdHud;
         public List<StageGroup> CurrentStageGroups = new List<StageGroup>();
         public StageGroup ActiveStageGroup = null;
         public List<List<IntPtr>> MergedStageWindows = new List<List<IntPtr>>();
@@ -152,6 +153,7 @@ namespace MacOSTahoe
             SaveConfig();
             if (Dock != null) Dock.SyncAutoHideState();
             if (ControlCenter != null && ControlCenter.IsVisible) ControlCenter.RefreshState();
+            ShowOsd("dock", DockAutoHide ? "Автоскрытие Dock Вкл" : "Автоскрытие Dock Выкл", -1.0);
         }
 
         public void ToggleDesktopWidgets()
@@ -607,10 +609,46 @@ namespace MacOSTahoe
                     TargetSize = Config.DockIconSize
                 });
             }
+            RefreshTrashIcon();
             if (Dock != null)
             {
                 Dock.RebuildDockVisuals();
             }
+        }
+
+        public void RefreshTrashIcon()
+        {
+            try
+            {
+                if (DockItems == null) return;
+                string targetTrashIcon = NativeMethods.IsTrashNotEmpty() ? "trash-full.png" : "trash.png";
+                for (int i = 0; i < DockItems.Count; i++)
+                {
+                    DockAppItem item = DockItems[i];
+                    if (item == null || !item.IsTrash) continue;
+                    if (!string.Equals(item.IconFile, targetTrashIcon, StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.IconFile = targetTrashIcon;
+                        if (item.IconImage != null)
+                        {
+                            Image img = item.IconImage;
+                            BitmapImage bmp = GetIcon(targetTrashIcon);
+                            if (img.Dispatcher != null && !img.Dispatcher.CheckAccess())
+                            {
+                                img.Dispatcher.BeginInvoke(new Action(delegate
+                                {
+                                    img.Source = bmp;
+                                }));
+                            }
+                            else
+                            {
+                                img.Source = bmp;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         public bool IsAppPinnedInDock(string cmdOrTitle)
@@ -800,16 +838,130 @@ namespace MacOSTahoe
             catch { }
         }
 
+        private static BitmapSource ConvertHIconToCheckedBitmap(IntPtr hIcon, out bool hasContent, out bool isSmallPadded)
+        {
+            hasContent = false;
+            isSmallPadded = false;
+            if (hIcon == IntPtr.Zero) return null;
+            try
+            {
+                BitmapSource src = Imaging.CreateBitmapSourceFromHIcon(
+                    hIcon,
+                    Int32Rect.Empty,
+                    BitmapSizeOptions.FromEmptyOptions());
+                if (src == null) return null;
+
+                BitmapSource bgra = src;
+                if (bgra.Format != PixelFormats.Bgra32 && bgra.Format != PixelFormats.Pbgra32)
+                {
+                    bgra = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+                }
+
+                int w = bgra.PixelWidth;
+                int h = bgra.PixelHeight;
+                if (w <= 0 || h <= 0) return null;
+
+                int stride = w * 4;
+                byte[] pixels = new byte[h * stride];
+                bgra.CopyPixels(pixels, stride, 0);
+
+                int minX = w;
+                int minY = h;
+                int maxX = -1;
+                int maxY = -1;
+                for (int y = 0; y < h; y++)
+                {
+                    int rowOffset = y * stride;
+                    for (int x = 0; x < w; x++)
+                    {
+                        byte alpha = pixels[rowOffset + (x * 4) + 3];
+                        if (alpha > 10)
+                        {
+                            if (x < minX) minX = x;
+                            if (x > maxX) maxX = x;
+                            if (y < minY) minY = y;
+                            if (y > maxY) maxY = y;
+                        }
+                    }
+                }
+
+                if (maxX < 0 || maxY < 0)
+                {
+                    return null;
+                }
+
+                hasContent = true;
+                if (w >= 128 && h >= 128)
+                {
+                    int contentW = maxX - minX + 1;
+                    int contentH = maxY - minY + 1;
+                    // Windows SHIL_JUMBO (256x256) pads legacy 16/32/48px icons into top-left or center box.
+                    if ((maxX < 76 && maxY < 76) || (contentW <= 68 && contentH <= 68))
+                    {
+                        isSmallPadded = true;
+                    }
+                }
+
+                if (!src.IsFrozen) src.Freeze();
+                return src;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static BitmapSource TryExtractFromShellImageList(int sysIconIndex, int shilSize, out bool isSmallPadded)
+        {
+            isSmallPadded = false;
+            NativeMethods.IImageList imgList = null;
+            IntPtr hIcon = IntPtr.Zero;
+            try
+            {
+                Guid iid = NativeMethods.IID_IImageList;
+                int hr = NativeMethods.SHGetImageList(shilSize, ref iid, out imgList);
+                if (hr == 0 && imgList != null)
+                {
+                    hr = imgList.GetIcon(sysIconIndex, NativeMethods.ILD_TRANSPARENT, out hIcon);
+                    if (hr == 0 && hIcon != IntPtr.Zero)
+                    {
+                        bool hasContent;
+                        BitmapSource bmp = ConvertHIconToCheckedBitmap(hIcon, out hasContent, out isSmallPadded);
+                        if (bmp != null && hasContent)
+                        {
+                            return bmp;
+                        }
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (hIcon != IntPtr.Zero)
+                {
+                    try { NativeMethods.DestroyIcon(hIcon); } catch { }
+                }
+                if (imgList != null)
+                {
+                    try { Marshal.ReleaseComObject(imgList); } catch { }
+                }
+            }
+            return null;
+        }
+
         public ImageSource ExtractHighResIcon(string filePath, int iconIndex)
         {
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return null;
-            string cacheKey = filePath + ":" + iconIndex.ToString();
+            string cacheKey = filePath + ":" + iconIndex.ToString(CultureInfo.InvariantCulture);
             lock (_iconLock)
             {
                 ImageSource cached;
                 if (_exeIconCache.TryGetValue(cacheKey, out cached)) return cached;
             }
 
+            BitmapSource paddedFallback = null;
+
+            // 1. Try SHDefExtractIconW(..., 256) first
             IntPtr hLarge = IntPtr.Zero;
             IntPtr hSmall = IntPtr.Zero;
             try
@@ -817,13 +969,18 @@ namespace MacOSTahoe
                 int hr = NativeMethods.SHDefExtractIconW(filePath, iconIndex, 0, out hLarge, out hSmall, 256);
                 if (hr == 0 && hLarge != IntPtr.Zero)
                 {
-                    ImageSource src = Imaging.CreateBitmapSourceFromHIcon(
-                        hLarge,
-                        Int32Rect.Empty,
-                        BitmapSizeOptions.FromEmptyOptions());
-                    if (!src.IsFrozen) src.Freeze();
-                    lock (_iconLock) { _exeIconCache[cacheKey] = src; }
-                    return src;
+                    bool hasContent;
+                    bool isSmallPadded;
+                    BitmapSource src = ConvertHIconToCheckedBitmap(hLarge, out hasContent, out isSmallPadded);
+                    if (src != null && hasContent)
+                    {
+                        if (!isSmallPadded)
+                        {
+                            lock (_iconLock) { _exeIconCache[cacheKey] = src; }
+                            return src;
+                        }
+                        paddedFallback = src;
+                    }
                 }
             }
             catch { }
@@ -833,6 +990,43 @@ namespace MacOSTahoe
                 if (hLarge != IntPtr.Zero) try { NativeMethods.DestroyIcon(hLarge); } catch { }
             }
 
+            // 2. Try SHGetFileInfo(SHGFI_SYSICONINDEX) + SHGetImageList(SHIL_JUMBO -> SHIL_EXTRALARGE)
+            try
+            {
+                NativeMethods.SHFILEINFO shfi = new NativeMethods.SHFILEINFO();
+                IntPtr res = NativeMethods.SHGetFileInfo(
+                    filePath,
+                    0,
+                    ref shfi,
+                    (uint)Marshal.SizeOf(typeof(NativeMethods.SHFILEINFO)),
+                    NativeMethods.SHGFI_SYSICONINDEX);
+                if (shfi.hIcon != IntPtr.Zero)
+                {
+                    try { NativeMethods.DestroyIcon(shfi.hIcon); } catch { }
+                }
+                if (res != IntPtr.Zero && shfi.iIcon >= 0)
+                {
+                    bool jumboPadded;
+                    BitmapSource jumbo = TryExtractFromShellImageList(shfi.iIcon, NativeMethods.SHIL_JUMBO, out jumboPadded);
+                    if (jumbo != null && !jumboPadded)
+                    {
+                        lock (_iconLock) { _exeIconCache[cacheKey] = jumbo; }
+                        return jumbo;
+                    }
+                    if (paddedFallback == null && jumbo != null) paddedFallback = jumbo;
+
+                    bool extraPadded;
+                    BitmapSource extraLarge = TryExtractFromShellImageList(shfi.iIcon, NativeMethods.SHIL_EXTRALARGE, out extraPadded);
+                    if (extraLarge != null)
+                    {
+                        lock (_iconLock) { _exeIconCache[cacheKey] = extraLarge; }
+                        return extraLarge;
+                    }
+                }
+            }
+            catch { }
+
+            // 3. Fallback to ExtractAssociatedIcon
             try
             {
                 using (System.Drawing.Icon ico = System.Drawing.Icon.ExtractAssociatedIcon(filePath))
@@ -850,6 +1044,12 @@ namespace MacOSTahoe
                 }
             }
             catch { }
+
+            if (paddedFallback != null)
+            {
+                lock (_iconLock) { _exeIconCache[cacheKey] = paddedFallback; }
+                return paddedFallback;
+            }
 
             return null;
         }
@@ -898,26 +1098,187 @@ namespace MacOSTahoe
         public static string MapProcessToKnownIcon(string pn)
         {
             if (string.IsNullOrEmpty(pn)) return null;
+            pn = pn.Trim();
+            if (pn.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                pn = pn.Substring(0, pn.Length - 4);
+            }
+            if (string.IsNullOrEmpty(pn)) return null;
+
+            // Browsers
             if (string.Equals(pn, "chrome", StringComparison.OrdinalIgnoreCase)) return "chrome.png";
-            if (string.Equals(pn, "Antigravity", StringComparison.OrdinalIgnoreCase)) return "antigravity.png";
-            if (string.Equals(pn, "OpenCode", StringComparison.OrdinalIgnoreCase)) return "opencode.png";
-            if (string.Equals(pn, "iMe", StringComparison.OrdinalIgnoreCase) || string.Equals(pn, "Telegram", StringComparison.OrdinalIgnoreCase)) return "telegram.png";
-            if (pn.IndexOf("Яндекс Музыка", StringComparison.OrdinalIgnoreCase) >= 0) return "music.png";
-            if (string.Equals(pn, "steam", StringComparison.OrdinalIgnoreCase)) return "steam.png";
-            if (string.Equals(pn, "NVIDIA App", StringComparison.OrdinalIgnoreCase)) return "nvidia.png";
-            if (string.Equals(pn, "Code", StringComparison.OrdinalIgnoreCase)) return "vscode.png";
-            if (string.Equals(pn, "Discord", StringComparison.OrdinalIgnoreCase)) return "discord.png";
-            if (string.Equals(pn, "vlc", StringComparison.OrdinalIgnoreCase)) return "vlc.png";
             if (string.Equals(pn, "msedge", StringComparison.OrdinalIgnoreCase)) return "edge.png";
-            if (string.Equals(pn, "AnyDesk", StringComparison.OrdinalIgnoreCase)) return "anydesk.png";
-            if (string.Equals(pn, "Taskmgr", StringComparison.OrdinalIgnoreCase)) return "activity-monitor.png";
-            if (pn.IndexOf("calc", StringComparison.OrdinalIgnoreCase) >= 0) return "calculator.png";
-            if (string.Equals(pn, "notepad", StringComparison.OrdinalIgnoreCase)) return "notes.png";
-            if (string.Equals(pn, "Docker Desktop", StringComparison.OrdinalIgnoreCase)) return "docker.png";
-            if (string.Equals(pn, "dbeaver", StringComparison.OrdinalIgnoreCase)) return "dbeaver.png";
+
+            // AI & Editors / IDEs
+            if (string.Equals(pn, "Antigravity", StringComparison.OrdinalIgnoreCase)) return "antigravity.png";
+            if (string.Equals(pn, "OpenCode", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "opencode-cli", StringComparison.OrdinalIgnoreCase)) return "opencode.png";
+            if (string.Equals(pn, "Code", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Code - Insiders", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Cursor", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Windsurf", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "rider64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "pycharm64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "idea64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "clion64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "webstorm64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "goland64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "datagrip64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "devenv", StringComparison.OrdinalIgnoreCase)) return "vscode.png";
+
+            // Terminal & Shells
+            if (string.Equals(pn, "WindowsTerminal", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "terminal", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "wt", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "powershell", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "pwsh", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "cmd", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "conhost", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "alacritty", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "wezterm-gui", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "mintty", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "tabby", StringComparison.OrdinalIgnoreCase)) return "terminal.png";
+
+            // Messengers & Communication
+            if (string.Equals(pn, "iMe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Telegram", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "AyuGram", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Kotatogram", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Unigram", StringComparison.OrdinalIgnoreCase)) return "telegram.png";
+            if (string.Equals(pn, "Discord", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "DiscordCanary", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "DiscordPTB", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Vesktop", StringComparison.OrdinalIgnoreCase)) return "discord.png";
+
+            // Media & Music
+            if (string.Equals(pn, "Spotify", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "YandexMusic", StringComparison.OrdinalIgnoreCase) ||
+                pn.IndexOf("Яндекс Музыка", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                string.Equals(pn, "AppleMusic", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Music.UI", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "foobar2000", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "AIMP", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "itunes", StringComparison.OrdinalIgnoreCase)) return "music.png";
+            if (string.Equals(pn, "vlc", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "mpv", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "mpc-hc64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "PotPlayerMini64", StringComparison.OrdinalIgnoreCase)) return "vlc.png";
+
+            // Photos & Preview / Snipping / PDF
+            if (string.Equals(pn, "Photos", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Microsoft.Photos", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "PhotosApp", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "mspaint", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "paintdotnet", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "irfanview", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "i_view64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "xnviewmp", StringComparison.OrdinalIgnoreCase)) return "photos.png";
+            if (string.Equals(pn, "SnippingTool", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "ScreenSketch", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "ScreenClippingHost", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "ShareX", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "flameshot", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Acrobat", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "AcroRd32", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "FoxitPDFReader", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "SumatraPDF", StringComparison.OrdinalIgnoreCase)) return "preview.png";
+
+            // System & Utilities
+            if (string.Equals(pn, "SystemSettings", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "control", StringComparison.OrdinalIgnoreCase)) return "settings.png";
+            if (string.Equals(pn, "Taskmgr", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "perfmon", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "resmon", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "procexp64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "ProcessHacker", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "SystemInformer", StringComparison.OrdinalIgnoreCase)) return "activity-monitor.png";
+            if (string.Equals(pn, "CalculatorApp", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "calc", StringComparison.OrdinalIgnoreCase) ||
+                pn.IndexOf("calc", StringComparison.OrdinalIgnoreCase) >= 0) return "calculator.png";
+            if (string.Equals(pn, "WinRAR", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "7zFM", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "7zG", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Bandizip", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "peazip", StringComparison.OrdinalIgnoreCase)) return "archive.png";
+            if (string.Equals(pn, "wallpaper32", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "wallpaper64", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "lively", StringComparison.OrdinalIgnoreCase)) return "wallpaper.png";
+
+            // Notes, Calendar & Office
+            if (string.Equals(pn, "notepad", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "notepad++", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Obsidian", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Notion", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "OneNote", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "ONENOTE", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Joplin", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Logseq", StringComparison.OrdinalIgnoreCase)) return "notes.png";
+            if (string.Equals(pn, "olk", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "HxCalendar", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "HxCalendarAppImm", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "OUTLOOK", StringComparison.OrdinalIgnoreCase)) return "calendar.png";
             if (string.Equals(pn, "WINWORD", StringComparison.OrdinalIgnoreCase)) return "word.png";
             if (string.Equals(pn, "EXCEL", StringComparison.OrdinalIgnoreCase)) return "excel.png";
             if (string.Equals(pn, "POWERPNT", StringComparison.OrdinalIgnoreCase)) return "powerpoint.png";
+
+            // DevOps & Databases & GPU
+            if (string.Equals(pn, "Docker Desktop", StringComparison.OrdinalIgnoreCase)) return "docker.png";
+            if (string.Equals(pn, "dbeaver", StringComparison.OrdinalIgnoreCase)) return "dbeaver.png";
+            if (string.Equals(pn, "NVIDIA App", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "nvcontainer", StringComparison.OrdinalIgnoreCase)) return "nvidia.png";
+
+            // Remote Desktop, Passwords, VPN
+            if (string.Equals(pn, "AnyDesk", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "RustDesk", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "TeamViewer", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "mstsc", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "parsec", StringComparison.OrdinalIgnoreCase)) return "anydesk.png";
+            if (string.Equals(pn, "KeePass", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "KeePassXC", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Bitwarden", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "1Password", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "LastPass", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "ProtonPass", StringComparison.OrdinalIgnoreCase)) return "passwords.png";
+            if (string.Equals(pn, "WireGuard", StringComparison.OrdinalIgnoreCase) ||
+                pn.StartsWith("Amnezia", StringComparison.OrdinalIgnoreCase) ||
+                pn.StartsWith("AG_", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "tailscale", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "tailscale-ipn", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Hiddify", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "HiddifyNext", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "v2rayN", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Outline", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "openvpn-gui", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "nekoray", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "nekobox", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Clash Verge", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "clash-verge", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "ProtonVPN", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "NordVPN", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Windscribe", StringComparison.OrdinalIgnoreCase)) return "vpn.png";
+
+            // Games & Launchers
+            if (string.Equals(pn, "steam", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "steamwebhelper", StringComparison.OrdinalIgnoreCase)) return "steam.png";
+            if (string.Equals(pn, "Minecraft", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "MinecraftLauncher", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "javaw", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "java", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "TLauncher", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "PrismLauncher", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Modrinth App", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "MultiMC", StringComparison.OrdinalIgnoreCase)) return "minecraft.png";
+            if (string.Equals(pn, "EpicGamesLauncher", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Battle.net", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "RiotClient", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "RiotClientServices", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "RiotClientUx", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "FortniteClient-Win64-Shipping", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "EADesktop", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "upc", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "GOG Galaxy", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pn, "Playnite.DesktopApp", StringComparison.OrdinalIgnoreCase)) return "games.png";
+
             return null;
         }
 
@@ -1505,6 +1866,7 @@ namespace MacOSTahoe
                         if (Dock != null) Dock.UpdateDimensionsForScreen();
                         if (DesktopWidgets != null) DesktopWidgets.UpdateDimensionsForScreen();
                         if (StageManager != null) StageManager.UpdateDimensionsForScreen();
+                        if (OsdHud != null && OsdHud.IsVisible) OsdHud.UpdatePosition();
                         if (ScreenDimOverlay != null)
                         {
                             ScreenDimOverlay.Left = 0;
@@ -1745,6 +2107,7 @@ namespace MacOSTahoe
                 RestoreAllStageWindows();
                 RestoreAllSpaceWindows();
                 WindowMoveConstraint.Uninstall();
+                if (OsdHud != null) OsdHud.CloseSafely();
                 if (TopBar != null) TopBar.UnregisterAndRestoreWorkArea();
                 NativeMethods.RestoreAllNativeShell();
                 NativeMethods.ClearKeyboardModifiers();
@@ -1765,6 +2128,7 @@ namespace MacOSTahoe
             if (AppSwitcher != null && AppSwitcher.IsVisible) AppSwitcher.HideAnimated();
             if (SplitViewPicker != null && SplitViewPicker.IsVisible) SplitViewPicker.Hide();
             if (BackgroundTasks != null && BackgroundTasks.IsVisible) BackgroundTasks.HideAnimated();
+            if (OsdHud != null && OsdHud.IsVisible) OsdHud.HideImmediately();
         }
 
         public void ToggleSpotlight()
@@ -2311,6 +2675,8 @@ namespace MacOSTahoe
                 string wp = Config.SpaceWallpapers[index];
                 if (!string.IsNullOrEmpty(wp) && File.Exists(wp)) ApplyWallpaperFile(wp);
             }
+
+            ShowOsd("spaces", "Пространство " + (index + 1).ToString(CultureInfo.InvariantCulture), -1.0);
         }
 
         // ------------------------------------------------------------------ spaces
@@ -3194,6 +3560,101 @@ namespace MacOSTahoe
                 }
                 string wp = IOPath.Combine(WallpapersDir, IsDarkMode ? "26-Tahoe-Dark-6K.jpg" : "26-Tahoe-Light-6K.jpg");
                 ApplyWallpaperFile(wp);
+            }
+            catch { }
+
+            ShowOsd(IsDarkMode ? "moon" : "sun", IsDarkMode ? "Тёмная тема" : "Светлая тема", -1.0);
+        }
+
+        public void ShowOsd(string sfIconName, string title, double level01 = -1.0)
+        {
+            try
+            {
+                Application app = Application.Current;
+                Dispatcher disp = app != null ? app.Dispatcher : null;
+                if (disp != null)
+                {
+                    if (disp.HasShutdownStarted) return;
+                    if (!disp.CheckAccess())
+                    {
+                        disp.BeginInvoke(new Action(delegate
+                        {
+                            ShowOsdOnUiThread(sfIconName, title, level01);
+                        }));
+                        return;
+                    }
+                }
+                ShowOsdOnUiThread(sfIconName, title, level01);
+            }
+            catch { }
+        }
+
+        private void ShowOsdOnUiThread(string sfIconName, string title, double level01)
+        {
+            try
+            {
+                if (OsdHud == null) OsdHud = new OsdHudWindow();
+                OsdHud.ShowOsd(sfIconName, title, level01);
+            }
+            catch { }
+        }
+
+        public void AdjustVolumeByDelta(double delta01)
+        {
+            try
+            {
+                bool isMuted;
+                int currentPct = AudioHelper.GetMasterVolume(out isMuted);
+                int deltaPct = (int)Math.Round(delta01 * 100.0);
+                if (delta01 > 0.0 && deltaPct == 0) deltaPct = 1;
+                else if (delta01 < 0.0 && deltaPct == 0) deltaPct = -1;
+
+                int targetPct = Math.Max(0, Math.Min(100, currentPct + deltaPct));
+                if (deltaPct != 0)
+                {
+                    AudioHelper.SetMasterVolume(targetPct);
+                }
+
+                bool nowMuted;
+                int actualPct = AudioHelper.GetMasterVolume(out nowMuted);
+                double level01 = nowMuted ? 0.0 : (actualPct / 100.0);
+                string iconName;
+                if (nowMuted || actualPct <= 0) iconName = "volume-mute";
+                else if (actualPct <= 35) iconName = "volume-low";
+                else iconName = "volume";
+
+                string label = nowMuted ? "Без звука" : ("Громкость " + actualPct.ToString(CultureInfo.InvariantCulture) + "%");
+                ShowOsd(iconName, label, level01);
+            }
+            catch { }
+        }
+
+        public void LaunchScreenshotTool()
+        {
+            try
+            {
+                Application app = Application.Current;
+                Dispatcher disp = app != null ? app.Dispatcher : null;
+                if (disp != null && !disp.HasShutdownStarted)
+                {
+                    if (!disp.CheckAccess())
+                    {
+                        disp.BeginInvoke(new Action(delegate { LaunchScreenshotTool(); }));
+                        return;
+                    }
+                    CloseAllPopups();
+                    DispatcherTimer delayTimer = new DispatcherTimer();
+                    delayTimer.Interval = TimeSpan.FromMilliseconds(220);
+                    delayTimer.Tick += delegate
+                    {
+                        delayTimer.Stop();
+                        NativeMethods.TakeRegionScreenshot();
+                    };
+                    delayTimer.Start();
+                    return;
+                }
+                CloseAllPopups();
+                NativeMethods.TakeRegionScreenshot();
             }
             catch { }
         }

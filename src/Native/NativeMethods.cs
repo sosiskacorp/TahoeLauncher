@@ -283,6 +283,110 @@ namespace MacOSTahoe
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern int SHDefExtractIconW(string pszIconFile, int iIndex, uint uFlags, out IntPtr phiconLarge, out IntPtr phiconSmall, uint nIconSize);
 
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+        [DllImport("shell32.dll")]
+        public static extern int SHGetImageList(int iImageList, ref Guid riid, out IImageList ppv);
+
+        public const uint SHGFI_ICON = 0x000000100;
+        public const uint SHGFI_LARGEICON = 0x000000000;
+        public const uint SHGFI_SMALLICON = 0x000000001;
+        public const uint SHGFI_USEFILEATTRIBUTES = 0x000000010;
+        public const uint SHGFI_SYSICONINDEX = 0x000004000;
+        public const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+
+        public const int SHIL_LARGE = 0x0;
+        public const int SHIL_SMALL = 0x1;
+        public const int SHIL_EXTRALARGE = 0x2;
+        public const int SHIL_SYSSMALL = 0x3;
+        public const int SHIL_JUMBO = 0x4;
+
+        public const uint ILD_TRANSPARENT = 0x00000001;
+        public const uint ILD_IMAGE = 0x00000020;
+
+        public static readonly Guid IID_IImageList = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct SHFILEINFO
+        {
+            public IntPtr hIcon;
+            public int iIcon;
+            public uint dwAttributes;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szDisplayName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+            public string szTypeName;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct IMAGEINFO
+        {
+            public IntPtr hbmImage;
+            public IntPtr hbmMask;
+            public int Unused1;
+            public int Unused2;
+            public RECT rcImage;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct IMAGELISTDRAWPARAMS
+        {
+            public int cbSize;
+            public IntPtr himl;
+            public int i;
+            public IntPtr hdcDst;
+            public int x;
+            public int y;
+            public int cx;
+            public int cy;
+            public int xBitmap;
+            public int yBitmap;
+            public int rgbBk;
+            public int rgbFg;
+            public int fStyle;
+            public int dwRop;
+            public int fState;
+            public int Frame;
+            public int crEffect;
+        }
+
+        [ComImport]
+        [Guid("46EB5926-582E-4017-9FDF-E8998DAA0950")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IImageList
+        {
+            [PreserveSig] int Add(IntPtr hbmImage, IntPtr hbmMask, ref int pi);
+            [PreserveSig] int ReplaceIcon(int i, IntPtr hicon, ref int pi);
+            [PreserveSig] int SetOverlayImage(int iImage, int iOverlay);
+            [PreserveSig] int Replace(int i, IntPtr hbmImage, IntPtr hbmMask);
+            [PreserveSig] int AddMasked(IntPtr hbmImage, int crMask, ref int pi);
+            [PreserveSig] int Draw(ref IMAGELISTDRAWPARAMS pimldp);
+            [PreserveSig] int Remove(int i);
+            [PreserveSig] int GetIcon(int i, uint flags, out IntPtr picon);
+            [PreserveSig] int GetImageInfo(int i, out IMAGEINFO pImageInfo);
+            [PreserveSig] int Copy(int iDst, [MarshalAs(UnmanagedType.IUnknown)] object punkSrc, int iSrc, uint uFlags);
+            [PreserveSig] int Merge(int i1, [MarshalAs(UnmanagedType.IUnknown)] object punk2, int i2, int dx, int dy, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int Clone(ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int GetImageRect(int i, out RECT prc);
+            [PreserveSig] int GetIconSize(out int cx, out int cy);
+            [PreserveSig] int SetIconSize(int cx, int cy);
+            [PreserveSig] int GetImageCount(out int pi);
+            [PreserveSig] int SetImageCount(uint uNewCount);
+            [PreserveSig] int SetBkColor(int clrBk, ref int pclr);
+            [PreserveSig] int GetBkColor(ref int pclr);
+            [PreserveSig] int BeginDrag(int iTrack, int dxHotspot, int dyHotspot);
+            [PreserveSig] int EndDrag();
+            [PreserveSig] int DragEnter(IntPtr hwndLock, int x, int y);
+            [PreserveSig] int DragLeave(IntPtr hwndLock);
+            [PreserveSig] int DragMove(int x, int y);
+            [PreserveSig] int SetDragCursorImage([MarshalAs(UnmanagedType.IUnknown)] object punk, int iDrag, int dxHotspot, int dyHotspot);
+            [PreserveSig] int DragShowNolock(bool fShow);
+            [PreserveSig] int GetDragImage(ref POINT ppt, ref POINT pptHotspot, ref Guid riid, out IntPtr ppv);
+            [PreserveSig] int GetItemFlags(int i, out uint dwFlags);
+            [PreserveSig] int GetOverlayImage(int iOverlay, out int piIndex);
+        }
+
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
@@ -595,9 +699,12 @@ namespace MacOSTahoe
         public const uint ABM_SETPOS = 0x00000003;
         public const uint ABE_TOP = 1;
 
+        public static readonly IntPtr HWND_BROADCAST = new IntPtr(0xFFFF);
         public const uint WM_CLOSE = 0x0010;
         public const uint WM_COMMAND = 0x0111;
+        public const uint WM_SYSCOMMAND = 0x0112;
         public const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
+        public const int SC_MONITORPOWER = 0xF170;
 
         public static void EnableBlur(Window window, uint tintColor)
         {
@@ -931,6 +1038,39 @@ namespace MacOSTahoe
             catch { }
         }
 
+        public static bool GetTrashItemCount(out long itemCount)
+        {
+            itemCount = 0;
+            try
+            {
+                SHQUERYRBINFO rbInfo = new SHQUERYRBINFO();
+                rbInfo.cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO));
+                int hr = SHQueryRecycleBin(null, ref rbInfo);
+                if (hr == 0)
+                {
+                    itemCount = rbInfo.i64NumItems;
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool IsTrashNotEmpty()
+        {
+            long count;
+            if (GetTrashItemCount(out count))
+            {
+                return count > 0;
+            }
+            return false;
+        }
+
+        public static void EmptyRecycleBin()
+        {
+            EmptyRecycleBinAsync();
+        }
+
         public static void EmptyRecycleBinAsync()
         {
             try
@@ -938,10 +1078,58 @@ namespace MacOSTahoe
                 Thread t = new Thread(delegate()
                 {
                     try { SHEmptyRecycleBin(IntPtr.Zero, null, 0); } catch { }
+                    try
+                    {
+                        Application app = Application.Current;
+                        if (app != null && app.Dispatcher != null && !app.Dispatcher.HasShutdownStarted)
+                        {
+                            app.Dispatcher.BeginInvoke(new Action(delegate
+                            {
+                                if (ShellController.Instance != null)
+                                {
+                                    ShellController.Instance.RefreshTrashIcon();
+                                }
+                            }));
+                        }
+                    }
+                    catch { }
                 });
                 t.IsBackground = true;
                 t.SetApartmentState(ApartmentState.STA);
                 t.Start();
+            }
+            catch { }
+        }
+
+        public static void TurnOffMonitor()
+        {
+            try
+            {
+                PostMessage(HWND_BROADCAST, WM_SYSCOMMAND, new IntPtr(SC_MONITORPOWER), new IntPtr(2));
+            }
+            catch { }
+        }
+
+        public static void TakeRegionScreenshot()
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "ms-screenclip:";
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+                return;
+            }
+            catch { }
+
+            try
+            {
+                SelfKey(0x5B, 0);
+                SelfKey(0x10, 0);
+                SelfKey(0x53, 0);
+                SelfKey(0x53, KEYEVENTF_KEYUP);
+                SelfKey(0x10, KEYEVENTF_KEYUP);
+                SelfKey(0x5B, KEYEVENTF_KEYUP);
             }
             catch { }
         }
