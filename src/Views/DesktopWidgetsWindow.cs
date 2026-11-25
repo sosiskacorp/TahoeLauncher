@@ -120,7 +120,7 @@ namespace MacOSTahoe
             _timer.Interval = TimeSpan.FromSeconds(2);
             _timer.Tick += OnTick;
             _timer.Start();
-            OnTick(null, EventArgs.Empty);
+            RefreshTelemetry();
         }
 
         private static Brush CreateFrozenBrush(Color color)
@@ -545,7 +545,7 @@ namespace MacOSTahoe
             return sp;
         }
 
-        private void ApplyThemeVisuals()
+        public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
             _lastDarkMode = dark;
@@ -595,6 +595,7 @@ namespace MacOSTahoe
             if (_appsTrack != null) _appsTrack.Background = dark ? _trackBrushDark : _trackBrushLight;
 
             if (_favTitleText != null) _favTitleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_allAppsText != null) _allAppsText.Foreground = LiquidGlassTheme.AccentBlueBrush;
             if (_noteTitleText != null) _noteTitleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             if (_noteStatusText != null) _noteStatusText.Foreground = LiquidGlassTheme.MutedTextBrush;
             if (_noteWell != null)
@@ -613,115 +614,123 @@ namespace MacOSTahoe
 
         public void RefreshFavorites()
         {
-            if (_favWrap == null || ShellController.Instance == null) return;
+            if (_favWrap == null) return;
             _favWrap.Children.Clear();
 
-            List<string> favs = ShellController.Instance.Config.FavoriteApps;
-            List<AppCatalogEntry> catalog = ShellController.Instance.InstalledApps;
             int shown = 0;
-
-            for (int i = 0; i < favs.Count && shown < 6; i++)
+            if (ShellController.Instance != null &&
+                ShellController.Instance.Config != null &&
+                ShellController.Instance.Config.FavoriteApps != null &&
+                ShellController.Instance.InstalledApps != null)
             {
-                string favTitle = favs[i];
-                AppCatalogEntry matched = null;
-                for (int j = 0; j < catalog.Count; j++)
+                List<string> favs = ShellController.Instance.Config.FavoriteApps;
+                List<AppCatalogEntry> catalog = ShellController.Instance.InstalledApps;
+
+                for (int i = 0; i < favs.Count && shown < 6; i++)
                 {
-                    if (string.Equals(catalog[j].Title, favTitle, StringComparison.OrdinalIgnoreCase) ||
-                        catalog[j].Title.IndexOf(favTitle, StringComparison.OrdinalIgnoreCase) >= 0)
+                    string favTitle = favs[i];
+                    if (string.IsNullOrEmpty(favTitle)) continue;
+                    AppCatalogEntry matched = null;
+                    for (int j = 0; j < catalog.Count; j++)
                     {
-                        matched = catalog[j];
-                        break;
+                        if (catalog[j] == null || string.IsNullOrEmpty(catalog[j].Title)) continue;
+                        if (string.Equals(catalog[j].Title, favTitle, StringComparison.OrdinalIgnoreCase) ||
+                            catalog[j].Title.IndexOf(favTitle, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            matched = catalog[j];
+                            break;
+                        }
                     }
+                    if (matched == null) continue;
+
+                    AppCatalogEntry cap = matched;
+                    ScaleTransform chipScale = new ScaleTransform(1.0, 1.0);
+                    TranslateTransform chipLift = new TranslateTransform(0.0, 0.0);
+                    TransformGroup chipTransform = new TransformGroup();
+                    chipTransform.Children.Add(chipScale);
+                    chipTransform.Children.Add(chipLift);
+
+                    Border chip = new Border
+                    {
+                        Width = 92,
+                        Height = 70,
+                        Margin = new Thickness(3),
+                        CornerRadius = new CornerRadius(14),
+                        Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                        BorderBrush = LiquidGlassTheme.DividerBrush,
+                        BorderThickness = new Thickness(1),
+                        Cursor = Cursors.Hand,
+                        ToolTip = "Открыть " + cap.Title,
+                        RenderTransformOrigin = new Point(0.5, 0.5),
+                        RenderTransform = chipTransform
+                    };
+
+                    StackPanel sp = new StackPanel
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Image img = new Image
+                    {
+                        Source = cap.IconSource ?? (ShellController.Instance != null ? ShellController.Instance.GetIcon("finder.png") : null),
+                        Width = 30,
+                        Height = 30
+                    };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    sp.Children.Add(img);
+                    sp.Children.Add(new TextBlock
+                    {
+                        Text = cap.Title,
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                        TextAlignment = TextAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxWidth = 82,
+                        Margin = new Thickness(0, 5, 0, 0)
+                    });
+                    chip.Child = sp;
+
+                    chip.MouseEnter += delegate
+                    {
+                        chip.Background = LiquidGlassTheme.CreateHoverPillBrush();
+                        chip.BorderBrush = LiquidGlassTheme.AccentBlueBrush;
+                        AnimationHelper.AnimateScale(chipScale, 1.05, 160);
+                        DoubleAnimation liftAnim = new DoubleAnimation
+                        {
+                            To = -2.5,
+                            Duration = TimeSpan.FromMilliseconds(160),
+                            EasingFunction = AnimationHelper.SpringEaseOut
+                        };
+                        chipLift.BeginAnimation(TranslateTransform.YProperty, liftAnim);
+                    };
+                    chip.MouseLeave += delegate
+                    {
+                        chip.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+                        chip.BorderBrush = LiquidGlassTheme.DividerBrush;
+                        AnimationHelper.AnimateScale(chipScale, 1.0, 160);
+                        DoubleAnimation dropAnim = new DoubleAnimation
+                        {
+                            To = 0.0,
+                            Duration = TimeSpan.FromMilliseconds(160),
+                            EasingFunction = AnimationHelper.DefaultEaseOut
+                        };
+                        chipLift.BeginAnimation(TranslateTransform.YProperty, dropAnim);
+                    };
+                    chip.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+                    {
+                        e.Handled = true;
+                        AnimationHelper.AnimateScale(chipScale, 0.96, 80);
+                        ShellController.RunProcess(cap.Cmd, cap.Args);
+                    };
+                    chip.MouseLeftButtonUp += delegate
+                    {
+                        AnimationHelper.AnimateScale(chipScale, chip.IsMouseOver ? 1.05 : 1.0, 120);
+                    };
+
+                    _favWrap.Children.Add(chip);
+                    shown++;
                 }
-                if (matched == null) continue;
-
-                AppCatalogEntry cap = matched;
-                ScaleTransform chipScale = new ScaleTransform(1.0, 1.0);
-                TranslateTransform chipLift = new TranslateTransform(0.0, 0.0);
-                TransformGroup chipTransform = new TransformGroup();
-                chipTransform.Children.Add(chipScale);
-                chipTransform.Children.Add(chipLift);
-
-                Border chip = new Border
-                {
-                    Width = 92,
-                    Height = 70,
-                    Margin = new Thickness(3),
-                    CornerRadius = new CornerRadius(14),
-                    Background = LiquidGlassTheme.CreateGlassTileBrush(false),
-                    BorderBrush = LiquidGlassTheme.DividerBrush,
-                    BorderThickness = new Thickness(1),
-                    Cursor = Cursors.Hand,
-                    ToolTip = "Открыть " + cap.Title,
-                    RenderTransformOrigin = new Point(0.5, 0.5),
-                    RenderTransform = chipTransform
-                };
-
-                StackPanel sp = new StackPanel
-                {
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                Image img = new Image
-                {
-                    Source = cap.IconSource ?? ShellController.Instance.GetIcon("finder.png"),
-                    Width = 30,
-                    Height = 30
-                };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                sp.Children.Add(img);
-                sp.Children.Add(new TextBlock
-                {
-                    Text = cap.Title,
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.Medium,
-                    Foreground = LiquidGlassTheme.PrimaryTextBrush,
-                    TextAlignment = TextAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxWidth = 82,
-                    Margin = new Thickness(0, 5, 0, 0)
-                });
-                chip.Child = sp;
-
-                chip.MouseEnter += delegate
-                {
-                    chip.Background = LiquidGlassTheme.CreateHoverPillBrush();
-                    chip.BorderBrush = LiquidGlassTheme.AccentBlueBrush;
-                    AnimationHelper.AnimateScale(chipScale, 1.05, 160);
-                    DoubleAnimation liftAnim = new DoubleAnimation
-                    {
-                        To = -2.5,
-                        Duration = TimeSpan.FromMilliseconds(160),
-                        EasingFunction = AnimationHelper.SpringEaseOut
-                    };
-                    chipLift.BeginAnimation(TranslateTransform.YProperty, liftAnim);
-                };
-                chip.MouseLeave += delegate
-                {
-                    chip.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
-                    chip.BorderBrush = LiquidGlassTheme.DividerBrush;
-                    AnimationHelper.AnimateScale(chipScale, 1.0, 160);
-                    DoubleAnimation dropAnim = new DoubleAnimation
-                    {
-                        To = 0.0,
-                        Duration = TimeSpan.FromMilliseconds(160),
-                        EasingFunction = AnimationHelper.DefaultEaseOut
-                    };
-                    chipLift.BeginAnimation(TranslateTransform.YProperty, dropAnim);
-                };
-                chip.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-                {
-                    e.Handled = true;
-                    AnimationHelper.AnimateScale(chipScale, 0.96, 80);
-                    ShellController.RunProcess(cap.Cmd, cap.Args);
-                };
-                chip.MouseLeftButtonUp += delegate
-                {
-                    AnimationHelper.AnimateScale(chipScale, chip.IsMouseOver ? 1.05 : 1.0, 120);
-                };
-
-                _favWrap.Children.Add(chip);
-                shown++;
             }
 
             if (shown == 0)
@@ -751,19 +760,16 @@ namespace MacOSTahoe
             }
         }
 
-        private void OnTick(object sender, EventArgs e)
+        public void RefreshTelemetry()
         {
-            if (!IsVisible) return;
-            if (!IsActive) NativeMethods.SendWindowToBottom(this);
-
             if (LiquidGlassTheme.IsDarkMode != _lastDarkMode)
             {
                 ApplyThemeVisuals();
             }
 
             DateTime now = DateTime.Now;
-            _timeText.Text = now.ToString("HH:mm");
-            _dateText.Text = FormatLocalizedDate(now);
+            if (_timeText != null) _timeText.Text = now.ToString("HH:mm");
+            if (_dateText != null) _dateText.Text = FormatLocalizedDate(now);
 
             NativeMethods.MEMORYSTATUSEX mem = new NativeMethods.MEMORYSTATUSEX();
             mem.dwLength = (uint)Marshal.SizeOf(mem);
@@ -771,7 +777,10 @@ namespace MacOSTahoe
             {
                 double usedGb = (mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0);
                 double totalGb = mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
-                _ramLabel.Text = string.Format("{0:0.0} / {1:0} ГБ ({2}%)", usedGb, totalGb, mem.dwMemoryLoad);
+                if (_ramLabel != null)
+                {
+                    _ramLabel.Text = string.Format("{0:0.0} / {1:0} ГБ ({2}%)", usedGb, totalGb, mem.dwMemoryLoad);
+                }
                 AnimateBarIfChanged(_ramFillBar, _ramTrack, mem.dwMemoryLoad / 100.0, ref _lastRamBarWidth);
             }
 
@@ -785,18 +794,33 @@ namespace MacOSTahoe
                     double freeGb = di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
                     double totalGb = di.TotalSize / (1024.0 * 1024.0 * 1024.0);
                     double usedRatio = totalGb > 0.0 ? ((totalGb - freeGb) / totalGb) : 0.0;
-                    _diskLabel.Text = string.Format("Свободно {0:0} ГБ", freeGb);
+                    if (_diskLabel != null)
+                    {
+                        _diskLabel.Text = string.Format("Свободно {0:0} ГБ", freeGb);
+                    }
                     AnimateBarIfChanged(_diskFillBar, _diskTrack, usedRatio, ref _lastDiskBarWidth);
                 }
             }
             catch { }
 
+            int winCount = 0;
             if (ShellController.Instance != null)
             {
-                int winCount = ShellController.Instance.GetOpenApplicationWindows().Count;
-                _appsLabel.Text = string.Format("{0} активных", winCount);
-                AnimateBarIfChanged(_appsFillBar, _appsTrack, winCount / 14.0, ref _lastAppsBarWidth);
+                List<OpenWindowEntry> wins = ShellController.Instance.GetOpenApplicationWindows();
+                if (wins != null) winCount = wins.Count;
             }
+            if (_appsLabel != null)
+            {
+                _appsLabel.Text = string.Format("{0} активных", winCount);
+            }
+            AnimateBarIfChanged(_appsFillBar, _appsTrack, winCount / 14.0, ref _lastAppsBarWidth);
+        }
+
+        private void OnTick(object sender, EventArgs e)
+        {
+            if (!IsVisible) return;
+            if (!IsActive) NativeMethods.SendWindowToBottom(this);
+            RefreshTelemetry();
         }
     }
 }

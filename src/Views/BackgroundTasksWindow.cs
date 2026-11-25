@@ -52,6 +52,7 @@ namespace MacOSTahoe
         private TextBlock _refreshText;
 
         private StackPanel _itemsListPanel;
+        private List<BackgroundAppItem> _lastAppsList;
         private readonly List<Border> _footerChips = new List<Border>();
         private readonly List<TextBlock> _footerTexts = new List<TextBlock>();
         private readonly string[] _footerIcons = new string[] { "play", "shield", "settings" };
@@ -328,7 +329,7 @@ namespace MacOSTahoe
             {
                 e.Handled = true;
                 NativeMethods.ToggleNativeTaskbar();
-                if (ShellController.Instance != null)
+                if (ShellController.Instance != null && ShellController.Instance.Config != null)
                 {
                     ShellController.Instance.Config.HideWindowsTaskbar = !NativeMethods.IsNativeTaskbarVisible();
                     ShellController.Instance.SaveConfig();
@@ -489,7 +490,7 @@ namespace MacOSTahoe
             Content = _card;
         }
 
-        private void ApplyThemeVisuals()
+        public void ApplyThemeVisuals()
         {
             if (_card != null)
             {
@@ -558,6 +559,11 @@ namespace MacOSTahoe
             for (int i = 0; i < _footerTexts.Count; i++)
             {
                 _footerTexts[i].Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            }
+
+            if (_lastAppsList != null)
+            {
+                RenderAppsList(_lastAppsList);
             }
         }
 
@@ -729,7 +735,7 @@ namespace MacOSTahoe
             ApplyThemeVisuals();
             RefreshTasks();
             Left = Math.Max(10, SystemParameters.PrimaryScreenWidth - Width - 12);
-            Top = (ShellController.Instance != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
+            Top = (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
 
             if (_card != null) _card.Opacity = 0.0;
             Show();
@@ -754,6 +760,11 @@ namespace MacOSTahoe
                 }
                 if (onCompleted != null) onCompleted();
             });
+        }
+
+        public void RefreshProcessList()
+        {
+            RefreshTasks();
         }
 
         public void RefreshTasks()
@@ -936,44 +947,8 @@ namespace MacOSTahoe
                     return b.MemoryMb.CompareTo(a.MemoryMb);
                 });
 
-                _countText.Text = string.Format("Найдено: {0} активных приложений в трее", list.Count);
-
-                if (list.Count == 0)
-                {
-                    Border emptyBox = new Border
-                    {
-                        Padding = new Thickness(16, 24, 16, 24),
-                        Background = LiquidGlassTheme.CreateGlassTileBrush(false),
-                        BorderBrush = LiquidGlassTheme.DividerBrush,
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(12),
-                        Margin = new Thickness(0, 10, 0, 10)
-                    };
-                    StackPanel emptyStack = new StackPanel
-                    {
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    UIElement emptyIcon = LiquidGlassTheme.CreateSfIcon("apps", 24.0, LiquidGlassTheme.MutedTextBrush);
-                    FrameworkElement emptyFe = emptyIcon as FrameworkElement;
-                    if (emptyFe != null) emptyFe.Margin = new Thickness(0, 0, 0, 8);
-                    emptyStack.Children.Add(emptyIcon);
-                    emptyStack.Children.Add(new TextBlock
-                    {
-                        Text = "Нет активных фоновых программ в трее",
-                        FontSize = 12,
-                        Foreground = LiquidGlassTheme.MutedTextBrush,
-                        HorizontalAlignment = HorizontalAlignment.Center
-                    });
-                    emptyBox.Child = emptyStack;
-                    _itemsListPanel.Children.Add(emptyBox);
-                    return;
-                }
-
-                for (int i = 0; i < list.Count; i++)
-                {
-                    _itemsListPanel.Children.Add(CreateAppRow(list[i]));
-                }
+                _lastAppsList = list;
+                RenderAppsList(list);
             }
             finally
             {
@@ -985,6 +960,53 @@ namespace MacOSTahoe
                     }
                 }
                 runningMap.Clear();
+            }
+        }
+
+        private void RenderAppsList(List<BackgroundAppItem> list)
+        {
+            if (_itemsListPanel == null || list == null) return;
+            _itemsListPanel.Children.Clear();
+            if (_countText != null)
+            {
+                _countText.Text = string.Format("Найдено: {0} активных приложений в трее", list.Count);
+            }
+
+            if (list.Count == 0)
+            {
+                Border emptyBox = new Border
+                {
+                    Padding = new Thickness(16, 24, 16, 24),
+                    Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                    BorderBrush = LiquidGlassTheme.DividerBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(12),
+                    Margin = new Thickness(0, 10, 0, 10)
+                };
+                StackPanel emptyStack = new StackPanel
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                UIElement emptyIcon = LiquidGlassTheme.CreateSfIcon("apps", 24.0, LiquidGlassTheme.MutedTextBrush);
+                FrameworkElement emptyFe = emptyIcon as FrameworkElement;
+                if (emptyFe != null) emptyFe.Margin = new Thickness(0, 0, 0, 8);
+                emptyStack.Children.Add(emptyIcon);
+                emptyStack.Children.Add(new TextBlock
+                {
+                    Text = "Нет активных фоновых программ в трее",
+                    FontSize = 12,
+                    Foreground = LiquidGlassTheme.MutedTextBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                emptyBox.Child = emptyStack;
+                _itemsListPanel.Children.Add(emptyBox);
+                return;
+            }
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                _itemsListPanel.Children.Add(CreateAppRow(list[i]));
             }
         }
 

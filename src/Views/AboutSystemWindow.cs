@@ -16,6 +16,21 @@ namespace MacOSTahoe
         private static readonly Brush _emblemGlowBrush = CreateFrozenGlowBrush();
 
         private Border _card;
+        private Border _topSheen;
+        private TextBlock _headerCaption;
+        private Border _emblemFrame;
+        private Grid _emblemClipGrid;
+        private bool _hasLogoImage = false;
+        private Border _emblemSheen;
+        private TextBlock _machineNameText;
+        private TextBlock _versionText;
+        private Border _specsCard;
+        private Border _moreBtn;
+        private TextBlock _moreBtnText;
+        private StackPanel _moreBtnRow;
+        private readonly List<Border> _specDividers = new List<Border>();
+        private readonly List<TextBlock> _specKeys = new List<TextBlock>();
+        private readonly List<TextBlock> _specVals = new List<TextBlock>();
         private ScaleTransform _scaleTransform;
         private bool _isClosing = false;
         private bool _allowDirectClose = false;
@@ -41,6 +56,7 @@ namespace MacOSTahoe
                 {
                     _isClosing = false;
                     _allowDirectClose = false;
+                    ApplyThemeVisuals();
                     if (_card != null && _scaleTransform != null)
                     {
                         _card.Opacity = 0.0;
@@ -51,6 +67,7 @@ namespace MacOSTahoe
 
             Closing += delegate(object s, CancelEventArgs e)
             {
+                if (!IsVisible || _card == null || _scaleTransform == null) return;
                 if (!_allowDirectClose && (ShellController.Instance == null || !ShellController.Instance.IsCleanShutdown))
                 {
                     e.Cancel = true;
@@ -86,7 +103,7 @@ namespace MacOSTahoe
         {
             if (_isClosing) return;
             _isClosing = true;
-            if (_card != null && _scaleTransform != null)
+            if (IsVisible && _card != null && _scaleTransform != null)
             {
                 AnimationHelper.ScaleAndFadeOut(_card, _scaleTransform, 0.94, 140, delegate
                 {
@@ -260,14 +277,14 @@ namespace MacOSTahoe
                 }
             };
 
-            Border topSheen = new Border
+            _topSheen = new Border
             {
                 Height = 40.0,
                 VerticalAlignment = VerticalAlignment.Top,
                 Background = LiquidGlassTheme.CreateTopSheenBrush(),
                 IsHitTestVisible = false
             };
-            clippedHost.Children.Add(topSheen);
+            clippedHost.Children.Add(_topSheen);
 
             StackPanel root = new StackPanel
             {
@@ -283,7 +300,7 @@ namespace MacOSTahoe
             traffic.HorizontalAlignment = HorizontalAlignment.Left;
             headerRow.Children.Add(traffic);
 
-            TextBlock headerCaption = new TextBlock
+            _headerCaption = new TextBlock
             {
                 Text = "Об этом ПК",
                 FontSize = 11.5,
@@ -293,7 +310,7 @@ namespace MacOSTahoe
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false
             };
-            headerRow.Children.Add(headerCaption);
+            headerRow.Children.Add(_headerCaption);
             root.Children.Add(headerRow);
 
             // Tahoe Glass Emblem & Ambient Glow
@@ -314,7 +331,7 @@ namespace MacOSTahoe
             };
             emblemContainer.Children.Add(ambientGlow);
 
-            Border emblemFrame = new Border
+            _emblemFrame = new Border
             {
                 Width = 84,
                 Height = 84,
@@ -324,59 +341,63 @@ namespace MacOSTahoe
                 BorderThickness = new Thickness(1.2),
                 Effect = LiquidGlassTheme.CreateSoftShadow(18.0, 4.0, 0.42)
             };
-            Grid emblemClipGrid = new Grid();
+            _emblemClipGrid = new Grid();
             RectangleGeometry emblemClip = new RectangleGeometry(new Rect(0.0, 0.0, 82.0, 82.0), 22.5, 22.5);
             if (emblemClip.CanFreeze) emblemClip.Freeze();
-            emblemClipGrid.Clip = emblemClip;
+            _emblemClipGrid.Clip = emblemClip;
 
             ImageSource logoSrc = ShellController.Instance != null ? ShellController.Instance.GetIcon("wallpaper.png") : null;
             if (logoSrc != null)
             {
+                _hasLogoImage = true;
                 Image img = new Image
                 {
                     Source = logoSrc,
                     Stretch = Stretch.UniformToFill
                 };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                emblemClipGrid.Children.Add(img);
+                _emblemClipGrid.Children.Add(img);
             }
             else
             {
-                emblemClipGrid.Children.Add(LiquidGlassTheme.CreateSfIcon("desktop", 42.0, LiquidGlassTheme.PrimaryTextBrush));
+                _hasLogoImage = false;
+                _emblemClipGrid.Children.Add(LiquidGlassTheme.CreateSfIcon("desktop", 42.0, LiquidGlassTheme.PrimaryTextBrush));
             }
 
-            Border emblemSheen = new Border
+            _emblemSheen = new Border
             {
                 Height = 32,
                 VerticalAlignment = VerticalAlignment.Top,
                 Background = LiquidGlassTheme.CreateTopSheenBrush(),
                 IsHitTestVisible = false
             };
-            emblemClipGrid.Children.Add(emblemSheen);
-            emblemFrame.Child = emblemClipGrid;
-            emblemContainer.Children.Add(emblemFrame);
+            _emblemClipGrid.Children.Add(_emblemSheen);
+            _emblemFrame.Child = _emblemClipGrid;
+            emblemContainer.Children.Add(_emblemFrame);
             root.Children.Add(emblemContainer);
 
-            root.Children.Add(new TextBlock
+            _machineNameText = new TextBlock
             {
                 Text = Environment.MachineName,
                 FontSize = 21,
                 FontWeight = FontWeights.Bold,
                 Foreground = LiquidGlassTheme.PrimaryTextBrush,
                 HorizontalAlignment = HorizontalAlignment.Center
-            });
+            };
+            root.Children.Add(_machineNameText);
 
-            root.Children.Add(new TextBlock
+            _versionText = new TextBlock
             {
                 Text = "Tahoe Liquid Glass • v26.2",
                 FontSize = 12,
                 Foreground = LiquidGlassTheme.SecondaryTextBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 2, 0, 16)
-            });
+            };
+            root.Children.Add(_versionText);
 
             // Hardware Specs Glass Card
-            Border specsCard = new Border
+            _specsCard = new Border
             {
                 CornerRadius = new CornerRadius(14),
                 Background = LiquidGlassTheme.CreateGlassTileBrush(false),
@@ -394,8 +415,8 @@ namespace MacOSTahoe
                 ? ShellController.Instance.InstalledApps.Count
                 : 0;
             specsStack.Children.Add(CreateSpecRow("Каталог", string.Format("{0} приложений", appCount), true));
-            specsCard.Child = specsStack;
-            root.Children.Add(specsCard);
+            _specsCard.Child = specsStack;
+            root.Children.Add(_specsCard);
 
             // Action Buttons Row
             StackPanel btnRow = new StackPanel
@@ -415,14 +436,14 @@ namespace MacOSTahoe
             settingsBtn.Margin = new Thickness(0, 0, 8, 0);
             btnRow.Children.Add(settingsBtn);
 
-            Border moreBtn = CreateActionButton("info", "Параметры ОС...", false, delegate
+            _moreBtn = CreateActionButton("info", "Параметры ОС...", false, delegate
             {
                 CloseAnimated(delegate
                 {
                     ShellController.RunProcess("explorer.exe", "ms-settings:about");
                 });
             });
-            btnRow.Children.Add(moreBtn);
+            btnRow.Children.Add(_moreBtn);
 
             root.Children.Add(btnRow);
 
@@ -431,44 +452,109 @@ namespace MacOSTahoe
             Content = _card;
         }
 
+        public void ApplyThemeVisuals()
+        {
+            if (_card != null)
+            {
+                _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
+                _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            }
+            if (_topSheen != null) _topSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            if (_headerCaption != null) _headerCaption.Foreground = LiquidGlassTheme.MutedTextBrush;
+            if (_emblemFrame != null)
+            {
+                _emblemFrame.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+                _emblemFrame.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            }
+            if (!_hasLogoImage && _emblemClipGrid != null && _emblemClipGrid.Children.Count > 0)
+            {
+                _emblemClipGrid.Children.RemoveAt(0);
+                _emblemClipGrid.Children.Insert(0, LiquidGlassTheme.CreateSfIcon("desktop", 42.0, LiquidGlassTheme.PrimaryTextBrush));
+            }
+            if (_emblemSheen != null) _emblemSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            if (_machineNameText != null) _machineNameText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_versionText != null) _versionText.Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            if (_specsCard != null)
+            {
+                _specsCard.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+                _specsCard.BorderBrush = LiquidGlassTheme.DividerBrush;
+            }
+            for (int i = 0; i < _specDividers.Count; i++)
+            {
+                _specDividers[i].Background = LiquidGlassTheme.DividerBrush;
+            }
+            for (int i = 0; i < _specKeys.Count; i++)
+            {
+                _specKeys[i].Foreground = LiquidGlassTheme.SecondaryTextBrush;
+            }
+            for (int i = 0; i < _specVals.Count; i++)
+            {
+                _specVals[i].Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            }
+            if (_moreBtn != null)
+            {
+                _moreBtn.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+                _moreBtn.BorderBrush = LiquidGlassTheme.DividerBrush;
+            }
+            if (_moreBtnText != null) _moreBtnText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            if (_moreBtnRow != null && _moreBtnRow.Children.Count > 0)
+            {
+                UIElement icon = LiquidGlassTheme.CreateSfIcon("info", 12.5, LiquidGlassTheme.PrimaryTextBrush);
+                FrameworkElement iconFe = icon as FrameworkElement;
+                if (iconFe != null) iconFe.Margin = new Thickness(0, 0, 6, 0);
+                _moreBtnRow.Children.RemoveAt(0);
+                _moreBtnRow.Children.Insert(0, icon);
+            }
+        }
+
         private Border CreateActionButton(string sfIcon, string label, bool primary, Action onClick)
         {
-            Brush restBg = primary ? LiquidGlassTheme.CreateAccentGradientBrush() : LiquidGlassTheme.CreateGlassTileBrush(false);
-            Brush restFg = primary ? Brushes.White : LiquidGlassTheme.PrimaryTextBrush;
-            Brush hoverBg = primary ? LiquidGlassTheme.AccentBlueBrush : LiquidGlassTheme.CreateHoverPillBrush();
-
             Border btn = new Border
             {
                 CornerRadius = new CornerRadius(10),
-                Background = restBg,
+                Background = primary ? LiquidGlassTheme.CreateAccentGradientBrush() : LiquidGlassTheme.CreateGlassTileBrush(false),
                 BorderBrush = primary ? Brushes.Transparent : LiquidGlassTheme.DividerBrush,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(12, 7, 13, 7),
                 Cursor = Cursors.Hand
             };
 
+            Brush initialFg = primary ? Brushes.White : LiquidGlassTheme.PrimaryTextBrush;
             StackPanel row = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            UIElement icon = LiquidGlassTheme.CreateSfIcon(sfIcon, 12.5, restFg);
+            UIElement icon = LiquidGlassTheme.CreateSfIcon(sfIcon, 12.5, initialFg);
             FrameworkElement iconFe = icon as FrameworkElement;
             if (iconFe != null) iconFe.Margin = new Thickness(0, 0, 6, 0);
             row.Children.Add(icon);
 
-            row.Children.Add(new TextBlock
+            TextBlock tb = new TextBlock
             {
                 Text = label,
-                Foreground = restFg,
+                Foreground = initialFg,
                 FontSize = 12,
                 FontWeight = primary ? FontWeights.SemiBold : FontWeights.Medium,
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            row.Children.Add(tb);
             btn.Child = row;
 
-            btn.MouseEnter += delegate { btn.Background = hoverBg; };
-            btn.MouseLeave += delegate { btn.Background = restBg; };
+            if (!primary)
+            {
+                _moreBtnText = tb;
+                _moreBtnRow = row;
+            }
+
+            btn.MouseEnter += delegate
+            {
+                btn.Background = primary ? LiquidGlassTheme.AccentBlueBrush : LiquidGlassTheme.CreateHoverPillBrush();
+            };
+            btn.MouseLeave += delegate
+            {
+                btn.Background = primary ? LiquidGlassTheme.CreateAccentGradientBrush() : LiquidGlassTheme.CreateGlassTileBrush(false);
+            };
             btn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
@@ -482,12 +568,14 @@ namespace MacOSTahoe
             StackPanel container = new StackPanel();
             if (addTopDivider)
             {
-                container.Children.Add(new Border
+                Border div = new Border
                 {
                     Height = 1,
                     Background = LiquidGlassTheme.DividerBrush,
                     Margin = new Thickness(0, 2, 0, 2)
-                });
+                };
+                _specDividers.Add(div);
+                container.Children.Add(div);
             }
 
             Grid g = new Grid { Margin = new Thickness(0, 5, 0, 5) };
@@ -503,6 +591,7 @@ namespace MacOSTahoe
                 Margin = new Thickness(0, 0, 12, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            _specKeys.Add(k);
             Grid.SetColumn(k, 0);
             g.Children.Add(k);
 
@@ -516,6 +605,7 @@ namespace MacOSTahoe
                 ToolTip = val,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            _specVals.Add(v);
             Grid.SetColumn(v, 1);
             g.Children.Add(v);
 
