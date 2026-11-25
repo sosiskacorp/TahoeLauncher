@@ -96,7 +96,6 @@ namespace MacOSTahoe
         private int _totalPages = 1;
         private int _selectedOnPage = 0;
         private int _desiredSelectedOnPage = 0;
-        private bool _gridNavActive = false;
         private bool _isClosing = false;
         private int _animGeneration = 0;
 
@@ -285,7 +284,6 @@ namespace MacOSTahoe
                 }
                 _currentPage = 0;
                 _desiredSelectedOnPage = 0;
-                _gridNavActive = false;
                 RenderAppGrid(_filterBox.Text.Trim(), 0, false);
             };
             Grid.SetColumn(_filterBox, 1);
@@ -622,7 +620,6 @@ namespace MacOSTahoe
                 if (_pageTiles.Count > 0)
                 {
                     e.Handled = true;
-                    _gridNavActive = true;
                     int next = _selectedOnPage + ColumnsPerPage;
                     if (next < _pageTiles.Count)
                     {
@@ -652,7 +649,6 @@ namespace MacOSTahoe
                 if (_pageTiles.Count > 0)
                 {
                     e.Handled = true;
-                    _gridNavActive = true;
                     int prev = _selectedOnPage - ColumnsPerPage;
                     if (prev >= 0)
                     {
@@ -670,15 +666,10 @@ namespace MacOSTahoe
 
             if (e.Key == Key.Right)
             {
-                bool allowGridRight = !_filterBox.IsKeyboardFocusWithin ||
-                    string.IsNullOrEmpty(_filterBox.Text) ||
-                    _gridNavActive ||
-                    (_filterBox.SelectionLength == 0 && _filterBox.CaretIndex >= _filterBox.Text.Length);
-
-                if (allowGridRight && _pageTiles.Count > 0)
+                bool hasModifiers = (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control | ModifierKeys.Alt)) != 0;
+                if (!hasModifiers && _pageTiles.Count > 0)
                 {
                     e.Handled = true;
-                    _gridNavActive = true;
                     if (_selectedOnPage + 1 < _pageTiles.Count)
                     {
                         _selectedOnPage++;
@@ -694,14 +685,10 @@ namespace MacOSTahoe
 
             if (e.Key == Key.Left)
             {
-                bool allowGridLeft = !_filterBox.IsKeyboardFocusWithin ||
-                    string.IsNullOrEmpty(_filterBox.Text) ||
-                    _gridNavActive;
-
-                if (allowGridLeft && _pageTiles.Count > 0)
+                bool hasModifiers = (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control | ModifierKeys.Alt)) != 0;
+                if (!hasModifiers && _pageTiles.Count > 0)
                 {
                     e.Handled = true;
-                    _gridNavActive = true;
                     if (_selectedOnPage > 0)
                     {
                         _selectedOnPage--;
@@ -737,7 +724,13 @@ namespace MacOSTahoe
 
         public void OnCatalogUpdated()
         {
-            RenderAppGrid(_filterBox.Text.Trim(), 0, false);
+            RenderAppGrid(_filterBox != null ? _filterBox.Text.Trim() : "", 0, false);
+        }
+
+        public void ApplyThemeVisuals()
+        {
+            RebuildCategoryPills();
+            RenderAppGrid(_filterBox != null ? _filterBox.Text.Trim() : "", 0, false);
         }
 
         private void LaunchEntry(AppCatalogEntry entry)
@@ -1227,7 +1220,6 @@ namespace MacOSTahoe
             if (_clearFilterBtn != null) _clearFilterBtn.Visibility = Visibility.Collapsed;
             _currentPage = 0;
             _desiredSelectedOnPage = 0;
-            _gridNavActive = false;
 
             RebuildCategoryPills();
             RenderAppGrid("", 0, true);

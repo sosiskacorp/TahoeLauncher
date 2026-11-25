@@ -112,6 +112,7 @@ namespace MacOSTahoe
         // =====================================================================
         private StackPanel _spacesStack;
         private Border _spacesContainer;
+        private Border _spacesTopSheen;
         private TextBlock _spacesCountPillText;
         private StackPanel _windowsHost;
         private TextBlock _subTitle;
@@ -246,7 +247,7 @@ namespace MacOSTahoe
             };
 
             Grid spacesOuterGrid = new Grid();
-            Border topSheen = new Border
+            _spacesTopSheen = new Border
             {
                 Height = 36,
                 CornerRadius = new CornerRadius(19, 19, 0, 0),
@@ -254,7 +255,7 @@ namespace MacOSTahoe
                 VerticalAlignment = VerticalAlignment.Top,
                 IsHitTestVisible = false
             };
-            spacesOuterGrid.Children.Add(topSheen);
+            spacesOuterGrid.Children.Add(_spacesTopSheen);
 
             StackPanel spacesPanel = new StackPanel
             {
@@ -375,14 +376,16 @@ namespace MacOSTahoe
             TextBlock unusedLabel1;
             Border splitViewBtn = CreateActionPill("spaces", "Split View", out unusedLabel1, delegate
             {
-                List<OpenWindowEntry> wins = ShellController.Instance.GetOpenApplicationWindows();
+                List<OpenWindowEntry> wins = ShellController.Instance != null
+                    ? ShellController.Instance.GetOpenApplicationWindows()
+                    : new List<OpenWindowEntry>();
                 HideAnimated(delegate
                 {
-                    if (wins.Count >= 2)
+                    if (ShellController.Instance != null && wins.Count >= 2)
                     {
                         ShellController.Instance.EnterSplitView(wins[0].Hwnd, wins[1].Hwnd, 0.5);
                     }
-                    else if (wins.Count == 1)
+                    else if (ShellController.Instance != null && wins.Count == 1)
                     {
                         ShellController.Instance.StartSplitViewWithPicker(wins[0].Hwnd, true);
                     }
@@ -398,10 +401,13 @@ namespace MacOSTahoe
             TextBlock unusedLabel2;
             Border minAllBtn = CreateActionPill("minimize", "Свернуть все (F11)", out unusedLabel2, delegate
             {
-                List<OpenWindowEntry> list = ShellController.Instance.GetOpenApplicationWindows();
-                for (int i = 0; i < list.Count; i++)
+                if (ShellController.Instance != null)
                 {
-                    NativeMethods.ShowWindow(list[i].Hwnd, NativeMethods.SW_SHOWMINIMIZED);
+                    List<OpenWindowEntry> list = ShellController.Instance.GetOpenApplicationWindows();
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        NativeMethods.ShowWindow(list[i].Hwnd, NativeMethods.SW_SHOWMINIMIZED);
+                    }
                 }
                 HideAnimated();
             });
@@ -508,6 +514,20 @@ namespace MacOSTahoe
                 if (onClick != null) onClick();
             };
             return b;
+        }
+
+        public void ApplyThemeVisuals()
+        {
+            if (_spacesContainer != null)
+            {
+                _spacesContainer.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            }
+            if (_spacesTopSheen != null)
+            {
+                _spacesTopSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            }
+            RefreshSpacesBar();
+            PopulateWindows(false);
         }
 
         public void ShowAnimated()
@@ -860,11 +880,8 @@ namespace MacOSTahoe
                         {
                             ShellController.Instance.CloseSpace(index);
                         }
-                        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(delegate
-                        {
-                            RefreshSpacesBar();
-                            PopulateWindows(false);
-                        }));
+                        RefreshSpacesBar();
+                        PopulateWindows(false);
                     };
                     cardGrid.Children.Add(closeSpaceBtn);
                 }
@@ -1019,11 +1036,8 @@ namespace MacOSTahoe
                     {
                         ShellController.Instance.CreateNewSpace();
                     }
-                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(delegate
-                    {
-                        RefreshSpacesBar();
-                        PopulateWindows(true);
-                    }));
+                    RefreshSpacesBar();
+                    PopulateWindows(true);
                 };
                 _spacesStack.Children.Add(addBtn);
             }
@@ -1138,21 +1152,28 @@ namespace MacOSTahoe
         private void PopulateWindows(bool animateStagger = true)
         {
             _windowsHost.Children.Clear();
-            if (ShellController.Instance == null) return;
-
-            List<OpenWindowEntry> allWins = ShellController.Instance.GetOpenApplicationWindows();
+            List<OpenWindowEntry> allWins = ShellController.Instance != null
+                ? ShellController.Instance.GetOpenApplicationWindows()
+                : new List<OpenWindowEntry>();
             List<OpenWindowEntry> wins = new List<OpenWindowEntry>();
             for (int i = 0; i < allWins.Count; i++)
             {
                 IntPtr h = allWins[i].Hwnd;
                 if (_closingHwnds.Contains(h)) continue;
 
-                int space;
-                if (!ShellController.Instance.WindowSpaceMap.TryGetValue(h, out space))
+                int space = _currentSpaceIndex;
+                if (ShellController.Instance != null)
                 {
-                    int assigned = ShellController.Instance.GetAppSpaceAssignment(allWins[i].ProcessName);
-                    space = (assigned >= 0 && assigned < ShellController.Instance.Config.Spaces.Count) ? assigned : ShellController.Instance.Config.CurrentSpaceIndex;
-                    ShellController.Instance.WindowSpaceMap[h] = space;
+                    if (!ShellController.Instance.WindowSpaceMap.TryGetValue(h, out space))
+                    {
+                        int assigned = ShellController.Instance.GetAppSpaceAssignment(allWins[i].ProcessName);
+                        int spaceCount = (ShellController.Instance.Config != null && ShellController.Instance.Config.Spaces != null)
+                            ? ShellController.Instance.Config.Spaces.Count
+                            : 1;
+                        int curIdx = ShellController.Instance.Config != null ? ShellController.Instance.Config.CurrentSpaceIndex : 0;
+                        space = (assigned >= 0 && assigned < spaceCount) ? assigned : curIdx;
+                        ShellController.Instance.WindowSpaceMap[h] = space;
+                    }
                 }
                 if (space == _currentSpaceIndex)
                 {
@@ -1419,7 +1440,10 @@ namespace MacOSTahoe
                 cardClosing = true;
 
                 _closingHwnds.Add(win.Hwnd);
-                NativeMethods.PostMessage(win.Hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+                if (win.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(win.Hwnd))
+                {
+                    NativeMethods.PostMessage(win.Hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+                }
 
                 AnimationHelper.ScaleAndFadeOut(card, cardScale, 0.84, 150, delegate
                 {

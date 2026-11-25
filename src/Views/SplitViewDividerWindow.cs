@@ -55,6 +55,7 @@ namespace MacOSTahoe
         public double SplitRatio { get; set; }
 
         private Border _trackBorder;
+        private Border _topSheen;
         private Border _grabPill;
         private ScaleTransform _pillScale;
         private bool _isDragging = false;
@@ -129,6 +130,10 @@ namespace MacOSTahoe
                     {
                         ShellController.Instance.ExitSplitView();
                     }
+                    else
+                    {
+                        StopSplitView();
+                    }
                 }
             };
         }
@@ -171,7 +176,7 @@ namespace MacOSTahoe
             };
 
             Grid trackGrid = new Grid();
-            Border topSheen = new Border
+            _topSheen = new Border
             {
                 Height = 60,
                 CornerRadius = new CornerRadius(4, 4, 0, 0),
@@ -179,7 +184,7 @@ namespace MacOSTahoe
                 VerticalAlignment = VerticalAlignment.Top,
                 IsHitTestVisible = false
             };
-            trackGrid.Children.Add(topSheen);
+            trackGrid.Children.Add(_topSheen);
 
             _grabPill = new Border
             {
@@ -198,6 +203,15 @@ namespace MacOSTahoe
             trackGrid.Children.Add(_grabPill);
             _trackBorder.Child = trackGrid;
             Content = _trackBorder;
+        }
+
+        public void ApplyThemeVisuals()
+        {
+            if (_topSheen != null)
+            {
+                _topSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            }
+            SetHoverVisual(IsMouseOver, _isDragging);
         }
 
         private void SetHoverVisual(bool hovered, bool dragging)
@@ -335,9 +349,18 @@ namespace MacOSTahoe
 
         public void ApplyLayout()
         {
+            if (double.IsNaN(SplitRatio) || double.IsInfinity(SplitRatio))
+            {
+                SplitRatio = 0.5;
+            }
+            double safeRatio = Math.Max(0.20, Math.Min(0.80, SplitRatio));
+            SplitRatio = safeRatio;
+
             NativeMethods.RECT work = SnapHelper.GetPrimaryWorkAreaPixels();
             double dpi = NativeMethods.GetDpiScale(this);
+            if (dpi <= 0.0 || double.IsNaN(dpi) || double.IsInfinity(dpi)) dpi = 1.0;
             int dockPx = (ShellController.Instance != null && ShellController.Instance.Dock != null &&
+                          ShellController.Instance.Config != null &&
                           ShellController.Instance.Config.ShowDock && !ShellController.Instance.Config.DockAutoHide)
                 ? (int)Math.Round(76.0 * dpi)
                 : 0;
@@ -345,7 +368,7 @@ namespace MacOSTahoe
             int workW = Math.Max(400, work.Right - work.Left);
             int usableH = Math.Max(200, (work.Bottom - work.Top) - dockPx);
             int topPx = work.Top;
-            int splitPx = work.Left + (int)Math.Round(workW * SplitRatio);
+            int splitPx = work.Left + (int)Math.Round(workW * safeRatio);
             int halfGapPx = Math.Max(4, (int)Math.Round(5.0 * dpi));
 
             Width = 14;
@@ -486,6 +509,7 @@ namespace MacOSTahoe
             sp.Children.Add(CreateMenuRow("close", "Выйти из Split View (Esc)", true, delegate
             {
                 if (ShellController.Instance != null) ShellController.Instance.ExitSplitView();
+                else StopSplitView();
             }));
 
             cardGrid.Children.Add(sp);

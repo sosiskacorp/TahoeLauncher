@@ -215,6 +215,15 @@ namespace MacOSTahoe
             ApplyTheme();
         }
 
+        public void ApplyThemeVisuals()
+        {
+            ApplyTheme();
+            if (_cardsWrap != null && _cardsWrap.Children.Count > 0)
+            {
+                RebuildCards();
+            }
+        }
+
         private void ApplyTheme()
         {
             if (_outer != null)
@@ -268,10 +277,10 @@ namespace MacOSTahoe
 
             double screenW = SystemParameters.PrimaryScreenWidth;
             double screenH = SystemParameters.PrimaryScreenHeight;
-            double topBarH = (ShellController.Instance != null && ShellController.Instance.Config.ShowTopBar) ? 32.0 : 0.0;
-            double dockH = (ShellController.Instance != null && ShellController.Instance.Config.ShowDock && !ShellController.Instance.Config.DockAutoHide) ? 76.0 : 0.0;
-            double usableH = screenH - topBarH - dockH;
-            double halfW = screenW / 2.0;
+            double topBarH = (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBar) ? 32.0 : 0.0;
+            double dockH = (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowDock && !ShellController.Instance.Config.DockAutoHide) ? 76.0 : 0.0;
+            double usableH = Math.Max(240.0, screenH - topBarH - dockH);
+            double halfW = Math.Max(320.0, screenW / 2.0);
 
             if (firstIsLeft)
             {
@@ -288,6 +297,22 @@ namespace MacOSTahoe
                 Height = usableH;
             }
 
+            List<UIElement> candidateCards = RebuildCards();
+
+            _outer.Opacity = 0.0;
+            Show();
+            Activate();
+            Focus();
+
+            AnimationHelper.SpringPopIn(_outer, _outerScale, 0.91, 240);
+            if (candidateCards.Count > 0)
+            {
+                AnimationHelper.StaggerFadeSlideIn(candidateCards, 18.0, 10.0, 200.0);
+            }
+        }
+
+        private List<UIElement> RebuildCards()
+        {
             _cardsWrap.Children.Clear();
             List<OpenWindowEntry> allWins = (ShellController.Instance != null)
                 ? ShellController.Instance.GetOpenApplicationWindows()
@@ -332,16 +357,7 @@ namespace MacOSTahoe
                 _cardsWrap.Children.Add(noWins);
             }
 
-            _outer.Opacity = 0.0;
-            Show();
-            Activate();
-            Focus();
-
-            AnimationHelper.SpringPopIn(_outer, _outerScale, 0.91, 240);
-            if (candidateCards.Count > 0)
-            {
-                AnimationHelper.StaggerFadeSlideIn(candidateCards, 18.0, 10.0, 200.0);
-            }
+            return candidateCards;
         }
 
         private Border CreateWindowCard(OpenWindowEntry win)

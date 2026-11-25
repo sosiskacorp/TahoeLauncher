@@ -50,6 +50,7 @@ namespace MacOSTahoe
         // =====================================================================
         private StackPanel _shelfStack;
         private Border _glassCard;
+        private Border _topSheen;
         private TranslateTransform _translateTransform;
         private bool _isClosing = false;
         private bool _suppressVisibleAnim = false;
@@ -63,6 +64,7 @@ namespace MacOSTahoe
         private bool _isCardDragging = false;
         private Point _dragStartPoint;
         private StageGroup _draggedGroup;
+        private readonly Dictionary<IntPtr, DateTime> _closingHwnds = new Dictionary<IntPtr, DateTime>();
 
         private const double NORMAL_WIDTH = 144.0;
         private const double COLLAPSED_WIDTH = 10.0;
@@ -90,6 +92,12 @@ namespace MacOSTahoe
 
             IsVisibleChanged += delegate(object s, DependencyPropertyChangedEventArgs e)
             {
+                if ((bool)e.NewValue && ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden)
+                {
+                    Visibility = Visibility.Collapsed;
+                    _suppressVisibleAnim = false;
+                    return;
+                }
                 if ((bool)e.NewValue && !_suppressVisibleAnim && !_isClosing && _glassCard != null && _translateTransform != null)
                 {
                     bool collapsedAutoHide = ShellController.Instance != null &&
@@ -153,6 +161,7 @@ namespace MacOSTahoe
         private void SetAutoHideExpanded(bool expanded)
         {
             if (_glassCard == null || _translateTransform == null) return;
+            if (expanded && ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden) return;
             if (expanded)
             {
                 if (Width != NORMAL_WIDTH)
@@ -181,6 +190,11 @@ namespace MacOSTahoe
 
         public void ShowAnimated()
         {
+            if (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden)
+            {
+                if (IsVisible) Hide();
+                return;
+            }
             _isClosing = false;
             UpdateDimensions();
             _suppressVisibleAnim = true;
@@ -267,7 +281,7 @@ namespace MacOSTahoe
             Grid shellGrid = new Grid();
 
             // Specular inner top highlight rim
-            Border topSheen = new Border
+            _topSheen = new Border
             {
                 Height = 36,
                 CornerRadius = new CornerRadius(19, 19, 0, 0),
@@ -275,7 +289,7 @@ namespace MacOSTahoe
                 VerticalAlignment = VerticalAlignment.Top,
                 IsHitTestVisible = false
             };
-            shellGrid.Children.Add(topSheen);
+            shellGrid.Children.Add(_topSheen);
 
             Grid rootGrid = new Grid { Margin = new Thickness(6, 10, 6, 10) };
             rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -430,6 +444,12 @@ namespace MacOSTahoe
                 return;
             }
 
+            if (ShellController.Instance.IsFullscreenUiHidden)
+            {
+                if (Visibility != Visibility.Collapsed) Visibility = Visibility.Collapsed;
+                return;
+            }
+
             // Auto-hide when active foreground window on primary monitor is Maximized / Fullscreen
             IntPtr fg = NativeMethods.GetForegroundWindow();
             if (fg != IntPtr.Zero && NativeMethods.IsWindow(fg) && !NativeMethods.IsDesktopWindow(fg))
@@ -480,9 +500,59 @@ namespace MacOSTahoe
             RefreshShelf();
         }
 
+        public void ApplyThemeVisuals()
+        {
+            if (_glassCard != null)
+            {
+                _glassCard.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            }
+            if (_topSheen != null)
+            {
+                _topSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
+            }
+            _lastRenderedSignature = "";
+            UpdateDesktopBtnState(true);
+            if (IsVisible && ShellController.Instance != null &&
+                ShellController.Instance.Config.EnableStageManager &&
+                !ShellController.Instance.IsFullscreenUiHidden)
+            {
+                RefreshShelf();
+            }
+        }
+
+        private bool IsGroupFullyClosing(StageGroup g)
+        {
+            if (g == null || g.Windows == null || g.Windows.Count == 0) return false;
+            if (_closingHwnds.Count == 0) return false;
+            for (int i = 0; i < g.Windows.Count; i++)
+            {
+                if (!_closingHwnds.ContainsKey(g.Windows[i].Hwnd)) return false;
+            }
+            return true;
+        }
+
+        private void PruneClosingHwnds()
+        {
+            if (_closingHwnds.Count == 0) return;
+            DateTime now = DateTime.UtcNow;
+            List<IntPtr> expired = null;
+            foreach (KeyValuePair<IntPtr, DateTime> kv in _closingHwnds)
+            {
+                if ((now - kv.Value).TotalSeconds > 2.5 || !NativeMethods.IsWindow(kv.Key))
+                {
+                    if (expired == null) expired = new List<IntPtr>();
+                    expired.Add(kv.Key);
+                }
+            }
+            if (expired != null)
+            {
+                for (int i = 0; i < expired.Count; i++) _closingHwnds.Remove(expired[i]);
+            }
+        }
+
         public void RefreshShelf()
         {
-            if (ShellController.Instance == null || !ShellController.Instance.Config.EnableStageManager)
+            if (ShellController.Instance == null || !ShellController.Instance.Config.EnableStageManager || ShellController.Instance.IsFullscreenUiHidden)
             {
                 if (IsVisible) Hide();
                 return;
@@ -494,6 +564,7 @@ namespace MacOSTahoe
                 Show();
             }
 
+            PruneClosingHwnds();
             List<StageGroup> allGroups = ShellController.Instance.RefreshStageGroups();
             StageGroup activeGroup = ShellController.Instance.ActiveStageGroup;
 
@@ -508,6 +579,7 @@ namespace MacOSTahoe
             {
                 StageGroup g = allGroups[i];
                 if (g == activeGroup && !ShellController.Instance.IsStageDesktopRevealed) continue;
+                if (IsGroupFullyClosing(g)) continue;
                 sig.Append(g.Id).Append(":").Append(g.Windows.Count).Append(";");
                 sigCount++;
             }
@@ -529,6 +601,7 @@ namespace MacOSTahoe
             {
                 StageGroup g = allGroups[i];
                 if (g == activeGroup && !ShellController.Instance.IsStageDesktopRevealed) continue;
+                if (IsGroupFullyClosing(g)) continue;
 
                 Border card = CreateStageCard(g);
                 _shelfStack.Children.Add(card);
@@ -769,14 +842,21 @@ namespace MacOSTahoe
 
             Border closeBtn = CreateCardActionPill("close", "Закрыть", true, delegate
             {
+                DateTime now = DateTime.UtcNow;
                 for (int i = 0; i < group.Windows.Count; i++)
                 {
-                    NativeMethods.PostMessage(group.Windows[i].Hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+                    IntPtr wh = group.Windows[i].Hwnd;
+                    _closingHwnds[wh] = now;
+                    if (wh != IntPtr.Zero && NativeMethods.IsWindow(wh))
+                    {
+                        NativeMethods.PostMessage(wh, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+                    }
                 }
                 if (ShellController.Instance != null)
                 {
                     ShellController.Instance.CurrentStageGroups.Remove(group);
                 }
+                _lastRenderedSignature = "";
                 RefreshShelf();
             });
             overlayStack.Children.Add(closeBtn);

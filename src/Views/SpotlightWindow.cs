@@ -43,6 +43,9 @@ namespace MacOSTahoe
         private sealed class RowVisual
         {
             public Border Row;
+            public Border SfIconBox;
+            public string SfIconName;
+            public Border SwatchBox;
             public TextBlock TitleText;
             public TextBlock SubtitleText;
             public Border BadgeBorder;
@@ -334,7 +337,7 @@ namespace MacOSTahoe
             PopulateResults("");
         }
 
-        private void ApplyThemeVisuals()
+        public void ApplyThemeVisuals()
         {
             _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
             _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
@@ -350,6 +353,11 @@ namespace MacOSTahoe
             _paneDivider.Background = LiquidGlassTheme.DividerBrush;
             _inspectorCard.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
             _inspectorCard.BorderBrush = LiquidGlassTheme.DividerBrush;
+
+            if (_currentItems.Count > 0)
+            {
+                UpdateSelectionVisuals(false);
+            }
         }
 
         public void ShowAnimated()
@@ -470,8 +478,24 @@ namespace MacOSTahoe
                 if (_selectedIndex >= 0 && _selectedIndex < _currentItems.Count)
                 {
                     SpotlightResultItem sel = _currentItems[_selectedIndex];
-                    bool ctrlShift = (Keyboard.Modifiers & ModifierKeys.Control) != 0 && (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-                    Action runAct = (ctrlShift && sel.OnAdminExecute != null) ? sel.OnAdminExecute : sel.OnExecute;
+                    bool ctrlHeld = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                    Action runAct = sel.OnExecute;
+                    if (ctrlHeld)
+                    {
+                        if (sel.OnAdminExecute != null)
+                        {
+                            runAct = sel.OnAdminExecute;
+                        }
+                        else if (sel.OnSecondaryAction != null)
+                        {
+                            runAct = sel.OnSecondaryAction;
+                        }
+                        else if (!string.IsNullOrEmpty(sel.FileLocation))
+                        {
+                            string loc = sel.FileLocation;
+                            runAct = delegate { ShellController.OpenFileLocation(loc); };
+                        }
+                    }
                     HideAnimated(delegate { if (runAct != null) runAct(); });
                 }
             }
@@ -481,6 +505,7 @@ namespace MacOSTahoe
         {
             Brush selectedBg = LiquidGlassTheme.CreateAccentGradientBrush();
             Brush unselectedBadgeBg = LiquidGlassTheme.CreateGlassTileBrush(false);
+            Brush swatchRimUnselected = LiquidGlassTheme.IsDarkMode ? _swatchRimLight : _swatchRimDark;
 
             for (int i = 0; i < _rowVisuals.Count; i++)
             {
@@ -489,6 +514,12 @@ namespace MacOSTahoe
                 if (selected)
                 {
                     rv.Row.Background = selectedBg;
+                    if (rv.SfIconBox != null)
+                    {
+                        rv.SfIconBox.Background = _selectedBadgeBg;
+                        rv.SfIconBox.Child = LiquidGlassTheme.CreateSfIcon(rv.SfIconName, 15.0, Brushes.White);
+                    }
+                    if (rv.SwatchBox != null) rv.SwatchBox.BorderBrush = _swatchRimLight;
                     if (rv.TitleText != null) rv.TitleText.Foreground = Brushes.White;
                     if (rv.SubtitleText != null) rv.SubtitleText.Foreground = _selectedSubtitleBrush;
                     if (rv.BadgeBorder != null) rv.BadgeBorder.Background = _selectedBadgeBg;
@@ -498,6 +529,12 @@ namespace MacOSTahoe
                 else
                 {
                     rv.Row.Background = rv.IsHovered ? LiquidGlassTheme.CreateHoverPillBrush() : Brushes.Transparent;
+                    if (rv.SfIconBox != null)
+                    {
+                        rv.SfIconBox.Background = unselectedBadgeBg;
+                        rv.SfIconBox.Child = LiquidGlassTheme.CreateSfIcon(rv.SfIconName, 15.0, LiquidGlassTheme.PrimaryTextBrush);
+                    }
+                    if (rv.SwatchBox != null) rv.SwatchBox.BorderBrush = swatchRimUnselected;
                     if (rv.TitleText != null) rv.TitleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
                     if (rv.SubtitleText != null) rv.SubtitleText.Foreground = LiquidGlassTheme.MutedTextBrush;
                     if (rv.BadgeBorder != null) rv.BadgeBorder.Background = unselectedBadgeBg;
@@ -999,7 +1036,8 @@ namespace MacOSTahoe
         {
             string expr = query.Replace(',', '.').Trim();
             if (!Regex.IsMatch(expr, @"^[0-9\s\+\-\*/%\(\)\.]+$") ||
-                !Regex.IsMatch(expr, @"[\+\-\*/%]"))
+                !Regex.IsMatch(expr, @"[\d\)]\s*[\+\-\*/%]") ||
+                !Regex.IsMatch(expr, @"[\+\-\*/%]\s*[\(\-\+]?\s*\d"))
             {
                 return null;
             }
@@ -1011,9 +1049,8 @@ namespace MacOSTahoe
                     object val = dt.Compute(expr, "");
                     if (val != null && !(val is DBNull))
                     {
-                        double num;
-                        if (double.TryParse(val.ToString(), NumberStyles.Any, CultureInfo.CurrentCulture, out num) &&
-                            !double.IsNaN(num) && !double.IsInfinity(num))
+                        double num = Convert.ToDouble(val, CultureInfo.InvariantCulture);
+                        if (!double.IsNaN(num) && !double.IsInfinity(num))
                         {
                             string resStr = num.ToString("G12", CultureInfo.InvariantCulture);
                             return new SpotlightResultItem
@@ -1675,9 +1712,12 @@ namespace MacOSTahoe
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             FrameworkElement rowGraphic;
+            Border sfIconBox = null;
+            string sfIconName = string.IsNullOrEmpty(item.SfIconName) ? "info" : item.SfIconName;
+            Border swatchBox = null;
             if (item.HasColorSwatch)
             {
-                rowGraphic = new Border
+                swatchBox = new Border
                 {
                     Width = 28,
                     Height = 28,
@@ -1688,6 +1728,7 @@ namespace MacOSTahoe
                     Margin = new Thickness(0, 0, 11, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 };
+                rowGraphic = swatchBox;
             }
             else if (item.Icon != null)
             {
@@ -1704,7 +1745,7 @@ namespace MacOSTahoe
             }
             else
             {
-                rowGraphic = new Border
+                sfIconBox = new Border
                 {
                     Width = 28,
                     Height = 28,
@@ -1713,10 +1754,11 @@ namespace MacOSTahoe
                     Margin = new Thickness(0, 0, 11, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = LiquidGlassTheme.CreateSfIcon(
-                        string.IsNullOrEmpty(item.SfIconName) ? "info" : item.SfIconName,
+                        sfIconName,
                         15.0,
                         LiquidGlassTheme.PrimaryTextBrush)
                 };
+                rowGraphic = sfIconBox;
             }
             Grid.SetColumn(rowGraphic, 0);
             g.Children.Add(rowGraphic);
@@ -1775,6 +1817,9 @@ namespace MacOSTahoe
             RowVisual rv = new RowVisual
             {
                 Row = row,
+                SfIconBox = sfIconBox,
+                SfIconName = sfIconName,
+                SwatchBox = swatchBox,
                 TitleText = titleText,
                 SubtitleText = subtitleText,
                 BadgeBorder = badgeBorder,
