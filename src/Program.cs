@@ -67,6 +67,7 @@ namespace MacOSTahoe
             catch { try { NativeMethods.SetProcessDPIAware(); } catch { } }
 
             bool quitOnly = false;
+            int replacePid = 0;
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -75,6 +76,15 @@ namespace MacOSTahoe
                     if (a == "--quit" || a == "-x" || a == "--restore" || a == "-r")
                     {
                         quitOnly = true;
+                    }
+                    else if (a == "--replace" && i + 1 < args.Length)
+                    {
+                        int parsedPid;
+                        if (int.TryParse(args[i + 1], out parsedPid) && parsedPid > 0)
+                        {
+                            replacePid = parsedPid;
+                        }
+                        i++;
                     }
                 }
             }
@@ -97,6 +107,17 @@ namespace MacOSTahoe
             using (Process self = Process.GetCurrentProcess())
             {
                 myPid = self.Id;
+            }
+            if (replacePid > 0 && replacePid != myPid)
+            {
+                try
+                {
+                    using (Process prevProc = Process.GetProcessById(replacePid))
+                    {
+                        prevProc.WaitForExit(2000);
+                    }
+                }
+                catch { }
             }
             Process[] existing = Process.GetProcessesByName("MacOSTahoe");
             for (int i = 0; i < existing.Length; i++)

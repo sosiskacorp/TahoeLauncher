@@ -1029,7 +1029,10 @@ namespace MacOSTahoe
             }
             catch { }
             UnregisterAndRestoreWorkArea();
-            NativeMethods.RestoreNativeTaskbars();
+            if (ShellController.Instance == null || !ShellController.Instance.IsRestarting)
+            {
+                NativeMethods.RestoreNativeTaskbars();
+            }
         }
 
         private void BuildUI()
@@ -1682,6 +1685,13 @@ namespace MacOSTahoe
             List<FrameworkElement> list = new List<FrameworkElement>();
             list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
             list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
+            if (!NativeMethods.IsCurrentProcessElevated())
+            {
+                list.Add(CreateDropdownItem("Перезапустить от администратора", "", delegate()
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.RestartAsAdministrator();
+                }, "shield"));
+            }
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Параметры Windows...", "Win+I", delegate() { ShellController.RunProcess("explorer.exe", "ms-settings:"); }, "settings"));
             list.Add(CreateDropdownItem("Microsoft Store...", "", delegate() { ShellController.RunProcess("explorer.exe", "ms-windows-store:"); }, "apps"));

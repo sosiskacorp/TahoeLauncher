@@ -88,6 +88,32 @@ namespace MacOSTahoe
         public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         [DllImport("user32.dll")]
+        public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, out int TokenInformation, int TokenInformationLength, out int ReturnLength);
+
+        public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        public const uint TOKEN_QUERY = 0x0008;
+        public const int TokenElevation = 20;
+
+        [DllImport("user32.dll")]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -637,19 +663,234 @@ namespace MacOSTahoe
         public const uint SWP_FRAMECHANGED = 0x0020;
         public const uint SWP_SHOWWINDOW = 0x0040;
 
+        private static bool _elevChecked;
+        private static bool _isSelfElevated;
+
+        public static string GetProcessImagePathSafe(uint pid)
+        {
+            if (pid == 0) return "";
+            IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h == IntPtr.Zero) return "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(1024);
+                uint sz = (uint)sb.Capacity;
+                if (QueryFullProcessImageName(h, 0, sb, ref sz))
+                {
+                    return sb.ToString();
+                }
+            }
+            catch { }
+            finally
+            {
+                try { CloseHandle(h); } catch { }
+            }
+            return "";
+        }
+
+        public static bool IsProcessElevated(uint pid)
+        {
+            if (pid == 0) return false;
+            IntPtr hProc = IntPtr.Zero;
+            IntPtr hTok = IntPtr.Zero;
+            try
+            {
+                hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+                if (hProc == IntPtr.Zero) return false;
+                if (!OpenProcessToken(hProc, TOKEN_QUERY, out hTok)) return false;
+                int elev = 0;
+                int ret = 0;
+                if (GetTokenInformation(hTok, TokenElevation, out elev, sizeof(int), out ret))
+                {
+                    return elev != 0;
+                }
+            }
+            catch { }
+            finally
+            {
+                if (hTok != IntPtr.Zero)
+                {
+                    try { CloseHandle(hTok); } catch { }
+                }
+                if (hProc != IntPtr.Zero)
+                {
+                    try { CloseHandle(hProc); } catch { }
+                }
+            }
+            return false;
+        }
+
+        public static bool IsCurrentProcessElevated()
+        {
+            if (!_elevChecked)
+            {
+                uint pid = _selfPid;
+                if (pid == 0) pid = ResolveSelfPid();
+                _isSelfElevated = (pid != 0) && IsProcessElevated(pid);
+                _elevChecked = true;
+            }
+            return _isSelfElevated;
+        }
+
+        [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IExplorerServiceProvider
+        {
+            [PreserveSig]
+            int QueryService(ref Guid guidService, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppvObject);
+        }
+
+        [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IExplorerShellBrowser
+        {
+            [PreserveSig] int GetWindow(out IntPtr phwnd);
+            [PreserveSig] int ContextSensitiveHelp(bool fEnterMode);
+            [PreserveSig] int InsertMenusSB(IntPtr hmenuShared, IntPtr lpMenuWidths);
+            [PreserveSig] int SetMenuSB(IntPtr hmenuShared, IntPtr holemenuRes, IntPtr hwndActiveObject);
+            [PreserveSig] int RemoveMenusSB(IntPtr hmenuShared);
+            [PreserveSig] int SetStatusTextSB([MarshalAs(UnmanagedType.LPWStr)] string pszStatusText);
+            [PreserveSig] int EnableModelessSB(bool fEnable);
+            [PreserveSig] int TranslateAcceleratorSB(IntPtr lpmsg, ushort wID);
+            [PreserveSig] int BrowseObject(IntPtr pidl, uint wFlags);
+            [PreserveSig] int GetViewStateStream(uint grfMode, out IntPtr ppStrm);
+            [PreserveSig] int GetControlWindow(uint id, out IntPtr lphwnd);
+            [PreserveSig] int SendControlMsg(uint id, uint uMsg, IntPtr wParam, IntPtr lParam, out IntPtr pret);
+            [PreserveSig] int QueryActiveShellView([MarshalAs(UnmanagedType.Interface)] out IExplorerShellView ppshv);
+        }
+
+        [ComImport, Guid("000214E3-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IExplorerShellView
+        {
+            [PreserveSig] int GetWindow(out IntPtr phwnd);
+            [PreserveSig] int ContextSensitiveHelp(bool fEnterMode);
+            [PreserveSig] int TranslateAccelerator(IntPtr lpmsg);
+            [PreserveSig] int EnableModeless(bool fEnable);
+            [PreserveSig] int UIActivate(uint uState);
+            [PreserveSig] int Refresh();
+            [PreserveSig] int CreateViewWindow(IntPtr psvPrevious, IntPtr pfs, IntPtr psb, IntPtr prcView, out IntPtr phWnd);
+            [PreserveSig] int DestroyViewWindow();
+            [PreserveSig] int GetCurrentInfo(IntPtr pfs);
+            [PreserveSig] int AddPropertySheetPages(uint dwReserved, IntPtr pfn, IntPtr lparam);
+            [PreserveSig] int SaveViewState();
+            [PreserveSig] int SelectItem(IntPtr pidlItem, uint uFlags);
+            [PreserveSig] int GetItemObject(uint uItem, ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+        }
+
+        [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface IExplorerShellWindows
+        {
+            int Count { get; }
+            [return: MarshalAs(UnmanagedType.IDispatch)] object Item(object index);
+            [return: MarshalAs(UnmanagedType.IUnknown)] object _NewEnum();
+            void Register([MarshalAs(UnmanagedType.IDispatch)] object pid, int hwnd, int swClass, out int plCookie);
+            void RegisterPending(int lThreadId, ref object pvarloc, ref object pvarlocRoot, int swClass, out int plCookie);
+            void Revoke(int lCookie);
+            void OnNavigate(int lCookie, ref object pvarloc);
+            void OnActivated(int lCookie, bool fActive);
+            [return: MarshalAs(UnmanagedType.IDispatch)] object FindWindowSW(ref object pvarloc, ref object pvarlocRoot, int swClass, out int pHWND, int swfwOptions);
+        }
+
+        public static bool TryShellExecuteViaExplorer(string fileName, string arguments, string workingDirectory)
+        {
+            if (string.IsNullOrEmpty(fileName)) return false;
+            object swObj = null;
+            object dispDesktop = null;
+            object browserObj = null;
+            IExplorerShellView shellView = null;
+            object folderViewObj = null;
+            object shellApp = null;
+            try
+            {
+                Type swType = Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"));
+                if (swType == null) return false;
+                swObj = Activator.CreateInstance(swType);
+                IExplorerShellWindows sw = swObj as IExplorerShellWindows;
+                if (sw == null) return false;
+
+                object empty1 = Type.Missing;
+                object empty2 = Type.Missing;
+                int hwndDesktop = 0;
+                dispDesktop = sw.FindWindowSW(ref empty1, ref empty2, 8 /* SWC_DESKTOP */, out hwndDesktop, 1 /* SWFO_NEEDDISPATCH */);
+                if (dispDesktop == null) return false;
+
+                IExplorerServiceProvider sp = dispDesktop as IExplorerServiceProvider;
+                if (sp == null) return false;
+
+                Guid sidTopLevel = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
+                Guid iidShellBrowser = new Guid("000214E2-0000-0000-C000-000000000046");
+                if (sp.QueryService(ref sidTopLevel, ref iidShellBrowser, out browserObj) != 0 || browserObj == null)
+                {
+                    return false;
+                }
+
+                IExplorerShellBrowser sb = browserObj as IExplorerShellBrowser;
+                if (sb == null || sb.QueryActiveShellView(out shellView) != 0 || shellView == null)
+                {
+                    return false;
+                }
+
+                Guid iidDispatch = new Guid("00020400-0000-0000-C000-000000000046");
+                if (shellView.GetItemObject(0 /* SVGIO_BACKGROUND */, ref iidDispatch, out folderViewObj) != 0 || folderViewObj == null)
+                {
+                    return false;
+                }
+
+                shellApp = folderViewObj.GetType().InvokeMember(
+                    "Application", BindingFlags.GetProperty, null, folderViewObj, null);
+                if (shellApp == null) return false;
+
+                object[] invokeArgs = new object[]
+                {
+                    fileName,
+                    arguments ?? "",
+                    workingDirectory ?? "",
+                    "open",
+                    1
+                };
+                shellApp.GetType().InvokeMember(
+                    "ShellExecute", BindingFlags.InvokeMethod, null, shellApp, invokeArgs);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (shellApp != null) { try { Marshal.ReleaseComObject(shellApp); } catch { } }
+                if (folderViewObj != null) { try { Marshal.ReleaseComObject(folderViewObj); } catch { } }
+                if (shellView != null) { try { Marshal.ReleaseComObject(shellView); } catch { } }
+                if (browserObj != null) { try { Marshal.ReleaseComObject(browserObj); } catch { } }
+                if (dispDesktop != null) { try { Marshal.ReleaseComObject(dispDesktop); } catch { } }
+                if (swObj != null) { try { Marshal.ReleaseComObject(swObj); } catch { } }
+            }
+        }
+
         public static void ForceForegroundWindow(IntPtr hWnd)
         {
-            if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
+            TryForceForegroundWindow(hWnd);
+        }
+
+        public static bool TryForceForegroundWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
             // Never resurrect a window the shell deliberately hid (another space, a hidden app).
-            if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return;
+            if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return false;
 
             if (IsIconic(hWnd))
             {
                 ShowWindow(hWnd, SW_RESTORE);
+                if (IsIconic(hWnd))
+                {
+                    ShowWindowAsync(hWnd, SW_RESTORE);
+                }
+                if (IsIconic(hWnd))
+                {
+                    SwitchToThisWindow(hWnd, true);
+                }
             }
 
             IntPtr fgWnd = GetForegroundWindow();
-            if (fgWnd == hWnd) return;
+            if (fgWnd == hWnd && !IsIconic(hWnd)) return true;
 
             uint dummyPid = 0;
             uint targetPid = 0;
@@ -672,7 +913,7 @@ namespace MacOSTahoe
 
                 BringWindowToTop(hWnd);
                 SetForegroundWindow(hWnd);
-                if (GetForegroundWindow() != hWnd)
+                if (GetForegroundWindow() != hWnd || IsIconic(hWnd))
                 {
                     SwitchToThisWindow(hWnd, true);
                 }
@@ -690,10 +931,14 @@ namespace MacOSTahoe
                 }
             }
 
-            if (GetForegroundWindow() != hWnd)
+            if (GetForegroundWindow() != hWnd || IsIconic(hWnd))
             {
                 try
                 {
+                    if (IsIconic(hWnd))
+                    {
+                        ShowWindowAsync(hWnd, SW_RESTORE);
+                    }
                     AllowSetForegroundWindow(targetPid != 0 ? (int)targetPid : -1);
                     SelfKey(0x12, 0);
                     SelfKey(0xFF, 0);
@@ -701,7 +946,7 @@ namespace MacOSTahoe
                     SelfKey(0x12, KEYEVENTF_KEYUP);
                     BringWindowToTop(hWnd);
                     SetForegroundWindow(hWnd);
-                    if (GetForegroundWindow() != hWnd)
+                    if (GetForegroundWindow() != hWnd || IsIconic(hWnd))
                     {
                         bool wasTopmost = (GetWindowLong(hWnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
                         if (!wasTopmost)
@@ -710,10 +955,16 @@ namespace MacOSTahoe
                             SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
                             SetForegroundWindow(hWnd);
                         }
+                        if (IsIconic(hWnd))
+                        {
+                            SwitchToThisWindow(hWnd, true);
+                        }
                     }
                 }
                 catch { }
             }
+
+            return !IsIconic(hWnd) && GetForegroundWindow() == hWnd;
         }
 
         public static void ClearKeyboardModifiers()

@@ -1137,6 +1137,62 @@ namespace MacOSTahoe
             sysBtns.Children.Add(openDirBtn);
             sp.Children.Add(sysBtns);
 
+            bool selfElevated = NativeMethods.IsCurrentProcessElevated();
+            sp.Children.Add(CreateSectionHeader("Права администратора", "shield", selfElevated ? _badgeGreenBrush : _badgeOrangeBrush));
+            Border adminCard = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(14),
+                Margin = new Thickness(0, 2, 0, 10)
+            };
+            StackPanel adminStack = new StackPanel();
+            adminStack.Children.Add(new TextBlock
+            {
+                Text = selfElevated ? "Режим администратора активен" : "Обычный режим (ограничение UIPI Windows)",
+                FontSize = 13.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush
+            });
+            adminStack.Children.Add(new TextBlock
+            {
+                Text = selfElevated
+                    ? "Tahoe управляет окнами любых программ (включая AG, Диспетчер задач и утилиты от админа), а обычные приложения по-прежнему запускаются через Explorer без прав администратора."
+                    : "Windows блокирует восстановление свёрнутых окон программ, запущенных от администратора (AG, Диспетчер задач, MSI Afterburner). Перезапустите лаунчер с правами администратора для полного управления.",
+                FontSize = 11.5,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                Margin = new Thickness(0, 3, 0, 10),
+                TextWrapping = TextWrapping.Wrap
+            });
+            if (!selfElevated)
+            {
+                Border elevateBtn = CreateSmallButton("shield", "Перезапустить от имени администратора", delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.RestartAsAdministrator();
+                }, false);
+                elevateBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                adminStack.Children.Add(elevateBtn);
+            }
+            else
+            {
+                bool elevTask = (ShellController.Instance != null) && ShellController.Instance.IsElevatedAutostartEnabled();
+                adminStack.Children.Add(CreateToggleRow(
+                    "Автозапуск от администратора (без UAC)",
+                    "Создаёт задачу в Планировщике Windows (/RL HIGHEST) для старта с правами администратора без запроса UAC",
+                    elevTask,
+                    delegate(bool v)
+                    {
+                        if (ShellController.Instance != null)
+                        {
+                            ShellController.Instance.SetElevatedAutostartEnabled(v);
+                        }
+                    }));
+            }
+            adminCard.Child = adminStack;
+            sp.Children.Add(adminCard);
+
             Border exitCard = new Border
             {
                 CornerRadius = new CornerRadius(14),

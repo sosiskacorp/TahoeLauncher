@@ -1272,6 +1272,36 @@ namespace MacOSTahoe
             }
             else
             {
+                bool targetElevated = false;
+                if (!NativeMethods.IsCurrentProcessElevated())
+                {
+                    uint elevPid = 0;
+                    if (appWindows.Count > 0)
+                    {
+                        elevPid = appWindows[0].Pid;
+                    }
+                    else
+                    {
+                        IntPtr checkHwnd = ShellController.Instance != null ? ShellController.Instance.ResolveDockItemWindow(item) : item.ActiveHwnd;
+                        if (checkHwnd != IntPtr.Zero && NativeMethods.IsWindow(checkHwnd))
+                        {
+                            NativeMethods.GetWindowThreadProcessId(checkHwnd, out elevPid);
+                        }
+                    }
+                    if (elevPid != 0 && NativeMethods.IsProcessElevated(elevPid))
+                    {
+                        targetElevated = true;
+                    }
+                }
+                if (targetElevated)
+                {
+                    stack.Children.Add(CreateDockMenuRow("shield", "Перезапустить Tahoe от админа", false, delegate
+                    {
+                        popup.IsOpen = false;
+                        if (ShellController.Instance != null) ShellController.Instance.RestartAsAdministrator();
+                    }));
+                }
+
                 if (appWindows.Count == 0 || item.IsDesktopFolder)
                 {
                     string openIcon = item.IsDesktopFolder ? "folder" : "play";
@@ -1328,9 +1358,17 @@ namespace MacOSTahoe
                         {
                             uint pid;
                             NativeMethods.GetWindowThreadProcessId(item.ActiveHwnd, out pid);
-                            using (Process p = Process.GetProcessById((int)pid))
+                            string safePath = NativeMethods.GetProcessImagePathSafe(pid);
+                            if (!string.IsNullOrEmpty(safePath))
                             {
-                                exePath = p.MainModule.FileName;
+                                exePath = safePath;
+                            }
+                            else
+                            {
+                                using (Process p = Process.GetProcessById((int)pid))
+                                {
+                                    exePath = p.MainModule.FileName;
+                                }
                             }
                         }
                     }

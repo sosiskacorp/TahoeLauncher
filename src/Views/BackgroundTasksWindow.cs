@@ -915,7 +915,11 @@ namespace MacOSTahoe
                                 }
                                 if (string.IsNullOrEmpty(exePath))
                                 {
-                                    exePath = procs[pIdx].MainModule.FileName;
+                                    exePath = NativeMethods.GetProcessImagePathSafe((uint)procs[pIdx].Id);
+                                    if (string.IsNullOrEmpty(exePath))
+                                    {
+                                        exePath = procs[pIdx].MainModule.FileName;
+                                    }
                                 }
                             }
                             catch { }

@@ -805,6 +805,60 @@ namespace MacOSTahoe
             if (Launchpad != null && Launchpad.IsVisible) Launchpad.OnCatalogUpdated();
         }
 
+        public bool IsElevatedAutostartEnabled()
+        {
+            try
+            {
+                string stdout;
+                int exitCode;
+                return NativeMethods.RunHiddenProcess(
+                    "schtasks.exe",
+                    "/Query /TN \"TahoeLauncherAdmin\"",
+                    3000,
+                    out stdout,
+                    out exitCode) && exitCode == 0;
+            }
+            catch { return false; }
+        }
+
+        public bool SetElevatedAutostartEnabled(bool enable)
+        {
+            try
+            {
+                string stdout;
+                int exitCode;
+                if (enable)
+                {
+                    if (!NativeMethods.IsCurrentProcessElevated()) return false;
+                    string exePath = Assembly.GetExecutingAssembly().Location;
+                    string taskArgs = "/Create /TN \"TahoeLauncherAdmin\" /TR \"\\\"" + exePath + "\\\"\" /SC ONLOGON /RL HIGHEST /F";
+                    if (!NativeMethods.RunHiddenProcess("schtasks.exe", taskArgs, 5000, out stdout, out exitCode) || exitCode != 0)
+                    {
+                        return false;
+                    }
+                    try
+                    {
+                        using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                        {
+                            if (rk != null)
+                            {
+                                rk.DeleteValue("macOS_Tahoe_Apply", false);
+                                rk.DeleteValue("TahoeLauncher", false);
+                            }
+                        }
+                    }
+                    catch { }
+                    return true;
+                }
+                else
+                {
+                    NativeMethods.RunHiddenProcess("schtasks.exe", "/Delete /TN \"TahoeLauncherAdmin\" /F", 5000, out stdout, out exitCode);
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
         public bool IsAutostartEnabled()
         {
             try
@@ -815,15 +869,19 @@ namespace MacOSTahoe
                     object v = rk.GetValue("macOS_Tahoe_Apply");
                     object v2 = rk.GetValue("TahoeLauncher");
                     rk.Close();
-                    return (v != null || v2 != null);
+                    if (v != null || v2 != null) return true;
                 }
             }
             catch { }
-            return false;
+            return IsElevatedAutostartEnabled();
         }
 
         public void SetAutostartEnabled(bool enable)
         {
+            if (enable && NativeMethods.IsCurrentProcessElevated())
+            {
+                if (SetElevatedAutostartEnabled(true)) return;
+            }
             try
             {
                 using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
@@ -844,6 +902,10 @@ namespace MacOSTahoe
                 }
             }
             catch { }
+            if (!enable && NativeMethods.IsCurrentProcessElevated())
+            {
+                SetElevatedAutostartEnabled(false);
+            }
         }
 
         private static BitmapSource ConvertHIconToCheckedBitmap(IntPtr hIcon, out bool hasContent, out bool isSmallPadded)
@@ -1081,20 +1143,24 @@ namespace MacOSTahoe
 
             try
             {
-                using (Process p = Process.GetProcessById((int)pid))
+                string exePath = NativeMethods.GetProcessImagePathSafe(pid);
+                if (string.IsNullOrEmpty(exePath))
                 {
-                    string exePath = p.MainModule.FileName;
-                    if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                    using (Process p = Process.GetProcessById((int)pid))
                     {
-                        ImageSource src = ExtractHighResIcon(exePath, 0);
-                        if (src != null)
+                        exePath = p.MainModule.FileName;
+                    }
+                }
+                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                {
+                    ImageSource src = ExtractHighResIcon(exePath, 0);
+                    if (src != null)
+                    {
+                        if (!string.IsNullOrEmpty(procName))
                         {
-                            if (!string.IsNullOrEmpty(procName))
-                            {
-                                lock (_iconLock) { _exeIconCache[procName] = src; }
-                            }
-                            return src;
+                            lock (_iconLock) { _exeIconCache[procName] = src; }
                         }
+                        return src;
                     }
                 }
             }
@@ -2113,8 +2179,56 @@ namespace MacOSTahoe
         }
 
         public bool IsCleanShutdown = false;
+        public bool IsRestarting = false;
 
         public void ShutdownAndRestoreWindows()
+        {
+            ShutdownInternal(true);
+        }
+
+        public void ShutdownForRestart()
+        {
+            IsRestarting = true;
+            ShutdownInternal(false);
+        }
+
+        public void RestartAsAdministrator()
+        {
+            if (NativeMethods.IsCurrentProcessElevated())
+            {
+                ShowOsd("shield", "Уже запущено от администратора", -1.0);
+                return;
+            }
+            try
+            {
+                string exePath = Assembly.GetExecutingAssembly().Location;
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = exePath;
+                psi.Arguments = "--replace " + SelfPid.ToString(CultureInfo.InvariantCulture);
+                if (File.Exists(exePath))
+                {
+                    string workDir = IOPath.GetDirectoryName(exePath);
+                    if (!string.IsNullOrEmpty(workDir)) psi.WorkingDirectory = workDir;
+                }
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null)
+                    {
+                        ShowOsd("shield", "Запуск от администратора отменён", -1.0);
+                        return;
+                    }
+                }
+                ShutdownForRestart();
+            }
+            catch
+            {
+                ShowOsd("shield", "Запуск от администратора отменён", -1.0);
+            }
+        }
+
+        private void ShutdownInternal(bool restoreNativeShell)
         {
             IsCleanShutdown = true;
             try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
@@ -2159,7 +2273,7 @@ namespace MacOSTahoe
                     OsdHud = null;
                 }
                 if (TopBar != null) TopBar.UnregisterAndRestoreWorkArea();
-                NativeMethods.RestoreAllNativeShell();
+                if (restoreNativeShell) NativeMethods.RestoreAllNativeShell();
                 NativeMethods.ClearKeyboardModifiers();
             }
             catch { }
@@ -4482,25 +4596,27 @@ namespace MacOSTahoe
                     if (!repeatClick)
                     {
                         NativeMethods.ShowWindow(target, NativeMethods.SW_SHOWMINIMIZED);
+                        if (!NativeMethods.IsIconic(target) && !NativeMethods.IsCurrentProcessElevated())
+                        {
+                            uint mpid = 0;
+                            NativeMethods.GetWindowThreadProcessId(target, out mpid);
+                            if (mpid != 0)
+                            {
+                                StringBuilder mcls = new StringBuilder(96);
+                                NativeMethods.GetClassName(target, mcls, mcls.Capacity);
+                                mpid = ResolveHostedAppPid(target, mpid, mcls.ToString());
+                                if (mpid != 0 && NativeMethods.IsProcessElevated(mpid))
+                                {
+                                    string label = !string.IsNullOrEmpty(item.Name) ? item.Name : "Приложение";
+                                    ShowOsd("shield", label + ": окно от админа — перезапустите Tahoe от админа", -1.0);
+                                }
+                            }
+                        }
                     }
                 }
                 else
                 {
-                    // Bring it back to this space if it lives on another one.
-                    RevealWindowForActivation(target);
-                    NativeMethods.ForceForegroundWindow(target);
-                    uint tpid = 0;
-                    NativeMethods.GetWindowThreadProcessId(target, out tpid);
-                    if (tpid != 0)
-                    {
-                        StringBuilder tcls = new StringBuilder(96);
-                        NativeMethods.GetClassName(target, tcls, tcls.Capacity);
-                        tpid = ResolveHostedAppPid(target, tpid, tcls.ToString());
-                        if (tpid != 0 && tpid != SelfPid)
-                        {
-                            NoteWindowActivated(tpid, target);
-                        }
-                    }
+                    ActivateDockTargetWindow(item, target);
                 }
                 return;
             }
@@ -4514,20 +4630,7 @@ namespace MacOSTahoe
                     if (foundWnd != IntPtr.Zero)
                     {
                         item.ActiveHwnd = foundWnd;
-                        RevealWindowForActivation(foundWnd);
-                        NativeMethods.ForceForegroundWindow(foundWnd);
-                        uint fpid = 0;
-                        NativeMethods.GetWindowThreadProcessId(foundWnd, out fpid);
-                        if (fpid != 0)
-                        {
-                            StringBuilder fcls = new StringBuilder(96);
-                            NativeMethods.GetClassName(foundWnd, fcls, fcls.Capacity);
-                            fpid = ResolveHostedAppPid(foundWnd, fpid, fcls.ToString());
-                            if (fpid != 0 && fpid != SelfPid)
-                            {
-                                NoteWindowActivated(fpid, foundWnd);
-                            }
-                        }
+                        ActivateDockTargetWindow(item, foundWnd);
                         return;
                     }
                 }
@@ -4548,6 +4651,30 @@ namespace MacOSTahoe
             }
             if (!string.IsNullOrEmpty(launchKey)) _dockLastLaunchAt[launchKey] = DateTime.Now;
             RunProcess(item.LaunchCommand, item.LaunchArgs);
+        }
+
+        private void ActivateDockTargetWindow(DockAppItem item, IntPtr target)
+        {
+            RevealWindowForActivation(target);
+            bool activated = NativeMethods.TryForceForegroundWindow(target);
+            uint tpid = 0;
+            NativeMethods.GetWindowThreadProcessId(target, out tpid);
+            if (tpid != 0)
+            {
+                StringBuilder tcls = new StringBuilder(96);
+                NativeMethods.GetClassName(target, tcls, tcls.Capacity);
+                tpid = ResolveHostedAppPid(target, tpid, tcls.ToString());
+                if (!activated && !NativeMethods.IsCurrentProcessElevated() &&
+                    tpid != 0 && NativeMethods.IsProcessElevated(tpid))
+                {
+                    string label = (item != null && !string.IsNullOrEmpty(item.Name)) ? item.Name : "Приложение";
+                    ShowOsd("shield", label + ": окно от админа — перезапустите Tahoe от админа", -1.0);
+                }
+                if (tpid != 0 && tpid != SelfPid)
+                {
+                    NoteWindowActivated(tpid, target);
+                }
+            }
         }
 
         private bool TryInspectDockCandidate(IntPtr hWnd, DockAppItem item, out uint resolvedPid, out bool isSpaceHidden, out bool isIconic, out bool hasTitle)
@@ -4809,15 +4936,23 @@ namespace MacOSTahoe
                         }
                     }
                 }
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = cmd;
-                if (!string.IsNullOrEmpty(args)) psi.Arguments = args;
+                string workDir = "";
                 bool fileExists = File.Exists(cmd);
                 if (fileExists)
                 {
-                    string workDir = IOPath.GetDirectoryName(cmd);
-                    if (!string.IsNullOrEmpty(workDir)) psi.WorkingDirectory = workDir;
+                    workDir = IOPath.GetDirectoryName(cmd) ?? "";
                 }
+                if (!asAdmin && NativeMethods.IsCurrentProcessElevated())
+                {
+                    if (NativeMethods.TryShellExecuteViaExplorer(cmd, args, workDir))
+                    {
+                        return;
+                    }
+                }
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = cmd;
+                if (!string.IsNullOrEmpty(args)) psi.Arguments = args;
+                if (!string.IsNullOrEmpty(workDir)) psi.WorkingDirectory = workDir;
                 psi.UseShellExecute = true;
                 if (asAdmin) psi.Verb = "runas";
                 try
@@ -4831,7 +4966,7 @@ namespace MacOSTahoe
                         ProcessStartInfo directPsi = new ProcessStartInfo();
                         directPsi.FileName = cmd;
                         if (!string.IsNullOrEmpty(args)) directPsi.Arguments = args;
-                        if (!string.IsNullOrEmpty(psi.WorkingDirectory)) directPsi.WorkingDirectory = psi.WorkingDirectory;
+                        if (!string.IsNullOrEmpty(workDir)) directPsi.WorkingDirectory = workDir;
                         directPsi.UseShellExecute = false;
                         using (Process p = Process.Start(directPsi)) { }
                     }
