@@ -56,6 +56,7 @@ namespace MacOSTahoe
         private HwndSource _hwndSource;
         private bool _appBarRegistered = false;
         private uint _appBarCallbackMsg = 0;
+        private uint _taskbarCreatedMsg = 0;
         private DispatcherTimer _pollTimer;
         private DispatcherTimer _hotCornerTimer;
         private static readonly CultureInfo RuCulture = new CultureInfo("ru-RU");
@@ -665,6 +666,21 @@ namespace MacOSTahoe
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
+            {
+                _appBarRegistered = false;
+                if (_suspendedForFullscreen ||
+                    (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden))
+                {
+                    ForceHideNativeTaskbarsForFullscreen();
+                    NativeMethods.SetFullMonitorWorkAreaNonBlocking();
+                }
+                else
+                {
+                    EnforceWorkArea();
+                }
+                return IntPtr.Zero;
+            }
             if (_appBarCallbackMsg != 0 && (uint)msg == _appBarCallbackMsg)
             {
                 int notifyCode = wParam.ToInt32();
@@ -740,6 +756,10 @@ namespace MacOSTahoe
                 if (_appBarCallbackMsg == 0)
                 {
                     _appBarCallbackMsg = NativeMethods.RegisterWindowMessage("TahoeAppBarCallbackMsg");
+                }
+                if (_taskbarCreatedMsg == 0)
+                {
+                    _taskbarCreatedMsg = NativeMethods.RegisterWindowMessage("TaskbarCreated");
                 }
                 NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
                 abd.cbSize = Marshal.SizeOf(abd);
@@ -2168,9 +2188,21 @@ namespace MacOSTahoe
             }
             UpdateSpaceIndicator();
 
-            if (!_suspendedForFullscreen && _appBarRegistered && ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBar && SystemParameters.WorkArea.Top < 26)
+            if (!_suspendedForFullscreen && ShellController.Instance != null && ShellController.Instance.Config != null)
             {
-                EnforceWorkArea();
+                bool wantHideTaskbar = ShellController.Instance.Config.HideWindowsTaskbar &&
+                                       !ShellController.Instance.TaskbarTemporarilyShown;
+                if (wantHideTaskbar && NativeMethods.IsNativeTaskbarVisible())
+                {
+                    NativeMethods.HideNativeTaskbars();
+                    EnforceWorkArea();
+                }
+                else if (_appBarRegistered && ShellController.Instance.Config.ShowTopBar &&
+                         (SystemParameters.WorkArea.Top < 26 ||
+                          (wantHideTaskbar && SystemParameters.WorkArea.Bottom < SystemParameters.PrimaryScreenHeight - 2)))
+                {
+                    EnforceWorkArea();
+                }
             }
 
             DateTime now = DateTime.Now;

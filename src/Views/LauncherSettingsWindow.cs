@@ -463,6 +463,7 @@ namespace MacOSTahoe
                 cfg.HideWindowsTaskbar = v;
                 if (ShellController.Instance != null)
                 {
+                    ShellController.Instance.TaskbarTemporarilyShown = false;
                     ShellController.Instance.SaveConfig();
                     ShellController.Instance.ApplyModuleVisibility();
                 }

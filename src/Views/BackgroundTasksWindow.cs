@@ -329,10 +329,14 @@ namespace MacOSTahoe
             {
                 e.Handled = true;
                 NativeMethods.ToggleNativeTaskbar();
-                if (ShellController.Instance != null && ShellController.Instance.Config != null)
+                bool visibleNow = NativeMethods.IsNativeTaskbarVisible();
+                if (ShellController.Instance != null)
                 {
-                    ShellController.Instance.Config.HideWindowsTaskbar = !NativeMethods.IsNativeTaskbarVisible();
-                    ShellController.Instance.SaveConfig();
+                    ShellController.Instance.TaskbarTemporarilyShown = visibleNow;
+                    if (!visibleNow && ShellController.Instance.TopBar != null)
+                    {
+                        ShellController.Instance.TopBar.EnforceWorkAreaPublic();
+                    }
                 }
                 UpdateTaskbarToggleText();
             };

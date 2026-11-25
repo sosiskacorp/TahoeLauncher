@@ -2135,6 +2135,24 @@ namespace MacOSTahoe
                 }
             }
             catch { }
+
+            try
+            {
+                if (_fullscreenUiHidden)
+                {
+                    NativeMethods.HideNativeTaskbars(true);
+                }
+                else if (Config != null && Config.HideWindowsTaskbar && !TaskbarTemporarilyShown &&
+                         NativeMethods.IsNativeTaskbarVisible())
+                {
+                    NativeMethods.HideNativeTaskbars();
+                    if (TopBar != null && Config.ShowTopBar)
+                    {
+                        TopBar.EnforceWorkAreaPublic();
+                    }
+                }
+            }
+            catch { }
         }
 
         public void ApplyModuleVisibility()
@@ -2172,7 +2190,7 @@ namespace MacOSTahoe
                     DesktopWidgets.Hide();
                 }
             }
-            if (Config.HideWindowsTaskbar)
+            if (Config.HideWindowsTaskbar && !TaskbarTemporarilyShown)
                 NativeMethods.HideNativeTaskbars();
             else
                 NativeMethods.RestoreNativeTaskbars();
@@ -2180,6 +2198,7 @@ namespace MacOSTahoe
 
         public bool IsCleanShutdown = false;
         public bool IsRestarting = false;
+        public bool TaskbarTemporarilyShown = false;
 
         public void ShutdownAndRestoreWindows()
         {

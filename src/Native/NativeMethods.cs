@@ -1155,10 +1155,13 @@ namespace MacOSTahoe
             try
             {
                 bool fullscreenActive = ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden;
-                if (!force && !fullscreenActive &&
-                    ShellController.Instance != null && ShellController.Instance.Config != null &&
-                    !ShellController.Instance.Config.HideWindowsTaskbar)
-                    return;
+                if (!force && !fullscreenActive && ShellController.Instance != null)
+                {
+                    if (ShellController.Instance.TaskbarTemporarilyShown)
+                        return;
+                    if (ShellController.Instance.Config != null && !ShellController.Instance.Config.HideWindowsTaskbar)
+                        return;
+                }
 
                 IntPtr tray = FindWindow("Shell_TrayWnd", null);
                 if (tray != IntPtr.Zero && IsWindowVisible(tray))
@@ -1348,26 +1351,34 @@ namespace MacOSTahoe
             try
             {
                 IntPtr tray = FindWindow("Shell_TrayWnd", null);
-                return tray != IntPtr.Zero && IsWindowVisible(tray);
+                if (tray != IntPtr.Zero && IsWindowVisible(tray))
+                {
+                    return true;
+                }
+                IntPtr secTray = IntPtr.Zero;
+                while ((secTray = FindWindowEx(IntPtr.Zero, secTray, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                {
+                    if (IsWindowVisible(secTray))
+                    {
+                        return true;
+                    }
+                }
             }
-            catch { return false; }
+            catch { }
+            return false;
         }
 
         public static void ToggleNativeTaskbar()
         {
             try
             {
-                IntPtr tray = FindWindow("Shell_TrayWnd", null);
-                if (tray != IntPtr.Zero)
+                if (IsNativeTaskbarVisible())
                 {
-                    if (IsWindowVisible(tray))
-                    {
-                        ShowWindow(tray, SW_HIDE);
-                    }
-                    else
-                    {
-                        ShowWindow(tray, SW_SHOWNORMAL);
-                    }
+                    HideNativeTaskbars(true);
+                }
+                else
+                {
+                    RestoreNativeTaskbars();
                 }
             }
             catch { }
