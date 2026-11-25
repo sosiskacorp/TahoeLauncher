@@ -176,17 +176,49 @@ namespace MacOSTahoe
             // has not finished assembling the shell and the fullscreen state would be acted
             // on before the bar exists (which left the shell with no chrome at all).
 
+            _suspendedForFullscreen = (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden);
+
             Loaded += delegate
             {
                 EverLoaded = true;
             };
 
+            IsVisibleChanged += delegate
+            {
+                if (IsVisible && _suspendedForFullscreen && !_edgeRevealed)
+                {
+                    CloseActiveMenuPopup();
+                    if (!Dispatcher.HasShutdownStarted)
+                    {
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            if (_suspendedForFullscreen && !_edgeRevealed && (IsVisible || Visibility == Visibility.Visible))
+                            {
+                                CloseActiveMenuPopup();
+                                try { Hide(); } catch { }
+                            }
+                        }), DispatcherPriority.Send);
+                    }
+                }
+            };
+
             // Cheap 150 ms timer just for screen corners: keeps corner response snappy
-            // without paying for the full 1 s status-bar refresh.
+            // without paying for the full 1 s status-bar refresh. While suspended for
+            // fullscreen, also re-hides the Windows native taskbar if Explorer popped it back up.
             _hotCornerTimer = new DispatcherTimer();
             _hotCornerTimer.Interval = TimeSpan.FromMilliseconds(150);
             _hotCornerTimer.Tick += delegate
             {
+                if (_suspendedForFullscreen)
+                {
+                    ForceHideNativeTaskbarsForFullscreen();
+                    if (!_edgeRevealed && (IsVisible || Visibility == Visibility.Visible))
+                    {
+                        CloseActiveMenuPopup();
+                        try { Hide(); } catch { }
+                    }
+                    return;
+                }
                 if (ShellController.Instance == null) return;
                 NativeMethods.POINT hp;
                 if (NativeMethods.GetCursorPos(out hp))
@@ -203,7 +235,15 @@ namespace MacOSTahoe
             NativeMethods.MakeToolWindow(this, true);
             NativeMethods.EnableBlur(this, 0x9916161E);
             RegisterAppBar();
-            EnforceWorkArea();
+            if (!_suspendedForFullscreen &&
+                (ShellController.Instance == null || !ShellController.Instance.IsFullscreenUiHidden))
+            {
+                EnforceWorkArea();
+            }
+            else
+            {
+                ForceHideNativeTaskbarsForFullscreen();
+            }
 
             WindowInteropHelper helper = new WindowInteropHelper(this);
             _hwndSource = HwndSource.FromHwnd(helper.Handle);
@@ -627,9 +667,31 @@ namespace MacOSTahoe
         {
             if (_appBarCallbackMsg != 0 && (uint)msg == _appBarCallbackMsg)
             {
-                if (wParam.ToInt32() == 1)
+                int notifyCode = wParam.ToInt32();
+                if (notifyCode == 1) // ABN_POSCHANGED
                 {
-                    EnforceWorkArea();
+                    if (_suspendedForFullscreen ||
+                        (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden))
+                    {
+                        ForceHideNativeTaskbarsForFullscreen();
+                    }
+                    else
+                    {
+                        EnforceWorkArea();
+                    }
+                }
+                else if (notifyCode == 2) // ABN_FULLSCREENAPP
+                {
+                    if (!Dispatcher.HasShutdownStarted)
+                    {
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            if (ShellController.Instance != null)
+                            {
+                                ShellController.Instance.SyncFullscreenUi();
+                            }
+                        }));
+                    }
                 }
             }
             return IntPtr.Zero;
@@ -646,8 +708,22 @@ namespace MacOSTahoe
                 WindowInteropHelper helper = new WindowInteropHelper(this);
                 if (helper.Handle != IntPtr.Zero)
                 {
-                    if (_appBarRegistered) SetAppBarPosition(helper);
-                    if (!_suspendedForFullscreen) EnforceWorkArea();
+                    if (_suspendedForFullscreen ||
+                        (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden))
+                    {
+                        _needsAppBarResyncAfterFullscreen = true;
+                        ForceHideNativeTaskbarsForFullscreen();
+                        if (!_edgeRevealed && (IsVisible || Visibility == Visibility.Visible))
+                        {
+                            CloseActiveMenuPopup();
+                            Hide();
+                        }
+                    }
+                    else
+                    {
+                        if (_appBarRegistered) SetAppBarPosition(helper);
+                        EnforceWorkArea();
+                    }
                 }
             }
             catch { }
@@ -720,6 +796,8 @@ namespace MacOSTahoe
 
         private void EnforceWorkArea()
         {
+            if (_suspendedForFullscreen) return;
+            if (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden) return;
             // The appbar callback can re-enter this from Explorer's ABN_POSCHANGED while the
             // first call is still running; recursion here used to be the start of a deadlock.
             if (_enforcingWorkArea) return;
@@ -772,19 +850,47 @@ namespace MacOSTahoe
         }
 
         private bool _suspendedForFullscreen;
+        private bool _edgeRevealed;
+        private bool _needsAppBarResyncAfterFullscreen;
 
         /// <summary>True once the window has been shown at least once; the watchdog uses it to
         /// tell "not shown yet" apart from "was shown and lost its HWND".</summary>
         public bool EverLoaded { get; private set; }
 
+        private void CloseActiveMenuPopup()
+        {
+            try
+            {
+                Popup oldPopup = _activeMenuPopup;
+                Border oldBtn = _activeMenuButton;
+                _activeMenuPopup = null;
+                _activeMenuButton = null;
+                if (oldBtn != null) oldBtn.Background = Brushes.Transparent;
+                if (oldPopup != null && oldPopup.IsOpen)
+                {
+                    oldPopup.IsOpen = false;
+                }
+            }
+            catch { }
+        }
+
+        private static void ForceHideNativeTaskbarsForFullscreen()
+        {
+            try
+            {
+                NativeMethods.HideNativeTaskbars(true);
+            }
+            catch { }
+        }
+
         /// <summary>
-        /// Gets the bar out of the way of a fullscreen app: releases the appbar reservation so
-        /// the app can really cover the screen, restores the full work area and hides the window.
+        /// Gets the bar out of the way of a fullscreen app: closes any open dropdown menu,
+        /// hides the menu bar and ensures the Windows native taskbar stays hidden.
         /// </summary>
         public void SuspendForFullscreen()
         {
-            if (_suspendedForFullscreen) return;
             _suspendedForFullscreen = true;
+            _edgeRevealed = false;
             try
             {
                 // Hiding the bar is all a fullscreen app needs. Releasing the appbar
@@ -793,7 +899,12 @@ namespace MacOSTahoe
                 // call also broadcasts WM_SETTINGCHANGE to every top-level window) and could
                 // freeze the whole shell for tens of seconds when another app was busy.
                 // The reservation is harmless while a fullscreen window covers the monitor.
-                Hide();
+                CloseActiveMenuPopup();
+                if (IsVisible || Visibility == Visibility.Visible)
+                {
+                    Hide();
+                }
+                ForceHideNativeTaskbarsForFullscreen();
             }
             catch { }
         }
@@ -802,9 +913,29 @@ namespace MacOSTahoe
         {
             if (!_suspendedForFullscreen) return;
             _suspendedForFullscreen = false;
+            _edgeRevealed = false;
             try
             {
-                if (!IsVisible) Show();
+                bool showBar = ShellController.Instance == null || ShellController.Instance.Config == null || ShellController.Instance.Config.ShowTopBar;
+                if (showBar)
+                {
+                    if (!IsVisible) Show();
+                }
+                else
+                {
+                    CloseActiveMenuPopup();
+                    if (IsVisible) Hide();
+                }
+
+                if (_needsAppBarResyncAfterFullscreen)
+                {
+                    _needsAppBarResyncAfterFullscreen = false;
+                    WindowInteropHelper helper = new WindowInteropHelper(this);
+                    if (_appBarRegistered && helper.Handle != IntPtr.Zero)
+                    {
+                        SetAppBarPosition(helper);
+                    }
+                }
                 EnforceWorkArea();
             }
             catch { }
@@ -817,16 +948,29 @@ namespace MacOSTahoe
         /// </summary>
         public void SetFullscreenEdgeRevealed(bool revealed)
         {
-            if (!_suspendedForFullscreen) return;
+            if (!_suspendedForFullscreen)
+            {
+                if (!revealed) _edgeRevealed = false;
+                return;
+            }
             try
             {
                 if (revealed)
                 {
+                    bool showBar = ShellController.Instance == null || ShellController.Instance.Config == null || ShellController.Instance.Config.ShowTopBar;
+                    if (!showBar)
+                    {
+                        _edgeRevealed = false;
+                        return;
+                    }
+                    _edgeRevealed = true;
                     if (!IsVisible) Show();
                 }
                 else
                 {
-                    if (IsVisible) Hide();
+                    _edgeRevealed = false;
+                    CloseActiveMenuPopup();
+                    if (IsVisible || Visibility == Visibility.Visible) Hide();
                 }
             }
             catch { }
@@ -837,11 +981,18 @@ namespace MacOSTahoe
             get { return _suspendedForFullscreen; }
         }
 
+        public bool FullscreenEdgeRevealed
+        {
+            get { return _edgeRevealed; }
+        }
+
         public void UnregisterAndRestoreWorkArea()
         {
             try
             {
                 _suspendedForFullscreen = false;
+                _edgeRevealed = false;
+                CloseActiveMenuPopup();
                 if (_kbHook != null)
                 {
                     _kbHook.Dispose();
@@ -1282,6 +1433,12 @@ namespace MacOSTahoe
 
         private void ShowMenuDropdown(FrameworkElement anchor, List<FrameworkElement> items, bool isScrub)
         {
+            if (_suspendedForFullscreen && !_edgeRevealed)
+            {
+                CloseActiveMenuPopup();
+                return;
+            }
+
             Border anchorBtn = anchor as Border;
 
             if (_activeMenuPopup != null && _activeMenuPopup.IsOpen)
@@ -1972,6 +2129,19 @@ namespace MacOSTahoe
             if (ShellController.Instance != null)
             {
                 ShellController.Instance.SyncFullscreenUi();
+            }
+
+            if (_suspendedForFullscreen)
+            {
+                ForceHideNativeTaskbarsForFullscreen();
+                if (!_edgeRevealed)
+                {
+                    if (HasOpenMenu) CloseActiveMenuPopup();
+                    if (IsVisible || Visibility == Visibility.Visible)
+                    {
+                        try { Hide(); } catch { }
+                    }
+                }
             }
 
             _networkPollCounter++;

@@ -99,8 +99,67 @@ namespace MacOSTahoe
         private bool _screenshotUiActive;
         private bool _edgeRevealedInFullscreen;
         private int _edgeHits;
+        private IntPtr _lastPollFgHwnd = IntPtr.Zero;
+        private bool _lastFgFullscreenCandidate = false;
         private int _scanCount = 0;
         private bool _lastDarkMode = true;
+
+        public bool FullscreenHidden
+        {
+            get { return _fullscreenHidden; }
+        }
+
+        public bool FullscreenEdgeRevealed
+        {
+            get { return _edgeRevealedInFullscreen; }
+        }
+
+        public bool HasOpenContextMenu
+        {
+            get { return _dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen; }
+        }
+
+        private bool IsBlockedByFullscreen()
+        {
+            if (_fullscreenHidden && !_edgeRevealedInFullscreen) return true;
+            if (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden && !_edgeRevealedInFullscreen)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        private void CloseDockContextMenu()
+        {
+            try
+            {
+                Popup p = _dockContextMenuPopup;
+                _dockContextMenuPopup = null;
+                if (p != null && p.IsOpen)
+                {
+                    p.IsOpen = false;
+                }
+            }
+            catch { }
+        }
+
+        private void HideTooltipImmediately()
+        {
+            _tooltipOpacity = 0.0;
+            _tooltipHasPos = false;
+            if (_tooltipContainer != null)
+            {
+                _tooltipContainer.Opacity = 0.0;
+                if (_tooltipContainer.Visibility != Visibility.Hidden)
+                {
+                    _tooltipContainer.Visibility = Visibility.Hidden;
+                }
+            }
+            if (_tooltipPill != null && _tooltipPill.Visibility != Visibility.Hidden)
+            {
+                _tooltipPill.Visibility = Visibility.Hidden;
+            }
+        }
 
         private readonly Dictionary<DockAppItem, DockItemAnimState> _animStates =
             new Dictionary<DockAppItem, DockItemAnimState>();
@@ -144,6 +203,12 @@ namespace MacOSTahoe
 
         public void EnsureRenderingActive()
         {
+            if (IsBlockedByFullscreen())
+            {
+                StopRendering();
+                return;
+            }
+            if (!IsVisible) return;
             if (!_isRenderingActive)
             {
                 _isRenderingActive = true;
@@ -240,16 +305,53 @@ namespace MacOSTahoe
                 NativeMethods.MakeToolWindow(this, true);
             };
 
+            _fullscreenHidden = (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden);
+
             Loaded += delegate { EverLoaded = true; };
             Closed += OnClosed;
-            MouseEnter += delegate { EnsureRenderingActive(); };
-            MouseMove += delegate { EnsureRenderingActive(); };
+            MouseEnter += delegate
+            {
+                if (!IsBlockedByFullscreen()) EnsureRenderingActive();
+            };
+            MouseMove += delegate
+            {
+                if (!IsBlockedByFullscreen()) EnsureRenderingActive();
+            };
             IsVisibleChanged += delegate
             {
-                if (IsVisible && !_fullscreenHidden) EnsureRenderingActive();
+                if (IsVisible)
+                {
+                    if (IsBlockedByFullscreen())
+                    {
+                        CloseDockContextMenu();
+                        HideTooltipImmediately();
+                        _dockRevealedByMouse = false;
+                        _edgeHits = 0;
+                        StopRendering();
+                        if (!Dispatcher.HasShutdownStarted)
+                        {
+                            Dispatcher.BeginInvoke(new Action(delegate
+                            {
+                                if (IsBlockedByFullscreen() && (IsVisible || Visibility == Visibility.Visible))
+                                {
+                                    try { Hide(); } catch { }
+                                }
+                            }), DispatcherPriority.Send);
+                        }
+                    }
+                    else
+                    {
+                        EnsureRenderingActive();
+                    }
+                }
+                else
+                {
+                    HideTooltipImmediately();
+                    StopRendering();
+                }
             };
 
-            EnsureRenderingActive();
+            if (!IsBlockedByFullscreen()) EnsureRenderingActive();
 
             _windowScanTimer = new DispatcherTimer();
             _windowScanTimer.Interval = TimeSpan.FromMilliseconds(1500);
@@ -260,7 +362,7 @@ namespace MacOSTahoe
             // constructor froze the whole shell before the desktop was even drawn.
             Dispatcher.BeginInvoke(new Action(delegate
             {
-                OnScanRunningWindows(null, EventArgs.Empty);
+                if (!IsBlockedByFullscreen()) OnScanRunningWindows(null, EventArgs.Empty);
             }), DispatcherPriority.Background);
 
             // Cheap cursor poll: once the shelf is translated off-screen the window has no
@@ -281,6 +383,8 @@ namespace MacOSTahoe
             {
                 if (_windowScanTimer != null) _windowScanTimer.Stop();
                 if (_hoverPollTimer != null) _hoverPollTimer.Stop();
+                CloseDockContextMenu();
+                HideTooltipImmediately();
                 StopRendering();
             }
             catch { }
@@ -294,7 +398,10 @@ namespace MacOSTahoe
                 Height = 180;
                 Left = (SystemParameters.PrimaryScreenWidth - Width) / 2.0;
                 Top = SystemParameters.PrimaryScreenHeight - Height;
-                EnsureRenderingActive();
+                if (!IsBlockedByFullscreen() && IsVisible)
+                {
+                    EnsureRenderingActive();
+                }
             }
             catch { }
         }
@@ -302,27 +409,109 @@ namespace MacOSTahoe
         public void SyncAutoHideState()
         {
             _dockRevealedByMouse = false;
-            EnsureRenderingActive();
+            if (!IsBlockedByFullscreen() && IsVisible)
+            {
+                EnsureRenderingActive();
+            }
+        }
+
+        private void UpdateMaximizedStateImmediate()
+        {
+            try
+            {
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg == IntPtr.Zero)
+                {
+                    _activeWindowIsMaximized = false;
+                    return;
+                }
+                StringBuilder fgCls = new StringBuilder(128);
+                NativeMethods.GetClassName(fg, fgCls, fgCls.Capacity);
+                string c = fgCls.ToString();
+                if (c == "Progman" || c == "WorkerW")
+                {
+                    _activeWindowIsMaximized = false;
+                    return;
+                }
+                uint fgPid = 0;
+                NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
+                if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" ||
+                    (fgPid != 0 && (fgPid == _selfPid || ShellController.IsShellOverlayProcess(fgPid))))
+                {
+                    return;
+                }
+                _activeWindowIsMaximized = NativeMethods.IsOnPrimaryMonitor(fg) &&
+                    (NativeMethods.IsZoomed(fg) || NativeMethods.CoversMonitorWorkArea(fg) || NativeMethods.CoversWholeMonitor(fg));
+            }
+            catch { }
         }
 
         /// <summary>Hides the dock completely while a fullscreen app is in the foreground.</summary>
         public void SetFullscreenHidden(bool hidden)
         {
-            if (_fullscreenHidden == hidden) return;
-            _fullscreenHidden = hidden;
-
             if (hidden)
             {
-                StopRendering();
+                _fullscreenHidden = true;
+                _edgeRevealedInFullscreen = false;
                 _dockRevealedByMouse = false;
+                _edgeHits = 0;
+                _lastFgFullscreenCandidate = true;
+                CloseDockContextMenu();
+                HideTooltipImmediately();
+                StopRendering();
                 _currentSlideY = _targetSlideY;
-                if (IsVisible) Hide();
+                if (IsVisible || Visibility == Visibility.Visible)
+                {
+                    try { Hide(); } catch { }
+                }
+                return;
+            }
+
+            if (!_fullscreenHidden) return;
+            _fullscreenHidden = false;
+            _edgeRevealedInFullscreen = false;
+            _dockRevealedByMouse = false;
+            _edgeHits = 0;
+            _lastFgFullscreenCandidate = false;
+            _lastPollFgHwnd = IntPtr.Zero;
+
+            UpdateMaximizedStateImmediate();
+
+            bool showDock = ShellController.Instance == null || ShellController.Instance.Config == null || ShellController.Instance.Config.ShowDock;
+            if (showDock)
+            {
+                if (ShellController.Instance != null && ShellController.Instance.DockAutoHide && _activeWindowIsMaximized)
+                {
+                    _targetSlideY = BaseIconSize + 38.0;
+                    _currentSlideY = _targetSlideY;
+                    if (_dockSlideTransform != null) _dockSlideTransform.Y = _currentSlideY;
+                }
+                else
+                {
+                    _targetSlideY = 0.0;
+                    _currentSlideY = 0.0;
+                    if (_dockSlideTransform != null) _dockSlideTransform.Y = 0.0;
+                }
+                if (!IsVisible)
+                {
+                    try { Show(); } catch { }
+                }
+                EnsureRenderingActive();
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (!IsBlockedByFullscreen()) OnScanRunningWindows(null, EventArgs.Empty);
+                    }), DispatcherPriority.Background);
+                }
             }
             else
             {
-                _edgeRevealedInFullscreen = false;
-                if (!IsVisible) Show();
-                EnsureRenderingActive();
+                StopRendering();
+                if (IsVisible || Visibility == Visibility.Visible)
+                {
+                    try { Hide(); } catch { }
+                }
             }
         }
 
@@ -333,25 +522,60 @@ namespace MacOSTahoe
         /// </summary>
         public void SetFullscreenEdgeRevealed(bool revealed)
         {
-            if (!_fullscreenHidden || _edgeRevealedInFullscreen == revealed) return;
-            _edgeRevealedInFullscreen = revealed;
+            if (!_fullscreenHidden)
+            {
+                if (!revealed) _edgeRevealedInFullscreen = false;
+                return;
+            }
             if (revealed)
             {
+                bool showDock = ShellController.Instance == null || ShellController.Instance.Config == null || ShellController.Instance.Config.ShowDock;
+                if (!showDock)
+                {
+                    _edgeRevealedInFullscreen = false;
+                    return;
+                }
+                if (_edgeRevealedInFullscreen && IsVisible) return;
+                _edgeRevealedInFullscreen = true;
+                _targetSlideY = 0.0;
                 _currentSlideY = 0.0;
                 if (_dockSlideTransform != null) _dockSlideTransform.Y = 0.0;
-                if (!IsVisible) Show();
+                if (!IsVisible)
+                {
+                    try { Show(); } catch { }
+                }
                 EnsureRenderingActive();
             }
             else
             {
+                _edgeRevealedInFullscreen = false;
                 _dockRevealedByMouse = false;
-                if (IsVisible) Hide();
+                _edgeHits = 0;
+                CloseDockContextMenu();
+                HideTooltipImmediately();
                 StopRendering();
+                if (IsVisible || Visibility == Visibility.Visible)
+                {
+                    try { Hide(); } catch { }
+                }
             }
         }
 
         private void OnHoverPollTick(object sender, EventArgs e)
         {
+            if (IsBlockedByFullscreen())
+            {
+                CloseDockContextMenu();
+                HideTooltipImmediately();
+                _dockRevealedByMouse = false;
+                _edgeHits = 0;
+                StopRendering();
+                if (IsVisible || Visibility == Visibility.Visible)
+                {
+                    try { Hide(); } catch { }
+                }
+                return;
+            }
             if (_fullscreenHidden || ShellController.Instance == null) return;
 
             // Win+Shift+S: the region picker owns the screen. Never slide the dock up over it,
@@ -376,6 +600,8 @@ namespace MacOSTahoe
                 NativeMethods.GetWindowThreadProcessId(fgNow, out fgNowPid);
                 if (NativeMethods.IsDesktopWindow(fgNow))
                 {
+                    _lastPollFgHwnd = fgNow;
+                    _lastFgFullscreenCandidate = false;
                     if (_activeWindowIsMaximized)
                     {
                         _activeWindowIsMaximized = false;
@@ -384,8 +610,26 @@ namespace MacOSTahoe
                 }
                 else if (fgNowPid != 0 && fgNowPid != _selfPid && !ShellController.IsShellOverlayProcess(fgNowPid))
                 {
-                    bool maximizedNow = NativeMethods.IsOnPrimaryMonitor(fgNow) &&
-                                        (NativeMethods.IsZoomed(fgNow) || NativeMethods.CoversMonitorWorkArea(fgNow));
+                    bool onPrimary = NativeMethods.IsOnPrimaryMonitor(fgNow);
+                    bool isZoomed = onPrimary && NativeMethods.IsZoomed(fgNow);
+                    bool coversWhole = onPrimary && NativeMethods.CoversWholeMonitor(fgNow);
+                    bool coversWork = onPrimary && (coversWhole || NativeMethods.CoversMonitorWorkArea(fgNow));
+                    bool fsCandidate = coversWhole || (coversWork && !isZoomed);
+
+                    if (fsCandidate && (!_lastFgFullscreenCandidate || fgNow != _lastPollFgHwnd))
+                    {
+                        _lastPollFgHwnd = fgNow;
+                        _lastFgFullscreenCandidate = true;
+                        ShellController.Instance.SyncFullscreenUi();
+                        if (IsBlockedByFullscreen() || _fullscreenHidden) return;
+                    }
+                    else
+                    {
+                        _lastPollFgHwnd = fgNow;
+                        _lastFgFullscreenCandidate = fsCandidate;
+                    }
+
+                    bool maximizedNow = isZoomed || coversWork;
                     if (maximizedNow != _activeWindowIsMaximized)
                     {
                         _activeWindowIsMaximized = maximizedNow;
@@ -725,6 +969,7 @@ namespace MacOSTahoe
 
             container.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
+                if (IsBlockedByFullscreen()) return;
                 if (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen)
                 {
                     _dockContextMenuPopup.IsOpen = false;
@@ -743,6 +988,7 @@ namespace MacOSTahoe
                 anim.IsPressed = false;
                 anim.TargetPressScale = 1.0;
                 if (container.IsMouseCaptured) container.ReleaseMouseCapture();
+                if (IsBlockedByFullscreen()) return;
 
                 if (wasPressed)
                 {
@@ -772,7 +1018,7 @@ namespace MacOSTahoe
                 {
                     anim.IsPressed = false;
                     anim.TargetPressScale = 1.0;
-                    EnsureRenderingActive();
+                    if (!IsBlockedByFullscreen()) EnsureRenderingActive();
                 }
             };
 
@@ -782,6 +1028,7 @@ namespace MacOSTahoe
                 anim.IsPressed = false;
                 anim.TargetPressScale = 1.0;
                 if (container.IsMouseCaptured) container.ReleaseMouseCapture();
+                if (IsBlockedByFullscreen()) return;
                 ShowDockContextMenu(item);
                 EnsureRenderingActive();
             };
@@ -883,11 +1130,8 @@ namespace MacOSTahoe
 
         private void ShowDockContextMenu(DockAppItem item)
         {
-            if (item == null || item.IsSeparator) return;
-            if (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen)
-            {
-                _dockContextMenuPopup.IsOpen = false;
-            }
+            if (item == null || item.IsSeparator || IsBlockedByFullscreen()) return;
+            CloseDockContextMenu();
 
             Popup popup = new Popup();
             popup.AllowsTransparency = true;
@@ -1491,6 +1735,20 @@ namespace MacOSTahoe
 
         private void OnRenderFrame(object sender, EventArgs e)
         {
+            if (IsBlockedByFullscreen())
+            {
+                CloseDockContextMenu();
+                HideTooltipImmediately();
+                _dockRevealedByMouse = false;
+                _edgeHits = 0;
+                StopRendering();
+                if (IsVisible || Visibility == Visibility.Visible)
+                {
+                    try { Hide(); } catch { }
+                }
+                return;
+            }
+
             if (ShellController.Instance == null || ShellController.Instance.DockItems == null)
             {
                 StopRendering();
@@ -1540,20 +1798,22 @@ namespace MacOSTahoe
                 // The snipping overlay must stay clean and clickable: no reveal, slide away.
                 _dockRevealedByMouse = false;
             }
-            else if (cursorScreenY >= screenH - 10.0 && cursorWithinHorizontalBounds)
+            else if (!_fullscreenHidden)
             {
-                _dockRevealedByMouse = true;
-            }
-            else if (cursorScreenY < screenH - 120.0 || !cursorWithinHorizontalBounds)
-            {
-                _dockRevealedByMouse = false;
+                if (cursorScreenY >= screenH - 10.0 && cursorWithinHorizontalBounds)
+                {
+                    _dockRevealedByMouse = true;
+                }
+                else if (cursorScreenY < screenH - 120.0 || !cursorWithinHorizontalBounds)
+                {
+                    _dockRevealedByMouse = false;
+                }
             }
 
             bool popupOpen = (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen);
 
             if (screenshotUi ||
-                (ShellController.Instance.DockAutoHide && _activeWindowIsMaximized && !_dockRevealedByMouse && !popupOpen &&
-                 !_edgeRevealedInFullscreen))
+                (!_fullscreenHidden && ShellController.Instance.DockAutoHide && _activeWindowIsMaximized && !_dockRevealedByMouse && !popupOpen))
             {
                 _targetSlideY = baseSize + 38.0;
             }
@@ -1686,6 +1946,10 @@ namespace MacOSTahoe
                 {
                     _tooltipContainer.Visibility = Visibility.Visible;
                 }
+                if (_tooltipPill != null && _tooltipPill.Visibility != Visibility.Visible)
+                {
+                    _tooltipPill.Visibility = Visibility.Visible;
+                }
 
                 string tipTitle = hoveredClosest.Name ?? "";
                 if (!string.Equals(_lastTooltipText, tipTitle, StringComparison.Ordinal))
@@ -1751,13 +2015,7 @@ namespace MacOSTahoe
 
                 if (_tooltipOpacity <= 0.01)
                 {
-                    _tooltipOpacity = 0.0;
-                    _tooltipHasPos = false;
-                    _tooltipContainer.Opacity = 0.0;
-                    if (_tooltipContainer.Visibility != Visibility.Hidden)
-                    {
-                        _tooltipContainer.Visibility = Visibility.Hidden;
-                    }
+                    HideTooltipImmediately();
                 }
                 else
                 {
@@ -1827,10 +2085,7 @@ namespace MacOSTahoe
                         it.IconTranslateTransform.Y = 0.0;
                     }
                 }
-                _tooltipOpacity = 0.0;
-                _tooltipHasPos = false;
-                _tooltipContainer.Opacity = 0.0;
-                if (_tooltipContainer.Visibility != Visibility.Hidden) _tooltipContainer.Visibility = Visibility.Hidden;
+                HideTooltipImmediately();
                 StopRendering();
             }
         }
@@ -1840,6 +2095,19 @@ namespace MacOSTahoe
             try
             {
                 if (ShellController.Instance == null) return;
+                if (IsBlockedByFullscreen())
+                {
+                    CloseDockContextMenu();
+                    HideTooltipImmediately();
+                    _dockRevealedByMouse = false;
+                    _edgeHits = 0;
+                    StopRendering();
+                    if (IsVisible || Visibility == Visibility.Visible)
+                    {
+                        try { Hide(); } catch { }
+                    }
+                    return;
+                }
 
                 bool darkNow = LiquidGlassTheme.IsDarkMode;
                 if (darkNow != _lastDarkMode)
@@ -1871,15 +2139,22 @@ namespace MacOSTahoe
                     uint fgPid = 0;
                     NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
 
-                    bool unusable = (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" ||
-                                     c == "Shell_SecondaryTrayWnd") ||
-                                    (fgPid != 0 && (fgPid == selfPid || ShellController.IsShellOverlayProcess(fgPid)));
+                    if (c == "Progman" || c == "WorkerW")
+                    {
+                        fgMaximized = false;
+                    }
+                    else
+                    {
+                        bool unusable = (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") ||
+                                        (fgPid != 0 && (fgPid == selfPid || ShellController.IsShellOverlayProcess(fgPid)));
 
-                    // Keep the previous verdict for shell surfaces (Start, Search, the snipping
-                    // overlay): otherwise the dock pops up over a maximized window and vanishes
-                    // again as soon as the overlay closes.
-                    fgMaximized = unusable ? _activeWindowIsMaximized
-                        : (NativeMethods.IsOnPrimaryMonitor(fg) && (NativeMethods.IsZoomed(fg) || NativeMethods.CoversMonitorWorkArea(fg)));
+                        // Keep the previous verdict for shell surfaces (Start, Search, the snipping
+                        // overlay): otherwise the dock pops up over a maximized window and vanishes
+                        // again as soon as the overlay closes.
+                        fgMaximized = unusable ? _activeWindowIsMaximized
+                            : (NativeMethods.IsOnPrimaryMonitor(fg) &&
+                               (NativeMethods.IsZoomed(fg) || NativeMethods.CoversMonitorWorkArea(fg) || NativeMethods.CoversWholeMonitor(fg)));
+                    }
                 }
                 if (fgMaximized != _activeWindowIsMaximized)
                 {
@@ -1887,7 +2162,10 @@ namespace MacOSTahoe
                     // The slide animation only runs while a render frame is scheduled. Without
                     // this the dock stayed on screen after a window became maximised while the
                     // pointer was elsewhere (no mouse move, no hover poll change).
-                    EnsureRenderingActive();
+                    if (!IsBlockedByFullscreen() && IsVisible)
+                    {
+                        EnsureRenderingActive();
+                    }
                 }
 
                 NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
