@@ -93,7 +93,11 @@ namespace MacOSTahoe
                 }
             };
 
-            int myPid = Process.GetCurrentProcess().Id;
+            int myPid = 0;
+            using (Process self = Process.GetCurrentProcess())
+            {
+                myPid = self.Id;
+            }
             Process[] existing = Process.GetProcessesByName("MacOSTahoe");
             for (int i = 0; i < existing.Length; i++)
             {

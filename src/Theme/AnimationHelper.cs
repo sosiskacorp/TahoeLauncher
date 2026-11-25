@@ -40,6 +40,21 @@ namespace MacOSTahoe
             return ease;
         }
 
+        private static double SafeDouble(double val, double fallback)
+        {
+            if (double.IsNaN(val) || double.IsInfinity(val)) return fallback;
+            return val;
+        }
+
+        private static TimeSpan SafeDuration(double durationMs, double fallbackMs)
+        {
+            if (double.IsNaN(durationMs) || double.IsInfinity(durationMs) || durationMs < 0.0)
+            {
+                durationMs = fallbackMs;
+            }
+            return TimeSpan.FromMilliseconds(durationMs);
+        }
+
         private static int NextFadeToken(UIElement elem)
         {
             int next = ((int)elem.GetValue(FadeTokenProperty)) + 1;
@@ -67,7 +82,7 @@ namespace MacOSTahoe
             {
                 From = 0.0,
                 To = 1.0,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                Duration = SafeDuration(durationMs, 180.0),
                 EasingFunction = DefaultEaseOut
             };
             AttachTokenizedCompleted(elem, token, anim, onCompleted);
@@ -80,9 +95,9 @@ namespace MacOSTahoe
             int token = NextFadeToken(elem);
             DoubleAnimation anim = new DoubleAnimation
             {
-                From = elem.Opacity,
+                From = Math.Max(0.0, Math.Min(1.0, SafeDouble(elem.Opacity, 1.0))),
                 To = 0.0,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                Duration = SafeDuration(durationMs, 140.0),
                 EasingFunction = DefaultEaseIn
             };
             AttachTokenizedCompleted(elem, token, anim, onCompleted);
@@ -91,14 +106,15 @@ namespace MacOSTahoe
 
         public static void ScaleAndFadeIn(UIElement elem, ScaleTransform st, double fromScale = 0.94, double durationMs = 200, Action onCompleted = null)
         {
-            if (elem == null || st == null) return;
+            if (elem == null) return;
             FadeIn(elem, durationMs, onCompleted);
+            if (st == null || st.IsFrozen) return;
 
             DoubleAnimation scaleAnim = new DoubleAnimation
             {
-                From = fromScale,
+                From = SafeDouble(fromScale, 0.94),
                 To = 1.0,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                Duration = SafeDuration(durationMs, 200.0),
                 EasingFunction = DefaultEaseOut
             };
             st.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
@@ -107,14 +123,15 @@ namespace MacOSTahoe
 
         public static void ScaleAndFadeOut(UIElement elem, ScaleTransform st, double toScale = 0.95, double durationMs = 140, Action onCompleted = null)
         {
-            if (elem == null || st == null) return;
+            if (elem == null) return;
             FadeOut(elem, durationMs, onCompleted);
+            if (st == null || st.IsFrozen) return;
 
             DoubleAnimation scaleAnim = new DoubleAnimation
             {
-                From = st.ScaleX,
-                To = toScale,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                From = SafeDouble(st.ScaleX, 1.0),
+                To = SafeDouble(toScale, 0.95),
+                Duration = SafeDuration(durationMs, 140.0),
                 EasingFunction = DefaultEaseIn
             };
             st.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnim);
@@ -123,14 +140,15 @@ namespace MacOSTahoe
 
         public static void SlideDownAndFadeIn(UIElement elem, TranslateTransform tt, double fromY = -18.0, double durationMs = 180, Action onCompleted = null)
         {
-            if (elem == null || tt == null) return;
+            if (elem == null) return;
             FadeIn(elem, durationMs, onCompleted);
+            if (tt == null || tt.IsFrozen) return;
 
             DoubleAnimation slideAnim = new DoubleAnimation
             {
-                From = fromY,
+                From = SafeDouble(fromY, -18.0),
                 To = 0.0,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                Duration = SafeDuration(durationMs, 180.0),
                 EasingFunction = DefaultEaseOut
             };
             tt.BeginAnimation(TranslateTransform.YProperty, slideAnim);
@@ -138,14 +156,15 @@ namespace MacOSTahoe
 
         public static void SlideUpAndFadeOut(UIElement elem, TranslateTransform tt, double toY = -14.0, double durationMs = 130, Action onCompleted = null)
         {
-            if (elem == null || tt == null) return;
+            if (elem == null) return;
             FadeOut(elem, durationMs, onCompleted);
+            if (tt == null || tt.IsFrozen) return;
 
             DoubleAnimation slideAnim = new DoubleAnimation
             {
-                From = tt.Y,
-                To = toY,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                From = SafeDouble(tt.Y, 0.0),
+                To = SafeDouble(toY, -14.0),
+                Duration = SafeDuration(durationMs, 130.0),
                 EasingFunction = DefaultEaseIn
             };
             tt.BeginAnimation(TranslateTransform.YProperty, slideAnim);
@@ -153,14 +172,15 @@ namespace MacOSTahoe
 
         public static void SlideRightAndFadeIn(UIElement elem, TranslateTransform tt, double fromX = -80.0, double durationMs = 240, Action onCompleted = null)
         {
-            if (elem == null || tt == null) return;
+            if (elem == null) return;
             FadeIn(elem, durationMs, onCompleted);
+            if (tt == null || tt.IsFrozen) return;
 
             DoubleAnimation slideAnim = new DoubleAnimation
             {
-                From = fromX,
+                From = SafeDouble(fromX, -80.0),
                 To = 0.0,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                Duration = SafeDuration(durationMs, 240.0),
                 EasingFunction = DefaultEaseOut
             };
             tt.BeginAnimation(TranslateTransform.XProperty, slideAnim);
@@ -168,14 +188,15 @@ namespace MacOSTahoe
 
         public static void SlideLeftAndFadeOut(UIElement elem, TranslateTransform tt, double toX = -80.0, double durationMs = 180, Action onCompleted = null)
         {
-            if (elem == null || tt == null) return;
+            if (elem == null) return;
             FadeOut(elem, durationMs, onCompleted);
+            if (tt == null || tt.IsFrozen) return;
 
             DoubleAnimation slideAnim = new DoubleAnimation
             {
-                From = tt.X,
-                To = toX,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                From = SafeDouble(tt.X, 0.0),
+                To = SafeDouble(toX, -80.0),
+                Duration = SafeDuration(durationMs, 180.0),
                 EasingFunction = DefaultEaseIn
             };
             tt.BeginAnimation(TranslateTransform.XProperty, slideAnim);
@@ -184,16 +205,19 @@ namespace MacOSTahoe
         public static void SpringPopIn(UIElement elem, ScaleTransform st, double fromScale = 0.88, double durationMs = 250, Action onCompleted = null)
         {
             if (elem == null) return;
-            double fadeDuration = Math.Min(durationMs, Math.Max(120.0, durationMs * 0.72));
-            FadeIn(elem, fadeDuration, st == null ? onCompleted : null);
+            double safeDur = SafeDouble(durationMs, 250.0);
+            if (safeDur < 0.0) safeDur = 250.0;
+            double fadeDuration = Math.Min(safeDur, Math.Max(120.0, safeDur * 0.72));
+            bool canAnimateScale = (st != null && !st.IsFrozen);
+            FadeIn(elem, fadeDuration, canAnimateScale ? null : onCompleted);
 
-            if (st == null) return;
+            if (!canAnimateScale) return;
             int token = (int)elem.GetValue(FadeTokenProperty);
             DoubleAnimation scaleAnim = new DoubleAnimation
             {
-                From = fromScale,
+                From = SafeDouble(fromScale, 0.88),
                 To = 1.0,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                Duration = SafeDuration(safeDur, 250.0),
                 EasingFunction = SpringEaseOut
             };
             AttachTokenizedCompleted(elem, token, scaleAnim, onCompleted);
@@ -204,19 +228,23 @@ namespace MacOSTahoe
         public static void SpringSlideDownIn(UIElement elem, TranslateTransform tt, ScaleTransform st, double fromY = -14.0, double durationMs = 240, Action onCompleted = null)
         {
             if (elem == null) return;
-            double fadeDuration = Math.Min(durationMs, Math.Max(120.0, durationMs * 0.70));
-            FadeIn(elem, fadeDuration, (tt == null && st == null) ? onCompleted : null);
+            double safeDur = SafeDouble(durationMs, 240.0);
+            if (safeDur < 0.0) safeDur = 240.0;
+            double fadeDuration = Math.Min(safeDur, Math.Max(120.0, safeDur * 0.70));
+            bool canSlide = (tt != null && !tt.IsFrozen);
+            bool canScale = (st != null && !st.IsFrozen);
+            FadeIn(elem, fadeDuration, (!canSlide && !canScale) ? onCompleted : null);
 
             int token = (int)elem.GetValue(FadeTokenProperty);
             bool callbackAttached = false;
 
-            if (tt != null)
+            if (canSlide)
             {
                 DoubleAnimation slideAnim = new DoubleAnimation
                 {
-                    From = fromY,
+                    From = SafeDouble(fromY, -14.0),
                     To = 0.0,
-                    Duration = TimeSpan.FromMilliseconds(durationMs),
+                    Duration = SafeDuration(safeDur, 240.0),
                     EasingFunction = SpringSoftEaseOut
                 };
                 if (onCompleted != null)
@@ -227,13 +255,13 @@ namespace MacOSTahoe
                 tt.BeginAnimation(TranslateTransform.YProperty, slideAnim);
             }
 
-            if (st != null)
+            if (canScale)
             {
                 DoubleAnimation scaleAnim = new DoubleAnimation
                 {
                     From = 0.94,
                     To = 1.0,
-                    Duration = TimeSpan.FromMilliseconds(durationMs),
+                    Duration = SafeDuration(safeDur, 240.0),
                     EasingFunction = SpringEaseOut
                 };
                 if (!callbackAttached && onCompleted != null)
@@ -247,17 +275,18 @@ namespace MacOSTahoe
 
         public static void AnimateScale(ScaleTransform st, double toScale, double durationMs = 140)
         {
-            if (st == null) return;
-            TimeSpan dur = TimeSpan.FromMilliseconds(durationMs);
+            if (st == null || st.IsFrozen) return;
+            TimeSpan dur = SafeDuration(durationMs, 140.0);
+            double safeTarget = SafeDouble(toScale, 1.0);
             DoubleAnimation animX = new DoubleAnimation
             {
-                To = toScale,
+                To = safeTarget,
                 Duration = dur,
                 EasingFunction = DefaultEaseOut
             };
             DoubleAnimation animY = new DoubleAnimation
             {
-                To = toScale,
+                To = safeTarget,
                 Duration = dur,
                 EasingFunction = DefaultEaseOut
             };
@@ -269,11 +298,12 @@ namespace MacOSTahoe
         {
             if (elem == null) return;
             NextFadeToken(elem);
-            double clamped = Math.Max(0.0, Math.Min(1.0, toOpacity));
+            double safeTarget = SafeDouble(toOpacity, 1.0);
+            double clamped = Math.Max(0.0, Math.Min(1.0, safeTarget));
             DoubleAnimation anim = new DoubleAnimation
             {
                 To = clamped,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                Duration = SafeDuration(durationMs, 150.0),
                 EasingFunction = DefaultEaseOut
             };
             elem.BeginAnimation(UIElement.OpacityProperty, anim);
@@ -282,15 +312,16 @@ namespace MacOSTahoe
         public static void AnimateWidth(FrameworkElement elem, double toWidth, double durationMs = 220)
         {
             if (elem == null) return;
-            double currentWidth = double.IsNaN(elem.Width) ? elem.ActualWidth : elem.Width;
-            if (double.IsNaN(currentWidth)) currentWidth = 0.0;
-            double targetWidth = Math.Max(0.0, toWidth);
+            double currentWidth = (double.IsNaN(elem.Width) || double.IsInfinity(elem.Width)) ? elem.ActualWidth : elem.Width;
+            if (double.IsNaN(currentWidth) || double.IsInfinity(currentWidth) || currentWidth < 0.0) currentWidth = 0.0;
+            double safeTo = (double.IsNaN(toWidth) || double.IsInfinity(toWidth)) ? currentWidth : toWidth;
+            double targetWidth = Math.Max(0.0, safeTo);
 
             DoubleAnimation anim = new DoubleAnimation
             {
                 From = currentWidth,
                 To = targetWidth,
-                Duration = TimeSpan.FromMilliseconds(durationMs),
+                Duration = SafeDuration(durationMs, 220.0),
                 EasingFunction = DefaultEaseOut
             };
             elem.BeginAnimation(FrameworkElement.WidthProperty, anim);
@@ -299,21 +330,23 @@ namespace MacOSTahoe
         public static void StaggerFadeSlideIn(IList<UIElement> items, double staggerMs = 16, double fromY = 10.0, double durationMs = 220)
         {
             if (items == null || items.Count == 0) return;
+            double safeStagger = Math.Max(0.0, SafeDouble(staggerMs, 16.0));
+            double safeFromY = SafeDouble(fromY, 10.0);
+            TimeSpan dur = SafeDuration(durationMs, 220.0);
 
             for (int i = 0; i < items.Count; i++)
             {
                 UIElement item = items[i];
                 if (item == null) continue;
 
-                double delayMs = Math.Min(i, 24) * Math.Max(0.0, staggerMs);
+                double delayMs = Math.Min(i, 24) * safeStagger;
                 TimeSpan begin = TimeSpan.FromMilliseconds(delayMs);
-                TimeSpan dur = TimeSpan.FromMilliseconds(durationMs);
 
                 NextFadeToken(item);
                 item.Opacity = 0.0;
 
                 TranslateTransform tt = EnsureTranslateTransform(item);
-                tt.Y = fromY;
+                tt.Y = safeFromY;
 
                 DoubleAnimation fadeAnim = new DoubleAnimation
                 {
@@ -325,7 +358,7 @@ namespace MacOSTahoe
                 };
                 DoubleAnimation slideAnim = new DoubleAnimation
                 {
-                    From = fromY,
+                    From = safeFromY,
                     To = 0.0,
                     BeginTime = begin,
                     Duration = dur,
@@ -341,15 +374,34 @@ namespace MacOSTahoe
         {
             Transform existing = elem.RenderTransform;
             TranslateTransform direct = existing as TranslateTransform;
-            if (direct != null && !direct.IsFrozen) return direct;
+            if (direct != null)
+            {
+                if (!direct.IsFrozen) return direct;
+                TranslateTransform cloned = new TranslateTransform(SafeDouble(direct.X, 0.0), SafeDouble(direct.Y, 0.0));
+                elem.RenderTransform = cloned;
+                return cloned;
+            }
 
             TransformGroup group = existing as TransformGroup;
-            if (group != null && !group.IsFrozen)
+            if (group != null)
             {
+                if (group.IsFrozen)
+                {
+                    group = group.Clone();
+                    elem.RenderTransform = group;
+                }
                 for (int i = 0; i < group.Children.Count; i++)
                 {
                     TranslateTransform childTt = group.Children[i] as TranslateTransform;
-                    if (childTt != null && !childTt.IsFrozen) return childTt;
+                    if (childTt != null)
+                    {
+                        if (childTt.IsFrozen)
+                        {
+                            childTt = new TranslateTransform(SafeDouble(childTt.X, 0.0), SafeDouble(childTt.Y, 0.0));
+                            group.Children[i] = childTt;
+                        }
+                        return childTt;
+                    }
                 }
                 TranslateTransform added = new TranslateTransform();
                 group.Children.Add(added);
@@ -364,7 +416,7 @@ namespace MacOSTahoe
             else
             {
                 TransformGroup wrapped = new TransformGroup();
-                wrapped.Children.Add(existing);
+                wrapped.Children.Add(existing.IsFrozen ? existing.Clone() : existing);
                 wrapped.Children.Add(created);
                 elem.RenderTransform = wrapped;
             }

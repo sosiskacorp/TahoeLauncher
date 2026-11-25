@@ -120,12 +120,15 @@ namespace MacOSTahoe
         private IntPtr _fgCandidate = IntPtr.Zero;
 
         // Chrome reveal inside a fullscreen app (macOS shows the menu bar / Dock when the
-        // pointer touches the top or bottom edge).
+        // pointer rests against the top or bottom edge).
+        private DispatcherTimer _fullscreenPollTimer;
         private DispatcherTimer _fsEdgeTimer;
         private bool _fsBarRevealed;
         private bool _fsDockRevealed;
         private bool _fsBarArmed;
         private bool _fsDockArmed;
+        private int _fsBarEdgeDwell;
+        private int _fsDockEdgeDwell;
 
         public List<DockAppItem> DockItems = new List<DockAppItem>();
         public List<AppCatalogEntry> InstalledApps = new List<AppCatalogEntry>();
@@ -626,7 +629,9 @@ namespace MacOSTahoe
                 {
                     DockAppItem item = DockItems[i];
                     if (item == null || !item.IsTrash) continue;
-                    if (!string.Equals(item.IconFile, targetTrashIcon, StringComparison.OrdinalIgnoreCase))
+                    bool iconChanged = !string.Equals(item.IconFile, targetTrashIcon, StringComparison.OrdinalIgnoreCase);
+                    bool needsSource = (item.IconImage != null && item.IconImage.Source == null);
+                    if (iconChanged || needsSource)
                     {
                         item.IconFile = targetTrashIcon;
                         if (item.IconImage != null)
@@ -1850,6 +1855,23 @@ namespace MacOSTahoe
             try { SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged; } catch { }
             StartShellWatchdog();
             InstallForegroundTracker();
+            StartFullscreenPollTimer();
+            SyncFullscreenUi();
+        }
+
+        private void StartFullscreenPollTimer()
+        {
+            if (_fullscreenPollTimer != null) return;
+            try
+            {
+                Dispatcher ui = Application.Current != null ? Application.Current.Dispatcher : Dispatcher.CurrentDispatcher;
+                _fullscreenPollTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, delegate
+                {
+                    SyncFullscreenUi();
+                }, ui);
+                _fullscreenPollTimer.Start();
+            }
+            catch { _fullscreenPollTimer = null; }
         }
 
         private void OnDisplaySettingsChanged(object sender, EventArgs e)
@@ -1874,6 +1896,7 @@ namespace MacOSTahoe
                             ScreenDimOverlay.Width = SystemParameters.PrimaryScreenWidth;
                             ScreenDimOverlay.Height = SystemParameters.PrimaryScreenHeight;
                         }
+                        SyncFullscreenUi();
                     }
                     catch { }
                 }));
@@ -1980,6 +2003,21 @@ namespace MacOSTahoe
                 if (NativeMethods.GetWindowRect(fg, out rc) && rc.Left <= -20000) return;
 
                 pid = ResolveHostedAppPid(fg, pid, cls);
+                if (_lastWindowByPid.Count > 128)
+                {
+                    List<uint> deadPids = new List<uint>();
+                    foreach (KeyValuePair<uint, IntPtr> kv in _lastWindowByPid)
+                    {
+                        if (kv.Value == IntPtr.Zero || !NativeMethods.IsWindow(kv.Value))
+                        {
+                            deadPids.Add(kv.Key);
+                        }
+                    }
+                    for (int i = 0; i < deadPids.Count; i++)
+                    {
+                        _lastWindowByPid.Remove(deadPids[i]);
+                    }
+                }
                 _lastWindowByPid[pid] = fg;
                 NoteAppUsed(pid);
             }
@@ -2035,7 +2073,7 @@ namespace MacOSTahoe
             if (_fullscreenUiHidden)
             {
                 // A fullscreen app owns the screen: never resurrect our chrome over it.
-                if (Config.HideWindowsTaskbar) NativeMethods.HideNativeTaskbars();
+                NativeMethods.HideNativeTaskbars(true);
                 return;
             }
             if (TopBar != null)
@@ -2090,6 +2128,11 @@ namespace MacOSTahoe
             {
                 if (_fgSettleTimer != null) _fgSettleTimer.Stop();
                 if (_shellWatchdog != null) _shellWatchdog.Stop();
+                if (_fullscreenPollTimer != null)
+                {
+                    _fullscreenPollTimer.Stop();
+                    _fullscreenPollTimer = null;
+                }
                 StopFullscreenEdgeTimer();
                 NowPlayingManager.Instance.Stop();
                 if (_catalogDebounceTimer != null) _catalogDebounceTimer.Stop();
@@ -2107,7 +2150,11 @@ namespace MacOSTahoe
                 RestoreAllStageWindows();
                 RestoreAllSpaceWindows();
                 WindowMoveConstraint.Uninstall();
-                if (OsdHud != null) OsdHud.CloseSafely();
+                if (OsdHud != null)
+                {
+                    OsdHud.CloseSafely();
+                    OsdHud = null;
+                }
                 if (TopBar != null) TopBar.UnregisterAndRestoreWorkArea();
                 NativeMethods.RestoreAllNativeShell();
                 NativeMethods.ClearKeyboardModifiers();
@@ -3005,8 +3052,9 @@ namespace MacOSTahoe
 
         // -------------------------------------------------------------- fullscreen
         /// <summary>
-        /// True when the foreground window is a real fullscreen app (borderless or exclusive),
-        /// not a maximised window and not one of the shell's own/diagnostic windows.
+        /// True when the foreground window is a real fullscreen app (borderless, F11, UWP, or
+        /// Direct3D exclusive), not a normal maximised window and not one of the shell's own or
+        /// diagnostic/overlay windows.
         /// </summary>
         public bool IsFullscreenAppActive()
         {
@@ -3024,12 +3072,13 @@ namespace MacOSTahoe
                 {
                     IntPtr prev = LastExternalForegroundHwnd;
                     if (prev == IntPtr.Zero || !NativeMethods.IsWindow(prev) ||
-                        !NativeMethods.IsWindowVisible(prev)) return false;
+                        !NativeMethods.IsWindowVisible(prev) || NativeMethods.IsIconic(prev)) return false;
                     fg = prev;
                     NativeMethods.GetWindowThreadProcessId(fg, out pid);
                 }
 
                 if ((int)pid == (int)SelfPid) return false;
+                if (!NativeMethods.IsWindowVisible(fg) || NativeMethods.IsIconic(fg)) return false;
 
                 StringBuilder sbClass = new StringBuilder(128);
                 NativeMethods.GetClassName(fg, sbClass, sbClass.Capacity);
@@ -3043,27 +3092,56 @@ namespace MacOSTahoe
 
                 // Shell surfaces (snipping overlay, Start, Search, IME) cover the screen without
                 // being apps; treating them as fullscreen apps made the UI vanish mid-screenshot.
-                if (IsShellOverlayProcess(pid)) return false;
+                if (IsShellOverlayProcess(pid) || IsScreenshotUiActive()) return false;
 
-                // Do not use SHQueryUserNotificationState here: QUNS_BUSY is raised by any
-                // window that merely looks fullscreen-ish (Steam, video surfaces, UWP frames)
-                // and used to hide the whole shell while the user was on the desktop.
+                if (!NativeMethods.IsOnPrimaryMonitor(fg)) return false;
+
+                // Direct3D/Vulkan exclusive fullscreen (QUNS_RUNNING_D3D_FULL_SCREEN ONLY;
+                // do NOT trigger on QUNS_BUSY which has false positives on desktop/Steam/UWP).
+                NativeMethods.QUERY_USER_NOTIFICATION_STATE quns;
+                if (NativeMethods.SHQueryUserNotificationState(out quns) == 0 &&
+                    quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN)
+                {
+                    return true;
+                }
+
+                // Normal maximized windows (even when TopBar is temporarily suspended and rcWork
+                // equals rcMonitor) retain WS_CAPTION along with IsZoomed.
+                int style = NativeMethods.GetWindowLong(fg, NativeMethods.GWL_STYLE);
+                bool hasCaption = (style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION;
+                bool hasThickFrame = (style & NativeMethods.WS_THICKFRAME) != 0;
+                if (NativeMethods.IsZoomed(fg) && hasCaption)
+                {
+                    return false;
+                }
 
                 NativeMethods.RECT rc;
                 if (!NativeMethods.GetWindowRect(fg, out rc)) return false;
 
-                if (!NativeMethods.IsOnPrimaryMonitor(fg)) return false;
+                NativeMethods.RECT visRc = rc;
+                NativeMethods.RECT dwmRc;
+                if (NativeMethods.DwmGetWindowAttribute(
+                        fg, NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS, out dwmRc,
+                        Marshal.SizeOf(typeof(NativeMethods.RECT))) == 0 &&
+                    dwmRc.Right > dwmRc.Left && dwmRc.Bottom > dwmRc.Top)
+                {
+                    visRc = dwmRc;
+                }
 
                 IntPtr mon = NativeMethods.MonitorFromWindow(fg, NativeMethods.MONITOR_DEFAULTTONEAREST);
                 NativeMethods.MONITORINFO mi = new NativeMethods.MONITORINFO();
                 mi.cbSize = Marshal.SizeOf(mi);
                 if (mon == IntPtr.Zero || !NativeMethods.GetMonitorInfo(mon, ref mi)) return false;
 
-                // Covers the whole monitor: borderless/exclusive fullscreen. Checked before the
-                // owner test because games commonly create their fullscreen window hidden from
-                // the taskbar, which gives it a hidden owner and used to make it look like a popup.
-                if (rc.Left <= mi.rcMonitor.Left && rc.Top <= mi.rcMonitor.Top &&
-                    rc.Right >= mi.rcMonitor.Right && rc.Bottom >= mi.rcMonitor.Bottom)
+                // Covers the whole monitor (with 2 px DWM/DPI rounding tolerance): borderless,
+                // F11 browser/video, UWP, or exclusive fullscreen. Checked before the owner test
+                // because games commonly use a hidden owner window to stay off the taskbar.
+                bool coversMonitor =
+                    (rc.Left <= mi.rcMonitor.Left + 2 && rc.Top <= mi.rcMonitor.Top + 2 &&
+                     rc.Right >= mi.rcMonitor.Right - 2 && rc.Bottom >= mi.rcMonitor.Bottom - 2) ||
+                    (visRc.Left <= mi.rcMonitor.Left + 2 && visRc.Top <= mi.rcMonitor.Top + 2 &&
+                     visRc.Right >= mi.rcMonitor.Right - 2 && visRc.Bottom >= mi.rcMonitor.Bottom - 2);
+                if (coversMonitor)
                 {
                     return true;
                 }
@@ -3071,11 +3149,20 @@ namespace MacOSTahoe
                 // Owned windows are dialogs/popups; they never count as fullscreen apps.
                 if (NativeMethods.GetWindow(fg, 4) != IntPtr.Zero) return false;
 
-                // A real fullscreen app that Windows clamped to the work area because our own
-                // top bar still reserved 28 px. A merely maximised window reports IsZoomed.
-                if (!NativeMethods.IsZoomed(fg) &&
-                    rc.Left <= mi.rcWork.Left && rc.Top <= mi.rcWork.Top &&
-                    rc.Right >= mi.rcWork.Right && rc.Bottom >= mi.rcWork.Bottom)
+                // A captionless fullscreen app (borderless / F11 / YouTube / VLC / Electron)
+                // clamped to the work area while our top bar reserved 28 px.
+                bool coversWork =
+                    (rc.Left <= mi.rcWork.Left + 2 && rc.Top <= mi.rcWork.Top + 2 &&
+                     rc.Right >= mi.rcWork.Right - 2 && rc.Bottom >= mi.rcWork.Bottom - 2) ||
+                    (visRc.Left <= mi.rcWork.Left + 2 && visRc.Top <= mi.rcWork.Top + 2 &&
+                     visRc.Right >= mi.rcWork.Right - 2 && visRc.Bottom >= mi.rcWork.Bottom - 2);
+                if (!hasCaption && coversWork)
+                {
+                    return true;
+                }
+
+                // Fallback for non-zoomed borderless windows without thick frame filling work area.
+                if (!hasThickFrame && !NativeMethods.IsZoomed(fg) && coversWork)
                 {
                     return true;
                 }
@@ -3089,14 +3176,31 @@ namespace MacOSTahoe
         }
 
         /// <summary>
-        /// Hides the top bar and the dock while a fullscreen app is in the foreground and brings
-        /// them back afterwards. Called once per second from the top bar poll.
+        /// Hides the top bar, native taskbar, dock, widgets, and Stage Manager while a fullscreen
+        /// app is in the foreground and brings them back afterwards. Driven both by foreground
+        /// WinEvents and a fast 250 ms poll (catching in-place F11 / YouTube / video fullscreen).
         /// </summary>
         public void SyncFullscreenUi()
         {
             if (!_shellReady) return;
             bool fullscreen = IsFullscreenAppActive();
-            if (fullscreen == _fullscreenUiHidden) return;
+            if (fullscreen == _fullscreenUiHidden)
+            {
+                if (_fullscreenUiHidden)
+                {
+                    // Re-enforce hiding the native Windows taskbar if Explorer resurrected it
+                    // during a fullscreen game/video, and keep widgets/Stage Manager/SplitViewDivider hidden.
+                    NativeMethods.HideNativeTaskbars(true);
+                    try
+                    {
+                        if (DesktopWidgets != null && DesktopWidgets.IsVisible) DesktopWidgets.Hide();
+                        if (StageManager != null && StageManager.IsVisible) StageManager.Hide();
+                        if (SplitViewDivider != null && SplitViewDivider.IsVisible) SplitViewDivider.Hide();
+                    }
+                    catch { }
+                }
+                return;
+            }
 
             if (fullscreen)
             {
@@ -3107,6 +3211,9 @@ namespace MacOSTahoe
                     if (Dock != null) Dock.SetFullscreenHidden(true);
                     if (TopBar != null) TopBar.SuspendForFullscreen();
                     if (DesktopWidgets != null && DesktopWidgets.IsVisible) DesktopWidgets.Hide();
+                    if (StageManager != null && StageManager.IsVisible) StageManager.Hide();
+                    if (SplitViewDivider != null && SplitViewDivider.IsVisible) SplitViewDivider.Hide();
+                    NativeMethods.HideNativeTaskbars(true);
                 }
                 catch { }
                 StartFullscreenEdgeTimer();
@@ -3122,14 +3229,33 @@ namespace MacOSTahoe
                 }
                 catch { }
                 ApplyModuleVisibility();
+                try
+                {
+                    if (Config != null && Config.EnableStageManager && StageManager != null && !StageManager.IsVisible)
+                    {
+                        StageManager.RefreshShelf();
+                        StageManager.Show();
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (SplitViewDivider != null && !SplitViewDivider.IsVisible &&
+                        SplitViewDivider.LeftHwnd != IntPtr.Zero && SplitViewDivider.RightHwnd != IntPtr.Zero &&
+                        NativeMethods.IsWindow(SplitViewDivider.LeftHwnd) && NativeMethods.IsWindow(SplitViewDivider.RightHwnd))
+                    {
+                        SplitViewDivider.Show();
+                    }
+                }
+                catch { }
             }
         }
 
         // ------------------------------------------------- fullscreen edge reveal
         /// <summary>
         /// A fullscreen app hides the menu bar and the Dock, but macOS brings them back when the
-        /// pointer rests against the top or bottom edge of the screen. A 120 ms poll is enough
-        /// for an edge and far cheaper than a frame-based timer.
+        /// pointer rests against the top or bottom edge of the screen (~360 ms dwell prevents
+        /// accidental triggers during games or video scrubber interaction).
         /// </summary>
         private void StartFullscreenEdgeTimer()
         {
@@ -3146,6 +3272,8 @@ namespace MacOSTahoe
                 _fsDockArmed = haveCursor && pt.Y < mon.Bottom - 190;
                 _fsBarRevealed = false;
                 _fsDockRevealed = false;
+                _fsBarEdgeDwell = 0;
+                _fsDockEdgeDwell = 0;
 
                 Dispatcher ui = Application.Current != null ? Application.Current.Dispatcher : Dispatcher.CurrentDispatcher;
                 _fsEdgeTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Background, OnFullscreenEdgeTick, ui);
@@ -3163,6 +3291,8 @@ namespace MacOSTahoe
             SetFullscreenEdgeReveal(false, false);
             _fsBarArmed = false;
             _fsDockArmed = false;
+            _fsBarEdgeDwell = 0;
+            _fsDockEdgeDwell = 0;
         }
 
         private void SetFullscreenEdgeReveal(bool bar, bool dock)
@@ -3189,6 +3319,17 @@ namespace MacOSTahoe
                 return;
             }
 
+            // Never interrupt Direct3D/Vulkan exclusive fullscreen games with edge-reveal chrome.
+            NativeMethods.QUERY_USER_NOTIFICATION_STATE quns;
+            if (NativeMethods.SHQueryUserNotificationState(out quns) == 0 &&
+                quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN)
+            {
+                _fsBarEdgeDwell = 0;
+                _fsDockEdgeDwell = 0;
+                SetFullscreenEdgeReveal(false, false);
+                return;
+            }
+
             NativeMethods.POINT pt;
             if (!NativeMethods.GetCursorPos(out pt)) return;
             NativeMethods.RECT mon = NativeMethods.GetPrimaryMonitorRect();
@@ -3201,11 +3342,57 @@ namespace MacOSTahoe
             if (!_fsDockArmed && pt.Y < mon.Bottom - 190) _fsDockArmed = true;
 
             bool menuOpen = TopBar != null && TopBar.HasOpenMenu;
-            bool wantBar = menuOpen || (onPrimaryX && _fsBarArmed && (_fsBarRevealed ? (pt.Y <= mon.Top + 60) : (pt.Y <= mon.Top + 1)));
-            bool wantDock = onPrimaryX && _fsDockArmed && (_fsDockRevealed ? (pt.Y >= mon.Bottom - 190) : (pt.Y >= mon.Bottom - 1));
+            bool wantBar;
+            if (menuOpen)
+            {
+                wantBar = true;
+            }
+            else if (_fsBarRevealed)
+            {
+                wantBar = onPrimaryX && pt.Y <= mon.Top + 60;
+                if (!wantBar) _fsBarEdgeDwell = 0;
+            }
+            else if (onPrimaryX && _fsBarArmed && pt.Y <= mon.Top + 1)
+            {
+                _fsBarEdgeDwell++;
+                wantBar = (_fsBarEdgeDwell >= 3); // ~360 ms dwell
+            }
+            else
+            {
+                _fsBarEdgeDwell = 0;
+                wantBar = false;
+            }
+
+            bool dockMenuOpen = Dock != null && Dock.HasOpenContextMenu;
+            bool wantDock;
+            if (dockMenuOpen)
+            {
+                wantDock = true;
+            }
+            else if (_fsDockRevealed)
+            {
+                wantDock = onPrimaryX && pt.Y >= mon.Bottom - 190;
+                if (!wantDock) _fsDockEdgeDwell = 0;
+            }
+            else if (onPrimaryX && _fsDockArmed && pt.Y >= mon.Bottom - 1)
+            {
+                _fsDockEdgeDwell++;
+                wantDock = (_fsDockEdgeDwell >= 3); // ~360 ms dwell
+            }
+            else
+            {
+                _fsDockEdgeDwell = 0;
+                wantDock = false;
+            }
 
             // The Alt+Tab panel is a separate window; do not fight it for the edges.
-            if (AppSwitcher != null && AppSwitcher.IsVisible) { wantBar = false; wantDock = false; }
+            if (AppSwitcher != null && AppSwitcher.IsVisible)
+            {
+                wantBar = false;
+                wantDock = false;
+                _fsBarEdgeDwell = 0;
+                _fsDockEdgeDwell = 0;
+            }
 
             SetFullscreenEdgeReveal(wantBar, wantDock);
         }
@@ -3544,6 +3731,138 @@ namespace MacOSTahoe
             AboutWindow.Activate();
         }
 
+        private static void InvokeWindowThemeRefresh(Window win)
+        {
+            if (win == null) return;
+            try
+            {
+                Type t = win.GetType();
+                MethodInfo m = t.GetMethod("ApplyThemeVisuals", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (m == null)
+                {
+                    m = t.GetMethod("ApplyTheme", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                }
+                if (m != null)
+                {
+                    m.Invoke(win, null);
+                }
+            }
+            catch { }
+        }
+
+        public void RefreshThemeVisuals()
+        {
+            try
+            {
+                Application app = Application.Current;
+                Dispatcher disp = app != null ? app.Dispatcher : null;
+                if (disp != null)
+                {
+                    if (disp.HasShutdownStarted) return;
+                    if (!disp.CheckAccess())
+                    {
+                        disp.BeginInvoke(new Action(delegate { RefreshThemeVisualsOnUiThread(); }));
+                        return;
+                    }
+                }
+                RefreshThemeVisualsOnUiThread();
+            }
+            catch { }
+        }
+
+        private void RefreshThemeVisualsOnUiThread()
+        {
+            try { if (TopBar != null) InvokeWindowThemeRefresh(TopBar); } catch { }
+            try { if (Dock != null) Dock.ApplyThemeVisuals(); } catch { }
+            try { if (DesktopWidgets != null) InvokeWindowThemeRefresh(DesktopWidgets); } catch { }
+            try
+            {
+                if (ControlCenter != null)
+                {
+                    ControlCenter.ApplyThemeVisuals();
+                    if (ControlCenter.IsVisible) ControlCenter.RefreshState();
+                }
+            }
+            catch { }
+            try
+            {
+                if (SoundMenu != null)
+                {
+                    SoundMenu.ApplyThemeVisuals();
+                    if (SoundMenu.IsVisible) SoundMenu.RefreshState();
+                }
+            }
+            catch { }
+            try
+            {
+                if (NetworkMenu != null)
+                {
+                    NetworkMenu.ApplyThemeVisuals();
+                    if (NetworkMenu.IsVisible) NetworkMenu.RefreshState();
+                }
+            }
+            catch { }
+            try
+            {
+                if (CalendarPopup != null)
+                {
+                    CalendarPopup.ApplyThemeVisuals();
+                    if (CalendarPopup.IsVisible) CalendarPopup.RefreshState();
+                }
+            }
+            catch { }
+            try { if (Spotlight != null) InvokeWindowThemeRefresh(Spotlight); } catch { }
+            try
+            {
+                if (Launchpad != null)
+                {
+                    InvokeWindowThemeRefresh(Launchpad);
+                    if (Launchpad.IsVisible) Launchpad.OnCatalogUpdated();
+                }
+            }
+            catch { }
+            try { if (WindowSwitcher != null) InvokeWindowThemeRefresh(WindowSwitcher); } catch { }
+            try
+            {
+                if (StageManager != null)
+                {
+                    InvokeWindowThemeRefresh(StageManager);
+                    if (StageManager.IsVisible) StageManager.RefreshShelf();
+                }
+            }
+            catch { }
+            try { if (SplitViewDivider != null) SplitViewDivider.ApplyThemeVisuals(); } catch { }
+            try { if (SplitViewPicker != null) InvokeWindowThemeRefresh(SplitViewPicker); } catch { }
+            try { if (AppSwitcher != null) AppSwitcher.ApplyThemeVisuals(); } catch { }
+            try { if (OsdHud != null) OsdHud.ApplyThemeVisuals(); } catch { }
+            try
+            {
+                if (SettingsHub != null)
+                {
+                    if (SettingsHub.IsLoaded) SettingsHub.RefreshAllTabs();
+                    else InvokeWindowThemeRefresh(SettingsHub);
+                }
+            }
+            catch { }
+            try
+            {
+                if (AboutWindow != null)
+                {
+                    InvokeWindowThemeRefresh(AboutWindow);
+                }
+            }
+            catch { }
+            try
+            {
+                if (BackgroundTasks != null)
+                {
+                    InvokeWindowThemeRefresh(BackgroundTasks);
+                    if (BackgroundTasks.IsVisible) BackgroundTasks.RefreshTasks();
+                }
+            }
+            catch { }
+        }
+
         public void ToggleDarkMode()
         {
             IsDarkMode = !IsDarkMode;
@@ -3563,6 +3882,7 @@ namespace MacOSTahoe
             }
             catch { }
 
+            RefreshThemeVisuals();
             ShowOsd(IsDarkMode ? "moon" : "sun", IsDarkMode ? "Тёмная тема" : "Светлая тема", -1.0);
         }
 
@@ -3594,7 +3914,15 @@ namespace MacOSTahoe
             try
             {
                 if (OsdHud == null) OsdHud = new OsdHudWindow();
-                OsdHud.ShowOsd(sfIconName, title, level01);
+                try
+                {
+                    OsdHud.ShowOsd(sfIconName, title, level01);
+                }
+                catch (InvalidOperationException)
+                {
+                    OsdHud = new OsdHudWindow();
+                    OsdHud.ShowOsd(sfIconName, title, level01);
+                }
             }
             catch { }
         }
@@ -3603,6 +3931,7 @@ namespace MacOSTahoe
         {
             try
             {
+                if (double.IsNaN(delta01) || double.IsInfinity(delta01)) return;
                 bool isMuted;
                 int currentPct = AudioHelper.GetMasterVolume(out isMuted);
                 int deltaPct = (int)Math.Round(delta01 * 100.0);
@@ -3624,6 +3953,14 @@ namespace MacOSTahoe
                 else iconName = "volume";
 
                 string label = nowMuted ? "Без звука" : ("Громкость " + actualPct.ToString(CultureInfo.InvariantCulture) + "%");
+                if (SoundMenu != null && SoundMenu.IsVisible)
+                {
+                    try { SoundMenu.RefreshState(); } catch { }
+                }
+                if (ControlCenter != null && ControlCenter.IsVisible)
+                {
+                    try { ControlCenter.RefreshState(); } catch { }
+                }
                 ShowOsd(iconName, label, level01);
             }
             catch { }
@@ -4217,7 +4554,7 @@ namespace MacOSTahoe
                 if (!string.IsNullOrEmpty(args)) psi.Arguments = args;
                 psi.UseShellExecute = true;
                 if (asAdmin) psi.Verb = "runas";
-                Process.Start(psi);
+                using (Process p = Process.Start(psi)) { }
             }
             catch { }
         }

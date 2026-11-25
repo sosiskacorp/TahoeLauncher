@@ -108,14 +108,19 @@ namespace MacOSTahoe
             return Path.Combine(baseDir, "scripts", "SetRadio.ps1");
         }
 
+        internal static readonly object RadioScriptLock = new object();
+
         private static void EnsureScriptExists(string path)
         {
-            try
+            lock (RadioScriptLock)
             {
-                string dir = Path.GetDirectoryName(path);
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                try
+                {
+                    if (File.Exists(path)) return;
+                    string dir = Path.GetDirectoryName(path);
+                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
-                string code = @"param(
+                    string code = @"param(
     [string]$Kind = ""Bluetooth"",
     [string]$Action = ""Get""
 )
@@ -160,9 +165,13 @@ if ($targetState -ne $null) {
     Write-Host ""RADIO_STATE|$Kind|$targetState|$status""
 }
 ";
-                File.WriteAllText(path, code, Encoding.UTF8);
+                    string tmpPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    File.WriteAllText(tmpPath, code, Encoding.UTF8);
+                    File.Copy(tmpPath, path, true);
+                    try { File.Delete(tmpPath); } catch { }
+                }
+                catch { }
             }
-            catch { }
         }
     }
 }

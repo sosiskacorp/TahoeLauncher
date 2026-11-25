@@ -314,11 +314,13 @@ namespace MacOSTahoe
 
         private static DropShadowEffect CreateFrozenShadow(double blur, double depth, double opacity)
         {
-            double safeOpacity = Math.Max(0.0, Math.Min(1.0, opacity));
+            double safeBlur = (double.IsNaN(blur) || double.IsInfinity(blur)) ? 28.0 : Math.Max(0.0, blur);
+            double safeDepth = (double.IsNaN(depth) || double.IsInfinity(depth)) ? 8.0 : Math.Max(0.0, depth);
+            double safeOpacity = (double.IsNaN(opacity) || double.IsInfinity(opacity)) ? 0.55 : Math.Max(0.0, Math.Min(1.0, opacity));
             DropShadowEffect e = new DropShadowEffect
             {
-                BlurRadius = Math.Max(0.0, blur),
-                ShadowDepth = Math.Max(0.0, depth),
+                BlurRadius = safeBlur,
+                ShadowDepth = safeDepth,
                 Opacity = safeOpacity,
                 Color = Colors.Black,
                 Direction = 270
@@ -860,7 +862,7 @@ namespace MacOSTahoe
                 canvas.Children.Add(path);
             }
 
-            double safeSize = Math.Max(4.0, size);
+            double safeSize = (double.IsNaN(size) || double.IsInfinity(size)) ? 16.0 : Math.Max(4.0, size);
             Viewbox box = new Viewbox
             {
                 Width = safeSize,
@@ -1009,6 +1011,7 @@ namespace MacOSTahoe
                 state = nextState;
                 double targetX = state ? 18.0 : 0.0;
                 Color targetColor = state ? onTrackColor : (IsDarkMode ? Color.FromArgb(68, 255, 255, 255) : Color.FromArgb(52, 20, 26, 40));
+                track.BorderBrush = IsDarkMode ? _sliderRimDark : _sliderRimLight;
 
                 if (animate)
                 {
@@ -1146,11 +1149,15 @@ namespace MacOSTahoe
 
             Action updateVisuals = delegate
             {
+                outer.Background = IsDarkMode ? _sliderTrackDark : _sliderTrackLight;
+                rimOverlay.BorderBrush = IsDarkMode ? _sliderRimDark : _sliderRimLight;
+
                 double w = innerGrid.ActualWidth;
-                if (w <= 0.0) return;
+                if (double.IsNaN(w) || double.IsInfinity(w) || w <= 0.0) return;
 
                 double usable = Math.Max(0.0, w - (thumbSize + pad * 2.0));
                 double x = pad + currentVal * usable;
+                if (double.IsNaN(x) || double.IsInfinity(x)) x = pad;
                 thumbTransform.X = x;
 
                 if (currentVal <= 0.002)
@@ -1160,6 +1167,7 @@ namespace MacOSTahoe
                 else
                 {
                     double fw = (pad + thumbSize + pad) + currentVal * usable;
+                    if (double.IsNaN(fw) || double.IsInfinity(fw)) fw = 0.0;
                     fillBar.Width = Math.Max(0.0, Math.Min(w, fw));
                 }
             };
@@ -1168,7 +1176,8 @@ namespace MacOSTahoe
             {
                 double w = innerGrid.ActualWidth;
                 double h = innerGrid.ActualHeight;
-                if (w > 0.0 && h > 0.0)
+                if (!double.IsNaN(w) && !double.IsInfinity(w) && w > 0.0 &&
+                    !double.IsNaN(h) && !double.IsInfinity(h) && h > 0.0)
                 {
                     RectangleGeometry clipGeom = new RectangleGeometry(new Rect(0.0, 0.0, w, h), h / 2.0, h / 2.0);
                     if (clipGeom.CanFreeze) clipGeom.Freeze();
@@ -1180,7 +1189,7 @@ namespace MacOSTahoe
             Action<Point> scrubFromPoint = delegate(Point pt)
             {
                 double w = innerGrid.ActualWidth;
-                if (w <= 0.0) return;
+                if (double.IsNaN(w) || double.IsInfinity(w) || w <= 0.0) return;
                 double usable = Math.Max(1.0, w - (thumbSize + pad * 2.0));
                 double centerStart = pad + thumbSize / 2.0;
                 double nextVal = Clamp01((pt.X - centerStart) / usable);
@@ -1230,7 +1239,7 @@ namespace MacOSTahoe
 
         private static double Clamp01(double v)
         {
-            if (double.IsNaN(v)) return 0.0;
+            if (double.IsNaN(v) || double.IsInfinity(v)) return 0.0;
             if (v < 0.0) return 0.0;
             if (v > 1.0) return 1.0;
             return v;

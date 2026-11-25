@@ -109,7 +109,19 @@ namespace MacOSTahoe
         private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam,
             StringBuilder lParam, uint flags, uint timeout, out IntPtr result);
 
-        private static readonly uint _selfPid = (uint)Process.GetCurrentProcess().Id;
+        private static readonly uint _selfPid = ResolveSelfPid();
+
+        private static uint ResolveSelfPid()
+        {
+            try
+            {
+                using (Process p = Process.GetCurrentProcess())
+                {
+                    return (uint)p.Id;
+                }
+            }
+            catch { return 0; }
+        }
 
         /// <summary>
         /// Window caption safe against hung threads and cross-process UIPI blocks.
@@ -517,6 +529,11 @@ namespace MacOSTahoe
         [DllImport("dwmapi.dll")]
         public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+        public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
         [DllImport("kernel32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
@@ -587,6 +604,9 @@ namespace MacOSTahoe
             public ulong ullAvailExtendedVirtual;
         }
 
+        public const int GWL_STYLE = -16;
+        public const int WS_CAPTION = 0x00C00000;
+        public const int WS_THICKFRAME = 0x00040000;
         public const int GWL_EXSTYLE = -20;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         public const int WS_EX_NOACTIVATE = 0x08000000;
@@ -802,9 +822,22 @@ namespace MacOSTahoe
 
         public static void HideNativeTaskbars()
         {
+            HideNativeTaskbars(false);
+        }
+
+        public static void ForceHideNativeTaskbars()
+        {
+            HideNativeTaskbars(true);
+        }
+
+        public static void HideNativeTaskbars(bool force)
+        {
             try
             {
-                if (ShellController.Instance != null && !ShellController.Instance.Config.HideWindowsTaskbar)
+                bool fullscreenActive = ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden;
+                if (!force && !fullscreenActive &&
+                    ShellController.Instance != null && ShellController.Instance.Config != null &&
+                    !ShellController.Instance.Config.HideWindowsTaskbar)
                     return;
 
                 IntPtr tray = FindWindow("Shell_TrayWnd", null);
@@ -812,10 +845,13 @@ namespace MacOSTahoe
                 {
                     ShowWindow(tray, SW_HIDE);
                 }
-                IntPtr secTray = FindWindow("Shell_SecondaryTrayWnd", null);
-                if (secTray != IntPtr.Zero && IsWindowVisible(secTray))
+                IntPtr secTray = IntPtr.Zero;
+                while ((secTray = FindWindowEx(IntPtr.Zero, secTray, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
                 {
-                    ShowWindow(secTray, SW_HIDE);
+                    if (IsWindowVisible(secTray))
+                    {
+                        ShowWindow(secTray, SW_HIDE);
+                    }
                 }
             }
             catch { }
@@ -830,8 +866,8 @@ namespace MacOSTahoe
                 {
                     ShowWindow(tray, SW_SHOWNORMAL);
                 }
-                IntPtr secTray = FindWindow("Shell_SecondaryTrayWnd", null);
-                if (secTray != IntPtr.Zero)
+                IntPtr secTray = IntPtr.Zero;
+                while ((secTray = FindWindowEx(IntPtr.Zero, secTray, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
                 {
                     ShowWindow(secTray, SW_SHOWNORMAL);
                 }
@@ -1117,7 +1153,7 @@ namespace MacOSTahoe
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = "ms-screenclip:";
                 psi.UseShellExecute = true;
-                Process.Start(psi);
+                using (Process p = Process.Start(psi)) { }
                 return;
             }
             catch { }

@@ -45,6 +45,8 @@ namespace MacOSTahoe
             get { return Interlocked.Read(ref _eventCount); }
         }
 
+        private static readonly object TraceLock = new object();
+
         private static void Trace(string message)
         {
             try
@@ -52,8 +54,14 @@ namespace MacOSTahoe
                 string dir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TahoeShell");
                 Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "hook.log"),
-                    "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] " + message + Environment.NewLine);
+                string logPath = Path.Combine(dir, "hook.log");
+                string line = "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] " + message + Environment.NewLine;
+                lock (TraceLock)
+                {
+                    FileInfo fi = new FileInfo(logPath);
+                    if (fi.Exists && fi.Length > 1024 * 1024) fi.Delete();
+                    File.AppendAllText(logPath, line);
+                }
             }
             catch { }
         }
@@ -183,6 +191,8 @@ namespace MacOSTahoe
                 }
             }
             catch { }
+
+            try { _ready.Close(); } catch { }
         }
     }
 }
