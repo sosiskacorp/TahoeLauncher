@@ -37,6 +37,7 @@ namespace MacOSTahoe
             public double TargetPressScale = 1.0;
             public double PressVelocity;
             public bool IsPressed;
+            public double PressDownTime = -100.0;
             public bool LaunchFullBounce = true;
             public double LastSeenBounceStart = -100.0;
         }
@@ -970,12 +971,14 @@ namespace MacOSTahoe
             container.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 if (IsBlockedByFullscreen()) return;
+                e.Handled = true;
                 if (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen)
                 {
                     _dockContextMenuPopup.IsOpen = false;
                 }
                 DockItemAnimState anim = GetOrCreateAnimState(item);
                 anim.IsPressed = true;
+                anim.PressDownTime = ElapsedSeconds;
                 anim.TargetPressScale = 0.90;
                 container.CaptureMouse();
                 EnsureRenderingActive();
@@ -983,14 +986,17 @@ namespace MacOSTahoe
 
             container.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
+                e.Handled = true;
                 DockItemAnimState anim = GetOrCreateAnimState(item);
                 bool wasPressed = anim.IsPressed;
+                double pressAge = ElapsedSeconds - anim.PressDownTime;
                 anim.IsPressed = false;
+                anim.PressDownTime = -100.0;
                 anim.TargetPressScale = 1.0;
                 if (container.IsMouseCaptured) container.ReleaseMouseCapture();
                 if (IsBlockedByFullscreen()) return;
 
-                if (wasPressed)
+                if (wasPressed || (pressAge >= 0.0 && pressAge <= 0.65))
                 {
                     Point p = e.GetPosition(container);
                     double w = container.ActualWidth > 0 ? container.ActualWidth : BaseIconSize;
@@ -1024,8 +1030,10 @@ namespace MacOSTahoe
 
             container.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
+                e.Handled = true;
                 DockItemAnimState anim = GetOrCreateAnimState(item);
                 anim.IsPressed = false;
+                anim.PressDownTime = -100.0;
                 anim.TargetPressScale = 1.0;
                 if (container.IsMouseCaptured) container.ReleaseMouseCapture();
                 if (IsBlockedByFullscreen()) return;
@@ -1811,9 +1819,20 @@ namespace MacOSTahoe
             }
 
             bool popupOpen = (_dockContextMenuPopup != null && _dockContextMenuPopup.IsOpen);
+            bool anyPressed = false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].IsSeparator) continue;
+                DockItemAnimState pressAnim;
+                if (_animStates.TryGetValue(items[i], out pressAnim) && pressAnim.IsPressed)
+                {
+                    anyPressed = true;
+                    break;
+                }
+            }
 
             if (screenshotUi ||
-                (!_fullscreenHidden && ShellController.Instance.DockAutoHide && _activeWindowIsMaximized && !_dockRevealedByMouse && !popupOpen))
+                (!_fullscreenHidden && ShellController.Instance.DockAutoHide && _activeWindowIsMaximized && !_dockRevealedByMouse && !popupOpen && !anyPressed))
             {
                 _targetSlideY = baseSize + 38.0;
             }
@@ -2126,6 +2145,7 @@ namespace MacOSTahoe
                 Dictionary<string, IntPtr> procWindows = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, uint> procPids = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
                 Dictionary<string, string> procTitles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, int> procScores = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                 IntPtr explorerFolderHwnd = IntPtr.Zero;
                 uint selfPid = _selfPid;
 
@@ -2182,11 +2202,12 @@ namespace MacOSTahoe
 
                     int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
                     bool toolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+                    bool noActivate = (exStyle & NativeMethods.WS_EX_NOACTIVATE) != 0;
                     bool ownedWindow = NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero;
                     bool coversMon = NativeMethods.CoversWholeMonitor(hWnd);
-                    // Same rule as Alt+Tab: tool/owned windows stay hidden unless they really
+                    // Same rule as Alt+Tab: tool/noactivate/owned windows stay hidden unless they really
                     // fill the monitor (games, borderless video players).
-                    if ((toolWindow || ownedWindow) && !coversMon) return true;
+                    if ((toolWindow || noActivate || ownedWindow) && !coversMon) return true;
 
                     if (!NativeMethods.IsIconic(hWnd) && !coversMon)
                     {
@@ -2197,13 +2218,16 @@ namespace MacOSTahoe
                         }
                     }
 
-                    string winTitle = NativeMethods.GetWindowTextSafe(hWnd);
+                    string rawTitle = NativeMethods.GetWindowTextSafe(hWnd);
 
                     StringBuilder sbClass = new StringBuilder(128);
                     NativeMethods.GetClassName(hWnd, sbClass, sbClass.Capacity);
                     string cls = sbClass.ToString();
                     if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
                         cls == "Windows.UI.Core.CoreWindow" || cls == "CEF-OSC-WIDGET")
+                        return true;
+
+                    if (ShellController.IsIgnoredChromiumHelperWindow(cls, rawTitle, coversMon))
                         return true;
 
                     if (cls == "CabinetWClass" || cls == "ExploreWClass")
@@ -2221,7 +2245,7 @@ namespace MacOSTahoe
 
                     string pn = GetFastProcessName(pid, now);
                     if (string.IsNullOrEmpty(pn)) return true;
-                    if (string.IsNullOrEmpty(winTitle)) winTitle = pn;
+                    string winTitle = string.IsNullOrEmpty(rawTitle) ? pn : rawTitle;
 
                     if (string.Equals(pn, "seelen-ui", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(pn, "TextInputHost", StringComparison.OrdinalIgnoreCase) ||
@@ -2232,11 +2256,16 @@ namespace MacOSTahoe
                     {
                         return true;
                     }
-                    if (!procWindows.ContainsKey(pn))
+                    int score = (string.IsNullOrEmpty(rawTitle) ? 4 : 0) +
+                                (hiddenBySpaces ? 2 : 0) +
+                                (NativeMethods.IsIconic(hWnd) ? 1 : 0);
+                    int prevScore;
+                    if (!procWindows.ContainsKey(pn) || (procScores.TryGetValue(pn, out prevScore) && score < prevScore))
                     {
                         procWindows[pn] = hWnd;
                         procPids[pn] = pid;
                         procTitles[pn] = winTitle;
+                        procScores[pn] = score;
                     }
                     return true;
                 }, IntPtr.Zero);

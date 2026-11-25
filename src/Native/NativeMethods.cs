@@ -66,6 +66,9 @@ namespace MacOSTahoe
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
 
+        [DllImport("user32.dll")]
+        public static extern bool AllowSetForegroundWindow(int dwProcessId);
+
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
@@ -608,6 +611,7 @@ namespace MacOSTahoe
         public const int WS_CAPTION = 0x00C00000;
         public const int WS_THICKFRAME = 0x00040000;
         public const int GWL_EXSTYLE = -20;
+        public const int WS_EX_TOPMOST = 0x00000008;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         public const int WS_EX_NOACTIVATE = 0x08000000;
         public const int WS_EX_TRANSPARENT = 0x00000020;
@@ -684,6 +688,31 @@ namespace MacOSTahoe
                 {
                     try { AttachThreadInput(curThread, fgThread, false); } catch { }
                 }
+            }
+
+            if (GetForegroundWindow() != hWnd)
+            {
+                try
+                {
+                    AllowSetForegroundWindow(targetPid != 0 ? (int)targetPid : -1);
+                    SelfKey(0x12, 0);
+                    SelfKey(0xFF, 0);
+                    SelfKey(0xFF, KEYEVENTF_KEYUP);
+                    SelfKey(0x12, KEYEVENTF_KEYUP);
+                    BringWindowToTop(hWnd);
+                    SetForegroundWindow(hWnd);
+                    if (GetForegroundWindow() != hWnd)
+                    {
+                        bool wasTopmost = (GetWindowLong(hWnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+                        if (!wasTopmost)
+                        {
+                            SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                            SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                            SetForegroundWindow(hWnd);
+                        }
+                    }
+                }
+                catch { }
             }
         }
 

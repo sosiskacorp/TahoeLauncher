@@ -4291,9 +4291,10 @@ namespace MacOSTahoe
 
                 int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
                 bool toolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+                bool noActivate = (exStyle & NativeMethods.WS_EX_NOACTIVATE) != 0;
                 bool ownedWindow = NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero;
                 bool coversMon = NativeMethods.CoversWholeMonitor(hWnd);
-                if ((toolWindow || ownedWindow) && !coversMon) return true;
+                if ((toolWindow || noActivate || ownedWindow) && !coversMon) return true;
 
                 if (!NativeMethods.IsIconic(hWnd) && !coversMon)
                 {
@@ -4333,7 +4334,12 @@ namespace MacOSTahoe
                     }
 
                     bool isAppFrameHost = string.Equals(pn, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
-                    string winTitle = NativeMethods.GetWindowTextSafe(hWnd);
+                    string rawTitle = NativeMethods.GetWindowTextSafe(hWnd);
+                    if (IsIgnoredChromiumHelperWindow(cls, rawTitle, coversMon))
+                    {
+                        return true;
+                    }
+                    string winTitle = rawTitle;
                     if (isAppFrameHost &&
                         (!string.Equals(cls, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(winTitle)))
                     {
@@ -4413,6 +4419,13 @@ namespace MacOSTahoe
             return result;
         }
 
+        public static bool IsIgnoredChromiumHelperWindow(string cls, string rawTitle, bool coversMon)
+        {
+            return !coversMon &&
+                   string.IsNullOrEmpty(rawTitle) &&
+                   string.Equals(cls, "Chrome_WidgetWin_0", StringComparison.OrdinalIgnoreCase);
+        }
+
         // Rapid repeat clicks on the same dock icon (double-click habit) must not undo the
         // previous click, and a slow-starting app must not be launched twice.
         private IntPtr _dockLastClickHwnd = IntPtr.Zero;
@@ -4448,9 +4461,8 @@ namespace MacOSTahoe
             }
 
             // Resolve the window at click time instead of trusting item.ActiveHwnd: the dock
-            // refreshes it every 1.5 s and only sees visible windows, so the cached handle can
-            // point at a window that is minimised, hidden on another space or already closed.
-            // That made the first click after such a change do nothing while the next worked.
+            // refreshes it every 1.5 s, so the cached handle can point at a window that is
+            // minimised, hidden on another space or already closed, or at an untitled helper.
             IntPtr target = ResolveDockItemWindow(item);
             if (target != IntPtr.Zero)
             {
@@ -4477,6 +4489,18 @@ namespace MacOSTahoe
                     // Bring it back to this space if it lives on another one.
                     RevealWindowForActivation(target);
                     NativeMethods.ForceForegroundWindow(target);
+                    uint tpid = 0;
+                    NativeMethods.GetWindowThreadProcessId(target, out tpid);
+                    if (tpid != 0)
+                    {
+                        StringBuilder tcls = new StringBuilder(96);
+                        NativeMethods.GetClassName(target, tcls, tcls.Capacity);
+                        tpid = ResolveHostedAppPid(target, tpid, tcls.ToString());
+                        if (tpid != 0 && tpid != SelfPid)
+                        {
+                            NoteWindowActivated(tpid, target);
+                        }
+                    }
                 }
                 return;
             }
@@ -4490,11 +4514,27 @@ namespace MacOSTahoe
                     if (foundWnd != IntPtr.Zero)
                     {
                         item.ActiveHwnd = foundWnd;
+                        RevealWindowForActivation(foundWnd);
                         NativeMethods.ForceForegroundWindow(foundWnd);
+                        uint fpid = 0;
+                        NativeMethods.GetWindowThreadProcessId(foundWnd, out fpid);
+                        if (fpid != 0)
+                        {
+                            StringBuilder fcls = new StringBuilder(96);
+                            NativeMethods.GetClassName(foundWnd, fcls, fcls.Capacity);
+                            fpid = ResolveHostedAppPid(foundWnd, fpid, fcls.ToString());
+                            if (fpid != 0 && fpid != SelfPid)
+                            {
+                                NoteWindowActivated(fpid, foundWnd);
+                            }
+                        }
                         return;
                     }
                 }
             }
+
+            item.ActiveHwnd = IntPtr.Zero;
+            item.IsRunning = false;
 
             // Slow starters (Electron) take seconds to show a window; a repeated click must not
             // start a second copy of the app.
@@ -4502,7 +4542,7 @@ namespace MacOSTahoe
             DateTime lastLaunch;
             if (!string.IsNullOrEmpty(launchKey) &&
                 _dockLastLaunchAt.TryGetValue(launchKey, out lastLaunch) &&
-                (DateTime.Now - lastLaunch).TotalSeconds < 4.0)
+                (DateTime.Now - lastLaunch).TotalSeconds < 2.0)
             {
                 return;
             }
@@ -4510,82 +4550,153 @@ namespace MacOSTahoe
             RunProcess(item.LaunchCommand, item.LaunchArgs);
         }
 
+        private bool TryInspectDockCandidate(IntPtr hWnd, DockAppItem item, out uint resolvedPid, out bool isSpaceHidden, out bool isIconic, out bool hasTitle)
+        {
+            resolvedPid = 0;
+            isSpaceHidden = false;
+            isIconic = false;
+            hasTitle = false;
+
+            if (hWnd == IntPtr.Zero || !NativeMethods.IsWindow(hWnd)) return false;
+
+            isSpaceHidden = IsWindowHiddenBySpaces(hWnd);
+            bool visible = NativeMethods.IsWindowVisible(hWnd);
+            isIconic = NativeMethods.IsIconic(hWnd);
+            // Never return invisible background/helper windows (e.g. Chrome background service/IME).
+            if (!visible && !isSpaceHidden) return false;
+
+            if (!isSpaceHidden)
+            {
+                int cloaked = 0;
+                NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
+                if (cloaked != 0) return false;
+            }
+
+            bool coversMon = NativeMethods.CoversWholeMonitor(hWnd);
+            if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero && !coversMon) return false;
+
+            int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+            if (((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0 ||
+                 (exStyle & NativeMethods.WS_EX_NOACTIVATE) != 0) && !coversMon)
+            {
+                return false;
+            }
+
+            if (!isIconic && !isSpaceHidden && !coversMon)
+            {
+                NativeMethods.RECT rc;
+                if (NativeMethods.GetWindowRect(hWnd, out rc))
+                {
+                    if (rc.Right - rc.Left < 40 || rc.Bottom - rc.Top < 40) return false;
+                }
+            }
+
+            StringBuilder cls = new StringBuilder(96);
+            NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
+            string c = cls.ToString();
+            if (IsSpaceManagedClass(c) || c == "CEF-OSC-WIDGET") return false;
+            if (item != null && item.IsExplorer && c != "CabinetWClass" && c != "ExploreWClass") return false;
+
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
+            if (pid == 0 || pid == SelfPid) return false;
+            pid = ResolveHostedAppPid(hWnd, pid, c);
+            if (pid == 0 || pid == SelfPid) return false;
+
+            if (item != null && !item.IsExplorer && item.ProcessNames != null && item.ProcessNames.Length > 0)
+            {
+                string pn = NativeMethods.GetProcessNameSafe(pid);
+                if (string.IsNullOrEmpty(pn)) return false;
+                bool match = false;
+                for (int i = 0; i < item.ProcessNames.Length; i++)
+                {
+                    if (string.Equals(pn, item.ProcessNames[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        match = true;
+                        break;
+                    }
+                }
+                if (!match) return false;
+            }
+
+            string rawTitle = NativeMethods.GetWindowTextSafe(hWnd);
+            if (IsIgnoredChromiumHelperWindow(c, rawTitle, coversMon)) return false;
+
+            hasTitle = !string.IsNullOrEmpty(rawTitle);
+            resolvedPid = pid;
+            return true;
+        }
+
         /// <summary>
-        /// Finds the window a dock icon should activate, right now. Prefers the cached handle
-        /// (the window the dock dot refers to), then any visible window of the app, then a
-        /// minimised one, then one hidden by the space manager — the caller reveals that one.
+        /// Finds the window a dock icon should activate, right now. Prefers titled visible
+        /// windows (and the most recently used window for the process), then minimised or
+        /// space-hidden ones, never invisible background/helper windows.
         /// </summary>
         public IntPtr ResolveDockItemWindow(DockAppItem item)
         {
             if (item == null) return IntPtr.Zero;
 
+            uint cachedPid;
+            bool cachedSpaceHidden;
+            bool cachedIconic;
+            bool cachedHasTitle;
             IntPtr cached = item.ActiveHwnd;
-            if (cached != IntPtr.Zero && NativeMethods.IsWindow(cached) &&
-                (NativeMethods.IsWindowVisible(cached) || NativeMethods.IsIconic(cached) || IsWindowHiddenBySpaces(cached)))
+            if (cached != IntPtr.Zero &&
+                TryInspectDockCandidate(cached, item, out cachedPid, out cachedSpaceHidden, out cachedIconic, out cachedHasTitle) &&
+                cachedHasTitle && !cachedSpaceHidden && !cachedIconic)
             {
                 return cached;
             }
 
             string[] names = item.ProcessNames;
-            if (names == null || names.Length == 0) return IntPtr.Zero;
+            if (!item.IsExplorer && (names == null || names.Length == 0)) return IntPtr.Zero;
 
-            IntPtr visible = IntPtr.Zero;
-            IntPtr iconic = IntPtr.Zero;
-            IntPtr hidden = IntPtr.Zero;
-            int selfPid = (int)SelfPid;
+            IntPtr bestHwnd = IntPtr.Zero;
+            int bestScore = int.MaxValue;
 
             try
             {
                 NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
                 {
-                    if (!NativeMethods.IsWindow(hWnd)) return true;
-                    if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true; // owned popup
-
-                    StringBuilder cls = new StringBuilder(96);
-                    NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
-                    string c = cls.ToString();
-                    if (IsSpaceManagedClass(c)) return true;
-                    if (item.IsExplorer && c != "CabinetWClass" && c != "ExploreWClass") return true;
-
                     uint pid;
-                    NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
-                    if (pid == 0 || (int)pid == selfPid) return true;
-                    pid = ResolveHostedAppPid(hWnd, pid, c);
-
-                    string pn = NativeMethods.GetProcessNameSafe(pid);
-                    if (string.IsNullOrEmpty(pn)) return true;
-
-                    bool match = false;
-                    for (int i = 0; i < names.Length; i++)
+                    bool isSpaceHidden;
+                    bool isIconic;
+                    bool hasTitle;
+                    if (!TryInspectDockCandidate(hWnd, item, out pid, out isSpaceHidden, out isIconic, out hasTitle))
                     {
-                        if (string.Equals(pn, names[i], StringComparison.OrdinalIgnoreCase)) { match = true; break; }
+                        return true;
                     }
-                    if (!match) return true;
 
-                    int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
-                    if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0 &&
-                        !NativeMethods.CoversWholeMonitor(hWnd)) return true;
+                    int rank;
+                    if (hasTitle)
+                    {
+                        if (!isSpaceHidden && !isIconic) rank = 0;
+                        else if (isIconic && !isSpaceHidden) rank = 1;
+                        else rank = 2;
+                    }
+                    else
+                    {
+                        if (!isSpaceHidden && !isIconic) rank = 3;
+                        else if (isIconic && !isSpaceHidden) rank = 4;
+                        else rank = 5;
+                    }
 
-                    if (NativeMethods.IsIconic(hWnd))
+                    IntPtr lastForPid;
+                    bool isLastWindow = _lastWindowByPid.TryGetValue(pid, out lastForPid) && lastForPid == hWnd;
+                    int score = rank * 2 + (isLastWindow ? 0 : 1);
+
+                    if (score < bestScore)
                     {
-                        if (iconic == IntPtr.Zero) iconic = hWnd;
-                    }
-                    else if (NativeMethods.IsWindowVisible(hWnd) || IsWindowHiddenBySpaces(hWnd))
-                    {
-                        if (visible == IntPtr.Zero) visible = hWnd;
-                    }
-                    else if (hidden == IntPtr.Zero)
-                    {
-                        hidden = hWnd;
+                        bestScore = score;
+                        bestHwnd = hWnd;
+                        if (score == 0) return false;
                     }
                     return true;
                 }, IntPtr.Zero);
             }
             catch { }
 
-            if (visible != IntPtr.Zero) return visible;
-            if (iconic != IntPtr.Zero) return iconic;
-            return hidden;
+            return bestHwnd;
         }
 
         public static void RunProcess(string cmd, string args)
@@ -4596,36 +4707,71 @@ namespace MacOSTahoe
         public static IntPtr FindProcessWindow(string processName)
         {
             if (string.IsNullOrEmpty(processName)) return IntPtr.Zero;
-            IntPtr found = IntPtr.Zero;
+            IntPtr foundTitled = IntPtr.Zero;
+            IntPtr foundUntitled = IntPtr.Zero;
+            uint selfPid = Instance != null ? Instance.SelfPid : 0;
             try
             {
                 NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lp)
                 {
+                    if (hWnd == IntPtr.Zero || !NativeMethods.IsWindow(hWnd)) return true;
                     bool hiddenBySpace = Instance != null && Instance.IsWindowHiddenBySpaces(hWnd);
                     if (!NativeMethods.IsWindowVisible(hWnd) && !hiddenBySpace) return true;
+
+                    if (!hiddenBySpace)
+                    {
+                        int cloaked = 0;
+                        NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
+                        if (cloaked != 0) return true;
+                    }
+
+                    bool coversMon = NativeMethods.CoversWholeMonitor(hWnd);
+                    if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero && !coversMon) return true;
+
                     int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
-                    if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
-                    if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+                    bool toolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+                    bool noActivate = (exStyle & NativeMethods.WS_EX_NOACTIVATE) != 0;
+                    if ((toolWindow || noActivate) && !coversMon) return true;
+
+                    bool isIconic = NativeMethods.IsIconic(hWnd);
+                    if (!isIconic && !hiddenBySpace && !coversMon)
+                    {
+                        NativeMethods.RECT rc;
+                        if (NativeMethods.GetWindowRect(hWnd, out rc))
+                        {
+                            if (rc.Right - rc.Left < 40 || rc.Bottom - rc.Top < 40) return true;
+                        }
+                    }
 
                     uint pid;
                     NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
-                    if (pid == 0) return true;
+                    if (pid == 0 || (selfPid != 0 && pid == selfPid)) return true;
 
                     StringBuilder cls = new StringBuilder(96);
                     NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
-                    pid = ResolveHostedAppPid(hWnd, pid, cls.ToString());
+                    string clsName = cls.ToString();
+                    if (IsSpaceManagedClass(clsName) || clsName == "CEF-OSC-WIDGET") return true;
+
+                    pid = ResolveHostedAppPid(hWnd, pid, clsName);
+                    if (pid == 0 || (selfPid != 0 && pid == selfPid)) return true;
 
                     string pn = NativeMethods.GetProcessNameSafe(pid);
-                    if (!string.IsNullOrEmpty(pn) && string.Equals(pn, processName, StringComparison.OrdinalIgnoreCase))
+                    if (string.IsNullOrEmpty(pn) || !string.Equals(pn, processName, StringComparison.OrdinalIgnoreCase)) return true;
+
+                    string rawTitle = NativeMethods.GetWindowTextSafe(hWnd);
+                    if (IsIgnoredChromiumHelperWindow(clsName, rawTitle, coversMon)) return true;
+
+                    if (!string.IsNullOrEmpty(rawTitle))
                     {
-                        found = hWnd;
+                        foundTitled = hWnd;
                         return false;
                     }
+                    if (foundUntitled == IntPtr.Zero) foundUntitled = hWnd;
                     return true;
                 }, IntPtr.Zero);
             }
             catch { }
-            return found;
+            return foundTitled != IntPtr.Zero ? foundTitled : foundUntitled;
         }
 
         public static void RunProcessEx(string cmd, string args, bool asAdmin)
@@ -4666,9 +4812,30 @@ namespace MacOSTahoe
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = cmd;
                 if (!string.IsNullOrEmpty(args)) psi.Arguments = args;
+                bool fileExists = File.Exists(cmd);
+                if (fileExists)
+                {
+                    string workDir = IOPath.GetDirectoryName(cmd);
+                    if (!string.IsNullOrEmpty(workDir)) psi.WorkingDirectory = workDir;
+                }
                 psi.UseShellExecute = true;
                 if (asAdmin) psi.Verb = "runas";
-                using (Process p = Process.Start(psi)) { }
+                try
+                {
+                    using (Process p = Process.Start(psi)) { }
+                }
+                catch
+                {
+                    if (!asAdmin && fileExists)
+                    {
+                        ProcessStartInfo directPsi = new ProcessStartInfo();
+                        directPsi.FileName = cmd;
+                        if (!string.IsNullOrEmpty(args)) directPsi.Arguments = args;
+                        if (!string.IsNullOrEmpty(psi.WorkingDirectory)) directPsi.WorkingDirectory = psi.WorkingDirectory;
+                        directPsi.UseShellExecute = false;
+                        using (Process p = Process.Start(directPsi)) { }
+                    }
+                }
             }
             catch { }
         }
