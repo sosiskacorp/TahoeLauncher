@@ -630,6 +630,7 @@ namespace MacOSTahoe
         public const uint SWP_NOMOVE = 0x0002;
         public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint SWP_FRAMECHANGED = 0x0020;
         public const uint SWP_SHOWWINDOW = 0x0040;
 
         public static void ForceForegroundWindow(IntPtr hWnd)
@@ -1279,6 +1280,31 @@ namespace MacOSTahoe
                     ShowWindow(h, iconic ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE);
                 }
                 File.Delete(path);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Sets the primary monitor work area to the full monitor bounds without broadcasting
+        /// synchronous WM_SETTINGCHANGE (flags = 0), so fullscreen/borderless games immediately
+        /// fill the entire screen instead of being clamped below the hidden 28 px TopBar.
+        /// </summary>
+        public static void SetFullMonitorWorkAreaNonBlocking()
+        {
+            try
+            {
+                RECT fullRect = GetPrimaryMonitorRect();
+                if (fullRect.Right <= fullRect.Left || fullRect.Bottom <= fullRect.Top) return;
+                RECT curRect = new RECT();
+                if (SystemParametersInfoRect(0x0030 /* SPI_GETWORKAREA */, 0, ref curRect, 0))
+                {
+                    if (curRect.Left == fullRect.Left && curRect.Top == fullRect.Top &&
+                        curRect.Right == fullRect.Right && curRect.Bottom == fullRect.Bottom)
+                    {
+                        return;
+                    }
+                }
+                SystemParametersInfoRect(0x002F /* SPI_SETWORKAREA */, 0, ref fullRect, 0);
             }
             catch { }
         }

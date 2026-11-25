@@ -71,6 +71,9 @@ namespace MacOSTahoe
         private readonly Dictionary<uint, string> _spaceProcNames = new Dictionary<uint, string>();
         private bool _spaceSwitchInProgress;
         private bool _fullscreenUiHidden;
+        private IntPtr _activeFullscreenHwnd = IntPtr.Zero;
+        private IntPtr _expandedFullscreenHwnd = IntPtr.Zero;
+        private int _expandFullscreenAttempts = 0;
         /// <summary>
         /// False until the first ApplyModuleVisibility has run. Timers and the initial poll tick
         /// can fire while the shell windows are still being constructed; acting on fullscreen
@@ -3102,18 +3105,14 @@ namespace MacOSTahoe
                 if (NativeMethods.SHQueryUserNotificationState(out quns) == 0 &&
                     quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN)
                 {
+                    _activeFullscreenHwnd = fg;
                     return true;
                 }
 
-                // Normal maximized windows (even when TopBar is temporarily suspended and rcWork
-                // equals rcMonitor) retain WS_CAPTION along with IsZoomed.
                 int style = NativeMethods.GetWindowLong(fg, NativeMethods.GWL_STYLE);
                 bool hasCaption = (style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION;
                 bool hasThickFrame = (style & NativeMethods.WS_THICKFRAME) != 0;
-                if (NativeMethods.IsZoomed(fg) && hasCaption)
-                {
-                    return false;
-                }
+                bool isZoomed = NativeMethods.IsZoomed(fg);
 
                 NativeMethods.RECT rc;
                 if (!NativeMethods.GetWindowRect(fg, out rc)) return false;
@@ -3143,27 +3142,43 @@ namespace MacOSTahoe
                      visRc.Right >= mi.rcMonitor.Right - 2 && visRc.Bottom >= mi.rcMonitor.Bottom - 2);
                 if (coversMonitor)
                 {
+                    // Guard: if we switched away from a fullscreen game to a different normal
+                    // maximized captioned app while rcWork temporarily matched rcMonitor, exit fullscreen.
+                    if (_fullscreenUiHidden && isZoomed && hasCaption && fg != _activeFullscreenHwnd)
+                    {
+                        return false;
+                    }
+                    _activeFullscreenHwnd = fg;
                     return true;
+                }
+
+                // Normal maximized desktop windows (including custom-chrome Chromium/Electron apps
+                // with WS_THICKFRAME) should keep TopBar visible.
+                if (isZoomed && (hasCaption || hasThickFrame))
+                {
+                    return false;
                 }
 
                 // Owned windows are dialogs/popups; they never count as fullscreen apps.
                 if (NativeMethods.GetWindow(fg, 4) != IntPtr.Zero) return false;
 
-                // A captionless fullscreen app (borderless / F11 / YouTube / VLC / Electron)
-                // clamped to the work area while our top bar reserved 28 px.
+                // A captionless fullscreen app (borderless / F11 / YouTube / VLC / Unreal Engine)
+                // clamped or shifted to the work area while our top bar reserved 28 px.
                 bool coversWork =
                     (rc.Left <= mi.rcWork.Left + 2 && rc.Top <= mi.rcWork.Top + 2 &&
                      rc.Right >= mi.rcWork.Right - 2 && rc.Bottom >= mi.rcWork.Bottom - 2) ||
                     (visRc.Left <= mi.rcWork.Left + 2 && visRc.Top <= mi.rcWork.Top + 2 &&
                      visRc.Right >= mi.rcWork.Right - 2 && visRc.Bottom >= mi.rcWork.Bottom - 2);
-                if (!hasCaption && coversWork)
+                if (!hasCaption && (!isZoomed || !hasThickFrame) && coversWork)
                 {
+                    _activeFullscreenHwnd = fg;
                     return true;
                 }
 
                 // Fallback for non-zoomed borderless windows without thick frame filling work area.
-                if (!hasThickFrame && !NativeMethods.IsZoomed(fg) && coversWork)
+                if (!hasThickFrame && !isZoomed && coversWork)
                 {
+                    _activeFullscreenHwnd = fg;
                     return true;
                 }
 
@@ -3173,6 +3188,97 @@ namespace MacOSTahoe
             {
                 return false;
             }
+        }
+
+        private void ExpandClampedFullscreenWindow()
+        {
+            try
+            {
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return;
+
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                if (pid == SelfPid)
+                {
+                    IntPtr prev = LastExternalForegroundHwnd;
+                    if (prev == IntPtr.Zero || !NativeMethods.IsWindow(prev) ||
+                        !NativeMethods.IsWindowVisible(prev) || NativeMethods.IsIconic(prev)) return;
+                    fg = prev;
+                    NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                }
+
+                if ((int)pid == (int)SelfPid) return;
+                if (!NativeMethods.IsWindowVisible(fg) || NativeMethods.IsIconic(fg)) return;
+
+                StringBuilder sbClass = new StringBuilder(128);
+                NativeMethods.GetClassName(fg, sbClass, sbClass.Capacity);
+                string cls = sbClass.ToString();
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "XamlExplorerHostIslandWindow" ||
+                    cls == "MultitaskingViewFrame" || cls == "ForegroundStaging")
+                {
+                    return;
+                }
+                if (IsShellOverlayProcess(pid) || IsScreenshotUiActive()) return;
+                if (!NativeMethods.IsOnPrimaryMonitor(fg)) return;
+
+                IntPtr mon = NativeMethods.MonitorFromWindow(fg, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                NativeMethods.MONITORINFO mi = new NativeMethods.MONITORINFO();
+                mi.cbSize = Marshal.SizeOf(mi);
+                if (mon == IntPtr.Zero || !NativeMethods.GetMonitorInfo(mon, ref mi)) return;
+
+                NativeMethods.RECT rc;
+                if (!NativeMethods.GetWindowRect(fg, out rc)) return;
+
+                // Already fits the full monitor cleanly (not shifted down or missing the top strip).
+                if (rc.Left <= mi.rcMonitor.Left + 1 && rc.Top <= mi.rcMonitor.Top + 1 &&
+                    rc.Right >= mi.rcMonitor.Right - 1 && rc.Bottom >= mi.rcMonitor.Bottom - 1 &&
+                    rc.Bottom <= mi.rcMonitor.Bottom + 4)
+                {
+                    return;
+                }
+
+                int style = NativeMethods.GetWindowLong(fg, NativeMethods.GWL_STYLE);
+                bool hasCaption = (style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION;
+                bool hasThickFrame = (style & NativeMethods.WS_THICKFRAME) != 0;
+                bool needsBoundsAdjust = (rc.Top > mi.rcMonitor.Top + 1 || rc.Bottom < mi.rcMonitor.Bottom - 1 ||
+                                          rc.Left > mi.rcMonitor.Left + 1 || rc.Right < mi.rcMonitor.Right - 1);
+                if (!needsBoundsAdjust) return;
+                if (hasCaption && hasThickFrame && fg != _activeFullscreenHwnd) return;
+
+                if (fg != _expandedFullscreenHwnd)
+                {
+                    _expandedFullscreenHwnd = fg;
+                    _expandFullscreenAttempts = 0;
+                }
+                if (_expandFullscreenAttempts >= 4) return;
+                _expandFullscreenAttempts++;
+
+                NativeMethods.SetFullMonitorWorkAreaNonBlocking();
+
+                int monW = mi.rcMonitor.Right - mi.rcMonitor.Left;
+                int monH = mi.rcMonitor.Bottom - mi.rcMonitor.Top;
+                NativeMethods.SetWindowPos(fg, IntPtr.Zero, mi.rcMonitor.Left, mi.rcMonitor.Top, monW, monH,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+
+                NativeMethods.RECT afterRc;
+                if (NativeMethods.GetWindowRect(fg, out afterRc))
+                {
+                    bool stillClamped = (afterRc.Top > mi.rcMonitor.Top + 2 || afterRc.Bottom < mi.rcMonitor.Bottom - 2);
+                    if (stillClamped && NativeMethods.IsZoomed(fg))
+                    {
+                        NativeMethods.ShowWindow(fg, NativeMethods.SW_SHOWNORMAL);
+                        NativeMethods.SetWindowPos(fg, IntPtr.Zero, mi.rcMonitor.Left, mi.rcMonitor.Top, monW, monH,
+                            NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+                    }
+                    else if (stillClamped)
+                    {
+                        NativeMethods.MoveWindow(fg, mi.rcMonitor.Left, mi.rcMonitor.Top, monW, monH, true);
+                    }
+                }
+            }
+            catch { }
         }
 
         /// <summary>
@@ -3189,8 +3295,11 @@ namespace MacOSTahoe
                 if (_fullscreenUiHidden)
                 {
                     // Re-enforce hiding the native Windows taskbar if Explorer resurrected it
-                    // during a fullscreen game/video, and keep widgets/Stage Manager/SplitViewDivider hidden.
+                    // during a fullscreen game/video, keep work area full, expand any clamped game
+                    // window, and keep widgets/Stage Manager/SplitViewDivider hidden.
                     NativeMethods.HideNativeTaskbars(true);
+                    NativeMethods.SetFullMonitorWorkAreaNonBlocking();
+                    ExpandClampedFullscreenWindow();
                     try
                     {
                         if (DesktopWidgets != null && DesktopWidgets.IsVisible) DesktopWidgets.Hide();
@@ -3214,6 +3323,8 @@ namespace MacOSTahoe
                     if (StageManager != null && StageManager.IsVisible) StageManager.Hide();
                     if (SplitViewDivider != null && SplitViewDivider.IsVisible) SplitViewDivider.Hide();
                     NativeMethods.HideNativeTaskbars(true);
+                    NativeMethods.SetFullMonitorWorkAreaNonBlocking();
+                    ExpandClampedFullscreenWindow();
                 }
                 catch { }
                 StartFullscreenEdgeTimer();
@@ -3222,6 +3333,9 @@ namespace MacOSTahoe
             {
                 StopFullscreenEdgeTimer();
                 _fullscreenUiHidden = false;
+                _activeFullscreenHwnd = IntPtr.Zero;
+                _expandedFullscreenHwnd = IntPtr.Zero;
+                _expandFullscreenAttempts = 0;
                 try
                 {
                     if (TopBar != null) TopBar.ResumeFromFullscreen();

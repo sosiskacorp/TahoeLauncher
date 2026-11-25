@@ -674,6 +674,7 @@ namespace MacOSTahoe
                         (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden))
                     {
                         ForceHideNativeTaskbarsForFullscreen();
+                        NativeMethods.SetFullMonitorWorkAreaNonBlocking();
                     }
                     else
                     {
@@ -713,6 +714,7 @@ namespace MacOSTahoe
                     {
                         _needsAppBarResyncAfterFullscreen = true;
                         ForceHideNativeTaskbarsForFullscreen();
+                        NativeMethods.SetFullMonitorWorkAreaNonBlocking();
                         if (!_edgeRevealed && (IsVisible || Visibility == Visibility.Visible))
                         {
                             CloseActiveMenuPopup();
@@ -885,7 +887,9 @@ namespace MacOSTahoe
 
         /// <summary>
         /// Gets the bar out of the way of a fullscreen app: closes any open dropdown menu,
-        /// hides the menu bar and ensures the Windows native taskbar stays hidden.
+        /// hides the menu bar, ensures the Windows native taskbar stays hidden, and restores
+        /// the work area to the full monitor non-blockingly (flags = 0) so borderless games
+        /// do not sit below an empty 28 px gap.
         /// </summary>
         public void SuspendForFullscreen()
         {
@@ -893,18 +897,13 @@ namespace MacOSTahoe
             _edgeRevealed = false;
             try
             {
-                // Hiding the bar is all a fullscreen app needs. Releasing the appbar
-                // reservation and rewriting the work area via SPI_SETWORKAREA used to run
-                // here, but both are synchronous round-trips through Explorer (the work-area
-                // call also broadcasts WM_SETTINGCHANGE to every top-level window) and could
-                // freeze the whole shell for tens of seconds when another app was busy.
-                // The reservation is harmless while a fullscreen window covers the monitor.
                 CloseActiveMenuPopup();
                 if (IsVisible || Visibility == Visibility.Visible)
                 {
                     Hide();
                 }
                 ForceHideNativeTaskbarsForFullscreen();
+                NativeMethods.SetFullMonitorWorkAreaNonBlocking();
             }
             catch { }
         }
@@ -2134,6 +2133,7 @@ namespace MacOSTahoe
             if (_suspendedForFullscreen)
             {
                 ForceHideNativeTaskbarsForFullscreen();
+                NativeMethods.SetFullMonitorWorkAreaNonBlocking();
                 if (!_edgeRevealed)
                 {
                     if (HasOpenMenu) CloseActiveMenuPopup();

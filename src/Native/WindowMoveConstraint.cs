@@ -179,6 +179,7 @@ namespace MacOSTahoe
         private static void Clamp(IntPtr h, NativeMethods.RECT rc, bool isTopResize)
         {
             ShellController shell = ShellController.Instance;
+            if (shell != null && shell.IsFullscreenUiHidden) return;
             if (shell != null && shell.Config != null && !shell.Config.ShowTopBar) return;
 
             IntPtr mon = NativeMethods.MonitorFromWindow(h, NativeMethods.MONITOR_DEFAULTTONEAREST);
