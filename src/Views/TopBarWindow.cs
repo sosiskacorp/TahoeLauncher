@@ -1748,7 +1748,7 @@ namespace MacOSTahoe
             list.Add(CreateDropdownItem("Свернуть «" + app + "»", "", delegate()
             {
                 IntPtr h = ShellController.Instance != null ? ShellController.Instance.LastExternalForegroundHwnd : IntPtr.Zero;
-                if (h != IntPtr.Zero) NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINIMIZED);
+                if (h != IntPtr.Zero) NativeMethods.TryMinimizeWindow(h);
             }, "minimize"));
             list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleLaunchpad(); }, "apps"));
             list.Add(CreateDropdownItem("Обзор окон", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
@@ -1892,7 +1892,7 @@ namespace MacOSTahoe
             list.Add(CreateDropdownItem("Свернуть окно", "", delegate()
             {
                 IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
-                if (h != IntPtr.Zero) NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINIMIZED);
+                if (h != IntPtr.Zero) NativeMethods.TryMinimizeWindow(h);
             }, "minimize"));
             list.Add(CreateDropdownItem("Развернуть / Восстановить", "", delegate()
             {

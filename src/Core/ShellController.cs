@@ -4540,6 +4540,25 @@ namespace MacOSTahoe
                    string.Equals(cls, "Chrome_WidgetWin_0", StringComparison.OrdinalIgnoreCase);
         }
 
+        private IntPtr GetEffectiveForegroundWindow()
+        {
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg != IntPtr.Zero)
+            {
+                uint pid = 0;
+                NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                if (pid == SelfPid &&
+                    LastExternalForegroundHwnd != IntPtr.Zero &&
+                    NativeMethods.IsWindow(LastExternalForegroundHwnd) &&
+                    NativeMethods.IsWindowVisible(LastExternalForegroundHwnd) &&
+                    !NativeMethods.IsIconic(LastExternalForegroundHwnd))
+                {
+                    return LastExternalForegroundHwnd;
+                }
+            }
+            return fg;
+        }
+
         // Rapid repeat clicks on the same dock icon (double-click habit) must not undo the
         // previous click, and a slow-starting app must not be launched twice.
         private IntPtr _dockLastClickHwnd = IntPtr.Zero;
@@ -4581,22 +4600,31 @@ namespace MacOSTahoe
             if (target != IntPtr.Zero)
             {
                 item.ActiveHwnd = target;
-                IntPtr fg = NativeMethods.GetForegroundWindow();
-                // People double-click dock icons (habit from the Windows taskbar). A second
-                // click on the same icon within 700 ms must not undo the first one: previously
-                // it minimised the window that had just been brought forward, so the app
-                // disappeared and only the third click showed it again.
+                IntPtr effectiveFg = GetEffectiveForegroundWindow();
+                IntPtr fgRootOwner = (effectiveFg != IntPtr.Zero)
+                    ? NativeMethods.GetAncestor(effectiveFg, NativeMethods.GA_ROOTOWNER)
+                    : IntPtr.Zero;
+                bool isTargetForeground = (effectiveFg == target) ||
+                                          (fgRootOwner != IntPtr.Zero && fgRootOwner == target);
                 bool repeatClick = _dockLastClickHwnd == target &&
-                                   (DateTime.Now - _dockLastClickAt).TotalMilliseconds <= 700.0;
-                _dockLastClickHwnd = target;
-                _dockLastClickAt = DateTime.Now;
+                                   (DateTime.Now - _dockLastClickAt).TotalMilliseconds <= 400.0;
 
-                if (fg == target && !NativeMethods.IsIconic(target))
+                if (isTargetForeground && !NativeMethods.IsIconic(target))
                 {
-                    if (!repeatClick)
+                    if (repeatClick)
                     {
-                        NativeMethods.ShowWindow(target, NativeMethods.SW_SHOWMINIMIZED);
-                        if (!NativeMethods.IsIconic(target) && !NativeMethods.IsCurrentProcessElevated())
+                        _dockLastClickAt = DateTime.MinValue;
+                    }
+                    else
+                    {
+                        _dockLastClickHwnd = IntPtr.Zero;
+                        _dockLastClickAt = DateTime.MinValue;
+                        bool minimized = NativeMethods.TryMinimizeWindow(target);
+                        if (!minimized && effectiveFg != IntPtr.Zero && effectiveFg != target && fgRootOwner == target)
+                        {
+                            minimized = NativeMethods.TryMinimizeWindow(effectiveFg);
+                        }
+                        if (!minimized && !NativeMethods.IsCurrentProcessElevated())
                         {
                             uint mpid = 0;
                             NativeMethods.GetWindowThreadProcessId(target, out mpid);
@@ -4616,6 +4644,8 @@ namespace MacOSTahoe
                 }
                 else
                 {
+                    _dockLastClickHwnd = target;
+                    _dockLastClickAt = DateTime.Now;
                     ActivateDockTargetWindow(item, target);
                 }
                 return;
@@ -4762,6 +4792,25 @@ namespace MacOSTahoe
         public IntPtr ResolveDockItemWindow(DockAppItem item)
         {
             if (item == null) return IntPtr.Zero;
+
+            IntPtr effectiveFg = GetEffectiveForegroundWindow();
+            if (effectiveFg != IntPtr.Zero)
+            {
+                uint fgPid;
+                bool fgSpaceHidden;
+                bool fgIconic;
+                bool fgHasTitle;
+                if (TryInspectDockCandidate(effectiveFg, item, out fgPid, out fgSpaceHidden, out fgIconic, out fgHasTitle))
+                {
+                    return effectiveFg;
+                }
+                IntPtr rootOwner = NativeMethods.GetAncestor(effectiveFg, NativeMethods.GA_ROOTOWNER);
+                if (rootOwner != IntPtr.Zero && rootOwner != effectiveFg &&
+                    TryInspectDockCandidate(rootOwner, item, out fgPid, out fgSpaceHidden, out fgIconic, out fgHasTitle))
+                {
+                    return rootOwner;
+                }
+            }
 
             uint cachedPid;
             bool cachedSpaceHidden;

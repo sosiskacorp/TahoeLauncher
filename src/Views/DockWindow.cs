@@ -1477,7 +1477,7 @@ namespace MacOSTahoe
                                 IntPtr hwnd = appWindows[i].Hwnd;
                                 if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
                                 {
-                                    NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOWMINIMIZED);
+                                    NativeMethods.TryMinimizeWindow(hwnd);
                                 }
                             }
                         }
@@ -1486,7 +1486,7 @@ namespace MacOSTahoe
                             IntPtr h = ShellController.Instance != null ? ShellController.Instance.ResolveDockItemWindow(item) : item.ActiveHwnd;
                             if (h != IntPtr.Zero && NativeMethods.IsWindow(h))
                             {
-                                NativeMethods.ShowWindow(h, NativeMethods.SW_SHOWMINIMIZED);
+                                NativeMethods.TryMinimizeWindow(h);
                             }
                         }
                         ScheduleDelayedRescan(250);

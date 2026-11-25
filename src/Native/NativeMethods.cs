@@ -85,6 +85,12 @@ namespace MacOSTahoe
         public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
         [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+        public const uint GA_ROOT = 2;
+        public const uint GA_ROOTOWNER = 3;
+
+        [DllImport("user32.dll")]
         public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         [DllImport("user32.dll")]
@@ -137,6 +143,10 @@ namespace MacOSTahoe
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam,
             StringBuilder lParam, uint flags, uint timeout, out IntPtr result);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam,
+            IntPtr lParam, uint flags, uint timeout, out IntPtr result);
 
         private static readonly uint _selfPid = ResolveSelfPid();
 
@@ -967,6 +977,34 @@ namespace MacOSTahoe
             return !IsIconic(hWnd) && GetForegroundWindow() == hWnd;
         }
 
+        public static bool TryMinimizeWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+            if (IsIconic(hWnd) || !IsWindowVisible(hWnd)) return true;
+
+            try { ShowWindow(hWnd, SW_MINIMIZE); } catch { }
+            if (!IsIconic(hWnd) && IsWindowVisible(hWnd))
+            {
+                try
+                {
+                    IntPtr res;
+                    SendMessageTimeout(hWnd, WM_SYSCOMMAND, new IntPtr(SC_MINIMIZE), IntPtr.Zero,
+                        0x0002 /* SMTO_ABORTIFHUNG */, 150, out res);
+                }
+                catch { }
+            }
+            if (!IsIconic(hWnd) && IsWindowVisible(hWnd))
+            {
+                try
+                {
+                    PostMessage(hWnd, WM_SYSCOMMAND, new IntPtr(SC_MINIMIZE), IntPtr.Zero);
+                    ShowWindowAsync(hWnd, SW_MINIMIZE);
+                }
+                catch { }
+            }
+            return IsIconic(hWnd) || !IsWindowVisible(hWnd);
+        }
+
         public static void ClearKeyboardModifiers()
         {
             try
@@ -1005,6 +1043,7 @@ namespace MacOSTahoe
         public const uint WM_COMMAND = 0x0111;
         public const uint WM_SYSCOMMAND = 0x0112;
         public const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
+        public const int SC_MINIMIZE = 0xF020;
         public const int SC_MONITORPOWER = 0xF170;
 
         public static void EnableBlur(Window window, uint tintColor)

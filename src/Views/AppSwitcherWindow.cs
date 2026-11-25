@@ -833,7 +833,7 @@ namespace MacOSTahoe
             OpenWindowEntry target = _apps[_selectedIndex];
             if (target.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(target.Hwnd))
             {
-                NativeMethods.ShowWindow(target.Hwnd, NativeMethods.SW_SHOWMINIMIZED);
+                NativeMethods.TryMinimizeWindow(target.Hwnd);
             }
             Hide();
             MarkClosed();
