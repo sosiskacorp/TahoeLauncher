@@ -45,6 +45,36 @@ namespace MacOSTahoe
         [DllImport("user32.dll")]
         public static extern bool GetCursorPos(out POINT lpPoint);
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct CURSORINFO
+        {
+            public int cbSize;
+            public int flags;
+            public IntPtr hCursor;
+            public POINT ptScreenPos;
+        }
+
+        public const int CURSOR_SHOWING = 0x00000001;
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetCursorInfo(ref CURSORINFO pci);
+
+        public static bool IsCursorHidden()
+        {
+            try
+            {
+                CURSORINFO ci = new CURSORINFO();
+                ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                if (GetCursorInfo(ref ci))
+                {
+                    return (ci.flags & CURSOR_SHOWING) == 0;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         [DllImport("user32.dll")]
         public static extern IntPtr GetForegroundWindow();
 

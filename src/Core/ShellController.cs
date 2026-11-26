@@ -69,6 +69,7 @@ namespace MacOSTahoe
         }
         private readonly Dictionary<IntPtr, HiddenSpaceWindow> _hiddenBySpaceManager = new Dictionary<IntPtr, HiddenSpaceWindow>();
         private readonly Dictionary<uint, string> _spaceProcNames = new Dictionary<uint, string>();
+        private readonly Dictionary<uint, bool> _gameProcessCache = new Dictionary<uint, bool>();
         private bool _spaceSwitchInProgress;
         private bool _fullscreenUiHidden;
         private IntPtr _activeFullscreenHwnd = IntPtr.Zero;
@@ -3187,6 +3188,228 @@ namespace MacOSTahoe
         }
 
         // -------------------------------------------------------------- fullscreen
+        private static readonly HashSet<string> _nonGameFullscreenProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // Browsers
+            "chrome", "msedge", "firefox", "brave", "opera", "opera_gx", "vivaldi",
+            "browser", "waterfox", "librewolf", "arc", "zen", "floorp", "thorium", "chromium",
+            // Media players / viewers
+            "vlc", "mpv", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64",
+            "potplayermini", "potplayermini64", "wmplayer", "microsoft.media.player",
+            "video.ui", "photos", "photosapp", "irfanview", "i_view64", "xnviewmp",
+            "nomacs", "imageglass", "kodi", "plex", "stremio", "jellyfinmediaplayer",
+            // Productivity / IDEs / Terminals / Remote Desktop / Comms / Launchers
+            "explorer", "antigravity", "code", "code - insiders", "cursor", "windsurf",
+            "opencode", "devenv", "rider64", "idea64", "pycharm64", "webstorm64", "clion64",
+            "windowsterminal", "powershell", "pwsh", "cmd", "alacritty", "wezterm-gui", "kitty",
+            "powerpnt", "winword", "excel", "acrobat", "acrord32", "sumatrapdf", "foxitpdfreader",
+            "notion", "obsidian", "figma", "photoshop", "premiere", "afterfx", "blender", "obs64",
+            "mstsc", "anydesk", "teamviewer", "parsec", "rustdesk", "moonlight",
+            "ime", "telegram", "discord", "slack", "teams", "zoom",
+            "spotify", "яндекс музыка",
+            "steam", "epicgameslauncher", "battlenet", "eadesktop", "upc", "galaxyclient"
+        };
+
+        private static readonly HashSet<string> _gameWindowClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "UnrealWindow", "LaunchUnrealUWindowsClient", "UnityWndClass", "SDL_app", "GLFW30",
+            "CryENGINE", "grcWindow", "RiotWindowClass", "WINDOWSCLIENT", "LWJGL",
+            "Godot_Engine", "Valve001", "Source2", "Direct3DWindowClass", "Frostbite",
+            "CreationEngine", "REEngine", "Snowdrop", "idTech", "Anvil"
+        };
+
+        private static readonly string[] _gameExeMarkers = new string[]
+        {
+            "-win64-shipping", "-win32-shipping", "_shipping", "-shipping",
+            "_dx11", "_dx12", "_vulkan", "minecraft", "robloxplayerbeta"
+        };
+
+        private static readonly string[] _gamePathMarkers = new string[]
+        {
+            @"\steamapps\", @"\epic games\", @"\riot games\", @"\battle.net\",
+            @"\ubisoft", @"\ea games\", @"\origin games\", @"\gog galaxy\", @"\gog games\",
+            @"\xboxgames\", @"\games\", @"\game\", @"\binaries\win64\", @"\binaries\win32\",
+            @"\wargaming", @"\hoyoverse", @"\mihoyo", @"\rockstar games\", @"\bethesda",
+            @"\activision", @"\blizzard", @"\minecraft", @"\roblox", @"\itch\",
+            @"\scskiller\", @"\gameloop", @"\bluestacks", @"\ldplayer"
+        };
+
+        private static readonly string[] _gameRuntimeEntries = new string[]
+        {
+            "UnityPlayer.dll", "GameAssembly.dll", "steam_api64.dll", "steam_api.dll",
+            "EOSSDK-Win64-Shipping.dll", "EOSSDK-Win32-Shipping.dll",
+            "nvngx_dlss.dll", "nvngx_dlssg.dll", "bink2w64.dll",
+            "fmod.dll", "fmodstudio.dll", "fmod64.dll", "dstorage.dll",
+            "OpenVR_api.dll", "PhysX3_x64.dll", "PhysX_64.dll", "sl.interposer.dll",
+            "EasyAntiCheat", "BattlEye"
+        };
+
+        private static bool IsKnownNonGameFullscreenProcess(string procName)
+        {
+            if (string.IsNullOrEmpty(procName)) return false;
+            string clean = procName.Trim();
+            if (clean.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                clean = clean.Substring(0, clean.Length - 4);
+            }
+            return _nonGameFullscreenProcs.Contains(clean);
+        }
+
+        private static bool HasGameRuntimeMarkers(string exePath)
+        {
+            if (string.IsNullOrEmpty(exePath)) return false;
+            try
+            {
+                string dir = IOPath.GetDirectoryName(exePath);
+                string parentDir = !string.IsNullOrEmpty(dir) ? IOPath.GetDirectoryName(dir) : null;
+                string[] dirs = new string[] { dir, parentDir };
+                for (int d = 0; d < dirs.Length; d++)
+                {
+                    string checkDir = dirs[d];
+                    if (string.IsNullOrEmpty(checkDir)) continue;
+                    for (int i = 0; i < _gameRuntimeEntries.Length; i++)
+                    {
+                        string candidate = IOPath.Combine(checkDir, _gameRuntimeEntries[i]);
+                        if (File.Exists(candidate) || Directory.Exists(candidate))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private bool IsGameWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)) return false;
+            try
+            {
+                StringBuilder sbClass = new StringBuilder(128);
+                NativeMethods.GetClassName(hwnd, sbClass, sbClass.Capacity);
+                string cls = sbClass.ToString();
+                if (IsSpaceManagedClass(cls)) return false;
+
+                uint pid = 0;
+                NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
+                if (pid == 0 || pid == SelfPid) return false;
+                pid = ResolveHostedAppPid(hwnd, pid, cls);
+                if (pid == 0 || pid == SelfPid) return false;
+
+                bool cached;
+                if (_gameProcessCache.TryGetValue(pid, out cached))
+                {
+                    return cached;
+                }
+
+                string pn = NativeMethods.GetProcessNameSafe(pid);
+                if (IsKnownNonGameFullscreenProcess(pn))
+                {
+                    if (_gameProcessCache.Count > 256) _gameProcessCache.Clear();
+                    _gameProcessCache[pid] = false;
+                    return false;
+                }
+
+                bool detectedGame = !string.IsNullOrEmpty(cls) && _gameWindowClasses.Contains(cls);
+
+                if (!detectedGame && !string.IsNullOrEmpty(pn))
+                {
+                    string lowerPn = pn.ToLowerInvariant();
+                    for (int i = 0; i < _gameExeMarkers.Length; i++)
+                    {
+                        if (lowerPn.IndexOf(_gameExeMarkers[i], StringComparison.Ordinal) >= 0)
+                        {
+                            detectedGame = true;
+                            break;
+                        }
+                    }
+                }
+
+                string exePath = "";
+                if (!detectedGame)
+                {
+                    exePath = NativeMethods.GetProcessImagePathSafe(pid);
+                    if (!string.IsNullOrEmpty(exePath))
+                    {
+                        string lowerPath = exePath.ToLowerInvariant();
+                        for (int i = 0; i < _gamePathMarkers.Length; i++)
+                        {
+                            if (lowerPath.IndexOf(_gamePathMarkers[i], StringComparison.Ordinal) >= 0)
+                            {
+                                detectedGame = true;
+                                break;
+                            }
+                        }
+                        if (!detectedGame && HasGameRuntimeMarkers(exePath))
+                        {
+                            detectedGame = true;
+                        }
+                    }
+                }
+
+                // Catch-all for unknown processes running fullscreen (indie/portable/custom-engine/anti-cheat games
+                // not listed in known non-game browsers, media players, editors, or shell tools).
+                bool isGame = detectedGame || !IsKnownNonGameFullscreenProcess(pn);
+                if (_gameProcessCache.Count > 256) _gameProcessCache.Clear();
+                _gameProcessCache[pid] = isGame;
+                return isGame;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool ShouldSuppressFullscreenEdgeReveal()
+        {
+            try
+            {
+                NativeMethods.QUERY_USER_NOTIFICATION_STATE quns;
+                if (NativeMethods.SHQueryUserNotificationState(out quns) == 0 &&
+                    quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN)
+                {
+                    return true;
+                }
+
+                if (NativeMethods.IsCursorHidden())
+                {
+                    return true;
+                }
+
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg != IntPtr.Zero)
+                {
+                    uint pid = 0;
+                    NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                    if (pid == SelfPid)
+                    {
+                        IntPtr prev = LastExternalForegroundHwnd;
+                        if (prev != IntPtr.Zero && NativeMethods.IsWindow(prev) &&
+                            NativeMethods.IsWindowVisible(prev) && !NativeMethods.IsIconic(prev))
+                        {
+                            fg = prev;
+                        }
+                        else
+                        {
+                            fg = IntPtr.Zero;
+                        }
+                    }
+                }
+                if (fg != IntPtr.Zero)
+                {
+                    return IsGameWindow(fg);
+                }
+                if (_activeFullscreenHwnd != IntPtr.Zero && NativeMethods.IsWindow(_activeFullscreenHwnd) &&
+                    IsGameWindow(_activeFullscreenHwnd))
+                {
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         /// <summary>
         /// True when the foreground window is a real fullscreen app (borderless, F11, UWP, or
         /// Direct3D exclusive), not a normal maximised window and not one of the shell's own or
@@ -3277,7 +3500,7 @@ namespace MacOSTahoe
                 {
                     // Guard: if we switched away from a fullscreen game to a different normal
                     // maximized captioned app while rcWork temporarily matched rcMonitor, exit fullscreen.
-                    if (_fullscreenUiHidden && isZoomed && hasCaption && fg != _activeFullscreenHwnd)
+                    if (_fullscreenUiHidden && isZoomed && hasCaption && fg != _activeFullscreenHwnd && !IsGameWindow(fg))
                     {
                         return false;
                     }
@@ -3433,6 +3656,14 @@ namespace MacOSTahoe
                     NativeMethods.HideNativeTaskbars(true);
                     NativeMethods.SetFullMonitorWorkAreaNonBlocking();
                     ExpandClampedFullscreenWindow();
+                    if (ShouldSuppressFullscreenEdgeReveal())
+                    {
+                        _fsBarEdgeDwell = 0;
+                        _fsDockEdgeDwell = 0;
+                        _fsBarArmed = false;
+                        _fsDockArmed = false;
+                        SetFullscreenEdgeReveal(false, false);
+                    }
                     try
                     {
                         if (DesktopWidgets != null && DesktopWidgets.IsVisible) DesktopWidgets.Hide();
@@ -3566,13 +3797,14 @@ namespace MacOSTahoe
                 return;
             }
 
-            // Never interrupt Direct3D/Vulkan exclusive fullscreen games with edge-reveal chrome.
-            NativeMethods.QUERY_USER_NOTIFICATION_STATE quns;
-            if (NativeMethods.SHQueryUserNotificationState(out quns) == 0 &&
-                quns == NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN)
+            // Never interrupt fullscreen games (exclusive, borderless, or hidden-cursor)
+            // with top/bottom edge-reveal chrome.
+            if (ShouldSuppressFullscreenEdgeReveal())
             {
                 _fsBarEdgeDwell = 0;
                 _fsDockEdgeDwell = 0;
+                _fsBarArmed = false;
+                _fsDockArmed = false;
                 SetFullscreenEdgeReveal(false, false);
                 return;
             }
