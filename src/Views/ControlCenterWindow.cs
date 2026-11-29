@@ -27,6 +27,17 @@ namespace MacOSTahoe
         private static readonly Brush _pillSliderTrackLight = FreezeBrush(Color.FromArgb(46, 16, 22, 38));
         private static readonly Brush _pillSliderRimDark = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
         private static readonly Brush _pillSliderRimLight = FreezeBrush(Color.FromArgb(52, 20, 26, 42));
+        private static readonly Brush _focusCircleActiveBrush = FreezeLinearBrush(Color.FromRgb(162, 125, 255), Color.FromRgb(94, 92, 230));
+        private static readonly Brush _focusTileActiveDark = FreezeBrush(Color.FromArgb(56, 114, 92, 238));
+        private static readonly Brush _focusTileActiveLight = FreezeBrush(Color.FromArgb(46, 110, 88, 232));
+        private static readonly Brush _focusTileHoverDark = FreezeBrush(Color.FromArgb(78, 130, 108, 250));
+        private static readonly Brush _focusTileHoverLight = FreezeBrush(Color.FromArgb(66, 110, 88, 232));
+        private static readonly Brush _focusBorderActiveDark = FreezeBrush(Color.FromArgb(148, 165, 145, 255));
+        private static readonly Brush _focusBorderActiveLight = FreezeBrush(Color.FromArgb(148, 110, 86, 224));
+        private static readonly Brush _focusBadgeBgDark = FreezeBrush(Color.FromArgb(205, 114, 92, 238));
+        private static readonly Brush _focusBadgeBgLight = FreezeBrush(Color.FromArgb(225, 102, 78, 222));
+        private static readonly Brush _nightShiftActiveBrush = FreezeLinearBrush(Color.FromRgb(255, 184, 72), Color.FromRgb(255, 138, 0));
+        private static readonly Brush _nightShiftHoverBrush = FreezeLinearBrush(Color.FromRgb(255, 198, 96), Color.FromRgb(255, 152, 20));
 
         private Border _card;
         private Grid _cardInner;
@@ -81,13 +92,39 @@ namespace MacOSTahoe
         private Border _bgTasksDot;
         private Border _bgTasksChevronHost;
 
+        private Border _focusTile;
+        private Border _focusDot;
+        private TextBlock _focusSub;
+        private Border _focusBadge;
+        private TextBlock _focusBadgeText;
+        private bool _focusActive = false;
+
+        private Border _stacksTile;
+        private Border _stacksDot;
+        private TextBlock _stacksSub;
+        private bool _stacksActive = false;
+
+        private Border _clipboardTile;
+        private Border _clipboardDot;
+        private TextBlock _clipboardSub;
+
         private DispatcherTimer _iconsRefreshTimer;
 
-        // Liquid Glass pill sliders (Brightness + Master Volume)
+        // Liquid Glass pill sliders (Brightness + Night Shift + Master Volume)
         private Border _brightnessPill;
         private Action<double> _setBrightnessVisual;
         private TextBlock _brightnessValueText;
         private bool _suppressBrightnessChange = false;
+
+        private Border _dispDivider;
+        private Border _nightShiftPill;
+        private Border _nightShiftIconHost;
+        private TextBlock _nightShiftPillText;
+        private TextBlock _nightShiftWarmthText;
+        private Border _nightShiftWarmthSlider;
+        private Action<double> _setNightShiftWarmthVisual;
+        private bool _suppressNightShiftChange = false;
+        private bool _nightShiftActive = false;
 
         private Border _volumePill;
         private Action<double> _setVolumeVisual;
@@ -116,6 +153,13 @@ namespace MacOSTahoe
         private static Brush FreezeBrush(Color c)
         {
             SolidColorBrush b = new SolidColorBrush(c);
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        private static Brush FreezeLinearBrush(Color c1, Color c2)
+        {
+            LinearGradientBrush b = new LinearGradientBrush(c1, c2, new Point(0, 0), new Point(1, 1));
             if (b.CanFreeze) b.Freeze();
             return b;
         }
@@ -341,7 +385,7 @@ namespace MacOSTahoe
             root.Children.Add(topGrid);
 
             // 2. ROW 2: Widgets + Dock Mode
-            Grid midGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            Grid midGrid = new Grid { Margin = new Thickness(0, 7, 0, 0) };
             midGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             midGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             midGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -364,7 +408,7 @@ namespace MacOSTahoe
             root.Children.Add(midGrid);
 
             // 3. ROW 3: Stage Manager + Quick Screenshot
-            Grid toolsGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            Grid toolsGrid = new Grid { Margin = new Thickness(0, 7, 0, 0) };
             toolsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             toolsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             toolsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -389,10 +433,131 @@ namespace MacOSTahoe
             toolsGrid.Children.Add(_screenshotTile);
             root.Children.Add(toolsGrid);
 
+            // 3b. ROW 4: Focus (Do Not Disturb) toggle tile
+            _focusTile = new Border
+            {
+                Margin = new Thickness(0, 7, 0, 0),
+                Padding = new Thickness(10, 7, 10, 7),
+                CornerRadius = new CornerRadius(14),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand
+            };
+
+            Grid focusGrid = new Grid();
+            focusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            focusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            focusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _focusDot = CreateIconCircle("moon", 13.5, false);
+            _focusDot.Margin = new Thickness(0, 0, 9, 0);
+            _focusDot.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(_focusDot, 0);
+            focusGrid.Children.Add(_focusDot);
+
+            StackPanel focusTextCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            TextBlock focusTitle = new TextBlock
+            {
+                Text = "Фокус",
+                FontSize = 11.8,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush
+            };
+            _primaryLabels.Add(focusTitle);
+            _focusSub = new TextBlock
+            {
+                Text = "Не беспокоить выключен",
+                FontSize = 9.8,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                Margin = new Thickness(0, 1, 0, 0)
+            };
+            _secondaryLabels.Add(_focusSub);
+            focusTextCol.Children.Add(focusTitle);
+            focusTextCol.Children.Add(_focusSub);
+            Grid.SetColumn(focusTextCol, 1);
+            focusGrid.Children.Add(focusTextCol);
+
+            _focusBadgeText = new TextBlock
+            {
+                Text = "Выкл",
+                FontSize = 10.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush
+            };
+            _focusBadge = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 2, 8, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = LiquidGlassTheme.IsDarkMode ? _dotInactiveDark : _dotInactiveLight,
+                Child = _focusBadgeText
+            };
+            Grid.SetColumn(_focusBadge, 2);
+            focusGrid.Children.Add(_focusBadge);
+
+            _focusTile.Child = focusGrid;
+            _focusTile.MouseEnter += delegate
+            {
+                bool d = LiquidGlassTheme.IsDarkMode;
+                if (_focusActive)
+                {
+                    _focusTile.Background = d ? _focusTileHoverDark : _focusTileHoverLight;
+                }
+                else
+                {
+                    _focusTile.Background = LiquidGlassTheme.CreateHoverPillBrush();
+                }
+            };
+            _focusTile.MouseLeave += delegate
+            {
+                bool d = LiquidGlassTheme.IsDarkMode;
+                if (_focusActive)
+                {
+                    _focusTile.Background = d ? _focusTileActiveDark : _focusTileActiveLight;
+                }
+                else
+                {
+                    _focusTile.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
+                }
+            };
+            _focusTile.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (ShellController.Instance != null) ShellController.Instance.ToggleFocusMode();
+                RefreshState();
+            };
+            root.Children.Add(_focusTile);
+
+            // 3c. ROW 5: Desktop Stacks + Clipboard History compact tiles
+            Grid tahoeQuickGrid = new Grid { Margin = new Thickness(0, 7, 0, 0) };
+            tahoeQuickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tahoeQuickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            tahoeQuickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            _stacksTile = CreateActionTile("Стопки", "Выключены", "folder", out _stacksSub, out _stacksDot, delegate
+            {
+                if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopStacks();
+                RefreshState();
+            });
+            Grid.SetColumn(_stacksTile, 0);
+            tahoeQuickGrid.Children.Add(_stacksTile);
+
+            _clipboardTile = CreateActionTile("Буфер обмена", "История", "note", out _clipboardSub, out _clipboardDot, delegate
+            {
+                HideAnimated(delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleClipboardHistory();
+                });
+            });
+            Grid.SetColumn(_clipboardTile, 2);
+            tahoeQuickGrid.Children.Add(_clipboardTile);
+            root.Children.Add(tahoeQuickGrid);
+
             // 4. BACKGROUND TASKS ROW
             _bgTasksTile = CreateGlassTile();
-            _bgTasksTile.Margin = new Thickness(0, 8, 0, 0);
-            _bgTasksTile.Padding = new Thickness(10, 8, 10, 8);
+            _bgTasksTile.Margin = new Thickness(0, 7, 0, 0);
+            _bgTasksTile.Padding = new Thickness(10, 7, 10, 7);
             _bgTasksTile.Cursor = Cursors.Hand;
 
             Grid bgGrid = new Grid();
@@ -447,9 +612,9 @@ namespace MacOSTahoe
             };
             root.Children.Add(_bgTasksTile);
 
-            // 5. DISPLAY BRIGHTNESS LIQUID GLASS PILL SLIDER
+            // 5. DISPLAY BRIGHTNESS + NIGHT SHIFT LIQUID GLASS CARD
             Border dispCard = CreateGlassTile();
-            dispCard.Margin = new Thickness(0, 8, 0, 0);
+            dispCard.Margin = new Thickness(0, 7, 0, 0);
             dispCard.Padding = new Thickness(12, 9, 12, 10);
             StackPanel dispStack = new StackPanel();
 
@@ -494,12 +659,123 @@ namespace MacOSTahoe
                 }
             }, out _setBrightnessVisual);
             dispStack.Children.Add(_brightnessPill);
+
+            _dispDivider = new Border
+            {
+                Height = 1,
+                Background = LiquidGlassTheme.DividerBrush,
+                Margin = new Thickness(0, 8, 0, 7)
+            };
+            dispStack.Children.Add(_dispDivider);
+
+            Grid nightHeader = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            nightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            nightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            nightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            TextBlock nightTitle = new TextBlock
+            {
+                Text = "Ночной свет",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _primaryLabels.Add(nightTitle);
+            Grid.SetColumn(nightTitle, 0);
+            nightHeader.Children.Add(nightTitle);
+
+            _nightShiftWarmthText = new TextBlock
+            {
+                Text = "45%",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            _secondaryLabels.Add(_nightShiftWarmthText);
+            Grid.SetColumn(_nightShiftWarmthText, 1);
+            nightHeader.Children.Add(_nightShiftWarmthText);
+
+            _nightShiftIconHost = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0),
+                Child = LiquidGlassTheme.CreateSfIcon("moon", 11.5, LiquidGlassTheme.SecondaryTextBrush)
+            };
+            _nightShiftPillText = new TextBlock
+            {
+                Text = "Выкл",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            StackPanel nightPillContent = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            nightPillContent.Children.Add(_nightShiftIconHost);
+            nightPillContent.Children.Add(_nightShiftPillText);
+
+            _nightShiftPill = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(8, 3, 9, 3),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Включить или выключить Ночной свет",
+                Child = nightPillContent
+            };
+            _nightShiftPill.MouseEnter += delegate
+            {
+                _nightShiftPill.Background = _nightShiftActive
+                    ? _nightShiftHoverBrush
+                    : LiquidGlassTheme.CreateHoverPillBrush();
+            };
+            _nightShiftPill.MouseLeave += delegate
+            {
+                _nightShiftPill.Background = _nightShiftActive
+                    ? _nightShiftActiveBrush
+                    : LiquidGlassTheme.CreateGlassTileBrush(false);
+            };
+            _nightShiftPill.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (ShellController.Instance != null) ShellController.Instance.ToggleNightShift();
+                RefreshState();
+            };
+            Grid.SetColumn(_nightShiftPill, 2);
+            nightHeader.Children.Add(_nightShiftPill);
+            dispStack.Children.Add(nightHeader);
+
+            _nightShiftWarmthSlider = LiquidGlassTheme.CreateMacPillSlider(0.45, "sun", delegate(double v01)
+            {
+                if (_suppressNightShiftChange) return;
+                int pct = Math.Max(0, Math.Min(100, (int)Math.Round(v01 * 100.0)));
+                if (_nightShiftWarmthText != null)
+                {
+                    _nightShiftWarmthText.Text = pct.ToString(CultureInfo.InvariantCulture) + "%";
+                }
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SetNightShiftWarmth(v01);
+                }
+            }, out _setNightShiftWarmthVisual);
+            _nightShiftWarmthSlider.ToolTip = "Тёплая температура экрана";
+            dispStack.Children.Add(_nightShiftWarmthSlider);
+
             dispCard.Child = dispStack;
             root.Children.Add(dispCard);
 
             // 6. MASTER VOLUME LIQUID GLASS PILL SLIDER (synced with AudioHelper)
             Border volCard = CreateGlassTile();
-            volCard.Margin = new Thickness(0, 8, 0, 0);
+            volCard.Margin = new Thickness(0, 7, 0, 0);
             volCard.Padding = new Thickness(12, 9, 12, 10);
             StackPanel volStack = new StackPanel();
 
@@ -565,7 +841,7 @@ namespace MacOSTahoe
 
             // 7. UPGRADED NOW PLAYING LIQUID GLASS CARD
             Border mediaCard = CreateGlassTile();
-            mediaCard.Margin = new Thickness(0, 8, 0, 0);
+            mediaCard.Margin = new Thickness(0, 7, 0, 0);
             mediaCard.Padding = new Thickness(12, 10, 12, 10);
 
             StackPanel mediaStack = new StackPanel();
@@ -955,6 +1231,66 @@ namespace MacOSTahoe
             }
         }
 
+        private void ApplyFocusVisuals(bool dark)
+        {
+            if (_focusTile != null)
+            {
+                _focusTile.Background = _focusActive
+                    ? (dark ? _focusTileActiveDark : _focusTileActiveLight)
+                    : LiquidGlassTheme.CreateGlassTileBrush(false);
+                _focusTile.BorderBrush = _focusActive
+                    ? (dark ? _focusBorderActiveDark : _focusBorderActiveLight)
+                    : LiquidGlassTheme.DividerBrush;
+            }
+            if (_focusDot != null)
+            {
+                _focusDot.Background = _focusActive
+                    ? _focusCircleActiveBrush
+                    : (dark ? _dotInactiveDark : _dotInactiveLight);
+                _focusDot.Child = LiquidGlassTheme.CreateSfIcon("moon", 13.5, _focusActive ? Brushes.White : LiquidGlassTheme.PrimaryTextBrush);
+            }
+            if (_focusSub != null)
+            {
+                _focusSub.Text = _focusActive ? "Не беспокоить включён" : "Не беспокоить выключен";
+            }
+            if (_focusBadge != null)
+            {
+                _focusBadge.Background = _focusActive
+                    ? (dark ? _focusBadgeBgDark : _focusBadgeBgLight)
+                    : (dark ? _dotInactiveDark : _dotInactiveLight);
+            }
+            if (_focusBadgeText != null)
+            {
+                _focusBadgeText.Text = _focusActive ? "Вкл" : "Выкл";
+                _focusBadgeText.Foreground = _focusActive ? Brushes.White : LiquidGlassTheme.SecondaryTextBrush;
+            }
+        }
+
+        private void ApplyNightShiftPillVisuals()
+        {
+            if (_nightShiftPill != null)
+            {
+                _nightShiftPill.Background = _nightShiftActive
+                    ? _nightShiftActiveBrush
+                    : LiquidGlassTheme.CreateGlassTileBrush(false);
+                _nightShiftPill.BorderBrush = _nightShiftActive
+                    ? Brushes.Transparent
+                    : LiquidGlassTheme.DividerBrush;
+            }
+            if (_nightShiftIconHost != null)
+            {
+                _nightShiftIconHost.Child = LiquidGlassTheme.CreateSfIcon(
+                    _nightShiftActive ? "sun" : "moon",
+                    11.5,
+                    _nightShiftActive ? Brushes.White : LiquidGlassTheme.SecondaryTextBrush);
+            }
+            if (_nightShiftPillText != null)
+            {
+                _nightShiftPillText.Text = _nightShiftActive ? "Вкл" : "Выкл";
+                _nightShiftPillText.Foreground = _nightShiftActive ? Brushes.White : LiquidGlassTheme.SecondaryTextBrush;
+            }
+        }
+
         public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
@@ -962,6 +1298,7 @@ namespace MacOSTahoe
             _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
             _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
             ApplyPillSliderTheme(_brightnessPill, dark);
+            ApplyPillSliderTheme(_nightShiftWarmthSlider, dark);
             ApplyPillSliderTheme(_volumePill, dark);
 
             Brush tileBg = LiquidGlassTheme.CreateGlassTileBrush(false);
@@ -970,6 +1307,10 @@ namespace MacOSTahoe
             {
                 _glassContainers[i].Background = tileBg;
                 _glassContainers[i].BorderBrush = divider;
+            }
+            if (_dispDivider != null)
+            {
+                _dispDivider.Background = divider;
             }
 
             Brush primary = LiquidGlassTheme.PrimaryTextBrush;
@@ -990,6 +1331,9 @@ namespace MacOSTahoe
                 _mutedLabels[i].Foreground = muted;
             }
 
+            ApplyFocusVisuals(dark);
+            ApplyNightShiftPillVisuals();
+
             if (_coverBorder != null)
             {
                 _coverBorder.Background = dark ? _coverBgDark : _coverBgLight;
@@ -1006,6 +1350,8 @@ namespace MacOSTahoe
             UpdateIconCircle(_connSettingsDot, "settings", 13.5, false);
             UpdateIconCircle(_screenshotDot, "screenshot", 13.5, true);
             UpdateIconCircle(_bgTasksDot, "apps", 14.0, false);
+            UpdateIconCircle(_stacksDot, "folder", 13.5, _stacksActive);
+            UpdateIconCircle(_clipboardDot, "note", 13.5, false);
 
             if (_ccPrevChip != null)
             {
@@ -1025,7 +1371,7 @@ namespace MacOSTahoe
             NetworkHelper.RefreshStatusAsync();
             RefreshState();
             Left = SystemParameters.PrimaryScreenWidth - Width - 12;
-            Top = (ShellController.Instance != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
+            Top = (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
             if (_scaleTransform != null)
             {
                 _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
@@ -1047,7 +1393,11 @@ namespace MacOSTahoe
 
         public void HideAnimated(Action onCompleted = null)
         {
-            if (_isClosing || !IsVisible) return;
+            if (_isClosing || !IsVisible)
+            {
+                if (!IsVisible && onCompleted != null) onCompleted();
+                return;
+            }
             _isClosing = true;
             AnimationHelper.SlideUpAndFadeOut(_card, _translateTransform, -12.0, 130, delegate
             {
@@ -1156,6 +1506,49 @@ namespace MacOSTahoe
             {
                 _stageManagerSub.Text = stageActive ? "Включён" : "Выключен";
                 UpdateIconCircle(_stageManagerDot, "stage", 13.5, stageActive);
+            }
+
+            _focusActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.FocusModeEnabled;
+            ApplyFocusVisuals(dark);
+
+            _stacksActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.EnableDesktopStacks;
+            if (_stacksSub != null)
+            {
+                _stacksSub.Text = _stacksActive ? "Включены" : "Выключены";
+            }
+            UpdateIconCircle(_stacksDot, "folder", 13.5, _stacksActive);
+
+            int cbCount = 0;
+            try
+            {
+                if (ShellController.Instance != null)
+                {
+                    List<ClipboardHistoryItem> cbItems = ShellController.Instance.GetClipboardHistorySnapshot();
+                    if (cbItems != null) cbCount = cbItems.Count;
+                }
+            }
+            catch { }
+            if (_clipboardSub != null)
+            {
+                _clipboardSub.Text = cbCount > 0 ? ("Записей: " + cbCount.ToString(CultureInfo.InvariantCulture)) : "История";
+            }
+            UpdateIconCircle(_clipboardDot, "note", 13.5, false);
+
+            _nightShiftActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.NightShiftEnabled;
+            ApplyNightShiftPillVisuals();
+
+            if (_setNightShiftWarmthVisual != null)
+            {
+                double warmth = (ShellController.Instance != null && ShellController.Instance.Config != null)
+                    ? Math.Max(0.0, Math.Min(1.0, ShellController.Instance.Config.NightShiftWarmth))
+                    : 0.45;
+                _suppressNightShiftChange = true;
+                try { _setNightShiftWarmthVisual(warmth); }
+                finally { _suppressNightShiftChange = false; }
+                if (_nightShiftWarmthText != null)
+                {
+                    _nightShiftWarmthText.Text = ((int)Math.Round(warmth * 100.0)).ToString(CultureInfo.InvariantCulture) + "%";
+                }
             }
 
             if (_setBrightnessVisual != null && ShellController.Instance != null)

@@ -1,13 +1,17 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
     public static class SnapHelper
     {
+        private static readonly object _tileLock = new object();
+        private static readonly Dictionary<IntPtr, NativeMethods.RECT> _preTileBounds = new Dictionary<IntPtr, NativeMethods.RECT>();
         private static IntPtr ResolveTargetWindow(IntPtr targetHwnd)
         {
             if (targetHwnd != IntPtr.Zero && NativeMethods.IsWindow(targetHwnd)) return targetHwnd;
@@ -132,6 +136,194 @@ namespace MacOSTahoe
                     NativeMethods.MoveWindow(rightHwnd, rightX, top, totalW - halfW, h, true);
                     NativeMethods.ForceForegroundWindow(rightHwnd);
                 }
+            }
+            catch { }
+        }
+
+        // macOS Sequoia / Tahoe window tiling presets using physical primary work area
+        public static void TileWindow(IntPtr targetHwnd, string preset)
+        {
+            try
+            {
+                Application app = Application.Current;
+                Dispatcher disp = app != null ? app.Dispatcher : null;
+                if (disp != null && !disp.HasShutdownStarted && !disp.CheckAccess())
+                {
+                    disp.BeginInvoke(new Action(delegate
+                    {
+                        TileWindowCore(targetHwnd, preset);
+                    }));
+                    return;
+                }
+                TileWindowCore(targetHwnd, preset);
+            }
+            catch { }
+        }
+
+        private static void TileWindowCore(IntPtr targetHwnd, string preset)
+        {
+            try
+            {
+                IntPtr hwnd = ResolveTargetWindow(targetHwnd);
+                if (hwnd == IntPtr.Zero || NativeMethods.IsDesktopWindow(hwnd)) return;
+
+                string p = string.IsNullOrEmpty(preset) ? "fill" : preset.Trim().ToLowerInvariant();
+
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.RevealWindowForActivation(hwnd);
+                }
+
+                bool isIconic = NativeMethods.IsIconic(hwnd);
+                bool isZoomed = NativeMethods.IsZoomed(hwnd);
+
+                if (p != "restore")
+                {
+                    lock (_tileLock)
+                    {
+                        if (_preTileBounds.Count > 128)
+                        {
+                            List<IntPtr> dead = new List<IntPtr>();
+                            foreach (KeyValuePair<IntPtr, NativeMethods.RECT> kv in _preTileBounds)
+                            {
+                                if (!NativeMethods.IsWindow(kv.Key)) dead.Add(kv.Key);
+                            }
+                            for (int i = 0; i < dead.Count; i++) _preTileBounds.Remove(dead[i]);
+                        }
+                        if (!_preTileBounds.ContainsKey(hwnd) && !isIconic && !isZoomed)
+                        {
+                            NativeMethods.RECT origRect;
+                            if (NativeMethods.GetWindowRect(hwnd, out origRect) &&
+                                origRect.Right > origRect.Left &&
+                                origRect.Bottom > origRect.Top &&
+                                origRect.Left > -20000)
+                            {
+                                _preTileBounds[hwnd] = origRect;
+                            }
+                        }
+                    }
+                }
+
+                if (isIconic || isZoomed)
+                {
+                    NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+                }
+
+                NativeMethods.RECT work = GetPrimaryWorkAreaPixels();
+                int workW = Math.Max(400, work.Right - work.Left);
+                int workH = Math.Max(200, work.Bottom - work.Top);
+                int halfW = workW / 2;
+                int halfH = workH / 2;
+
+                int tx = work.Left;
+                int ty = work.Top;
+                int tw = workW;
+                int th = workH;
+
+                if (p == "left")
+                {
+                    tx = work.Left;
+                    ty = work.Top;
+                    tw = halfW;
+                    th = workH;
+                }
+                else if (p == "right")
+                {
+                    tx = work.Left + halfW;
+                    ty = work.Top;
+                    tw = workW - halfW;
+                    th = workH;
+                }
+                else if (p == "top")
+                {
+                    tx = work.Left;
+                    ty = work.Top;
+                    tw = workW;
+                    th = halfH;
+                }
+                else if (p == "bottom")
+                {
+                    tx = work.Left;
+                    ty = work.Top + halfH;
+                    tw = workW;
+                    th = workH - halfH;
+                }
+                else if (p == "top-left")
+                {
+                    tx = work.Left;
+                    ty = work.Top;
+                    tw = halfW;
+                    th = halfH;
+                }
+                else if (p == "top-right")
+                {
+                    tx = work.Left + halfW;
+                    ty = work.Top;
+                    tw = workW - halfW;
+                    th = halfH;
+                }
+                else if (p == "bottom-left")
+                {
+                    tx = work.Left;
+                    ty = work.Top + halfH;
+                    tw = halfW;
+                    th = workH - halfH;
+                }
+                else if (p == "bottom-right")
+                {
+                    tx = work.Left + halfW;
+                    ty = work.Top + halfH;
+                    tw = workW - halfW;
+                    th = workH - halfH;
+                }
+                else if (p == "center")
+                {
+                    tw = Math.Min(workW, Math.Max(640, (int)Math.Round(workW * 0.74)));
+                    th = Math.Min(workH, Math.Max(420, (int)Math.Round(workH * 0.80)));
+                    tx = work.Left + (workW - tw) / 2;
+                    ty = work.Top + (workH - th) / 2;
+                }
+                else if (p == "fill")
+                {
+                    tx = work.Left;
+                    ty = work.Top;
+                    tw = workW;
+                    th = workH;
+                }
+                else if (p == "restore")
+                {
+                    NativeMethods.RECT orig;
+                    bool hasOrig = false;
+                    lock (_tileLock)
+                    {
+                        if (_preTileBounds.TryGetValue(hwnd, out orig))
+                        {
+                            _preTileBounds.Remove(hwnd);
+                            hasOrig = true;
+                        }
+                    }
+                    if (hasOrig && orig.Right > orig.Left && orig.Bottom > orig.Top)
+                    {
+                        tx = orig.Left;
+                        ty = orig.Top;
+                        tw = orig.Right - orig.Left;
+                        th = orig.Bottom - orig.Top;
+                    }
+                    else
+                    {
+                        tw = Math.Min(workW, Math.Max(640, (int)Math.Round(workW * 0.72)));
+                        th = Math.Min(workH, Math.Max(420, (int)Math.Round(workH * 0.78)));
+                        tx = work.Left + (workW - tw) / 2;
+                        ty = work.Top + (workH - th) / 2;
+                    }
+                }
+                else
+                {
+                    return;
+                }
+
+                NativeMethods.MoveWindow(hwnd, tx, ty, tw, th, true);
+                NativeMethods.ForceForegroundWindow(hwnd);
             }
             catch { }
         }

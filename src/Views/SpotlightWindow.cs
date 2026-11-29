@@ -202,7 +202,7 @@ namespace MacOSTahoe
 
             _hintText = new TextBlock
             {
-                Text = "Программы, >команды, математика (24*15), #FF5F57, 100 km to mi...",
+                Text = "Программы, >команды, cb буфер, 24*15, #FF5F57, 100 km to mi...",
                 FontSize = 14.5,
                 Foreground = LiquidGlassTheme.MutedTextBrush,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -265,7 +265,7 @@ namespace MacOSTahoe
             };
             _shortcutText = new TextBlock
             {
-                Text = "↑↓ выбор • Enter • Tab",
+                Text = "↑↓ • Enter • Tab • Ctrl+Space",
                 FontSize = 10.5,
                 Foreground = LiquidGlassTheme.MutedTextBrush
             };
@@ -458,6 +458,23 @@ namespace MacOSTahoe
                     e.Handled = true;
                     _selectedIndex = (_selectedIndex - 1 + _currentItems.Count) % _currentItems.Count;
                     UpdateSelectionVisuals(true);
+                }
+            }
+            else if ((e.Key == Key.Space || (e.Key == Key.ImeProcessed && e.ImeProcessedKey == Key.Space)) &&
+                     (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            {
+                if (_selectedIndex >= 0 && _selectedIndex < _currentItems.Count)
+                {
+                    string loc = _currentItems[_selectedIndex].FileLocation;
+                    if (!string.IsNullOrEmpty(loc) && (File.Exists(loc) || Directory.Exists(loc)))
+                    {
+                        e.Handled = true;
+                        string capLoc = loc;
+                        HideAnimated(delegate
+                        {
+                            if (ShellController.Instance != null) ShellController.Instance.ShowQuickLook(capLoc);
+                        });
+                    }
                 }
             }
             else if (e.Key == Key.Tab)
@@ -722,6 +739,8 @@ namespace MacOSTahoe
                     TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Center,
+                    MaxHeight = 76,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     Margin = new Thickness(0, 4, 0, 0)
                 });
             }
@@ -781,6 +800,23 @@ namespace MacOSTahoe
             if (!string.IsNullOrEmpty(item.FileLocation))
             {
                 string capLoc = item.FileLocation;
+                if (File.Exists(capLoc) || Directory.Exists(capLoc))
+                {
+                    Border qlPill = CreateInspectorActionPill(
+                        "Быстрый просмотр",
+                        "eye",
+                        false,
+                        delegate
+                        {
+                            HideAnimated(delegate
+                            {
+                                if (ShellController.Instance != null) ShellController.Instance.ShowQuickLook(capLoc);
+                            });
+                        });
+                    qlPill.ToolTip = "Открыть в Quick Look (Ctrl+Space)";
+                    actionsPanel.Children.Add(qlPill);
+                }
+
                 actionsPanel.Children.Add(CreateInspectorActionPill(
                     "Показать в папке",
                     "folder",
@@ -878,7 +914,60 @@ namespace MacOSTahoe
 
             bool cmdMode = query.StartsWith(">");
             string cleanQuery = cmdMode ? query.Substring(1).Trim() : query;
-            int maxItems = cmdMode ? 20 : 10;
+
+            string lowerQuery = (query ?? "").ToLowerInvariant();
+            bool clipboardMode = false;
+            string clipboardFilter = "";
+            if (!cmdMode)
+            {
+                if (lowerQuery == "cb" || lowerQuery == "буфер")
+                {
+                    clipboardMode = true;
+                    clipboardFilter = "";
+                }
+                else if (lowerQuery.StartsWith("cb ") || lowerQuery.StartsWith("cb:"))
+                {
+                    clipboardMode = true;
+                    clipboardFilter = query.Substring(3).Trim();
+                }
+                else if (lowerQuery.StartsWith("буфер ") || lowerQuery.StartsWith("буфер:"))
+                {
+                    clipboardMode = true;
+                    clipboardFilter = query.Substring(6).Trim();
+                }
+            }
+
+            int maxItems = (cmdMode || clipboardMode) ? 40 : 12;
+
+            if (clipboardMode)
+            {
+                PopulateClipboardResults(clipboardFilter, true, maxItems, maxItems);
+                if (string.IsNullOrEmpty(clipboardFilter) || _currentItems.Count == 0)
+                {
+                    AddResultItem(new SpotlightResultItem
+                    {
+                        Title = "Открыть окно истории буфера обмена",
+                        Subtitle = _currentItems.Count == 0
+                            ? "Совпадений не найдено — открыть полный список буфера"
+                            : "Открыть интерактивный менеджер буфера обмена",
+                        Badge = "Буфер",
+                        Category = "Буфер обмена",
+                        SfIconName = "note",
+                        Icon = GetShellIcon("notes.png"),
+                        PrimaryActionLabel = "Открыть (Enter)",
+                        OnExecute = delegate
+                        {
+                            if (ShellController.Instance != null) ShellController.Instance.ToggleClipboardHistory();
+                        }
+                    }, maxItems);
+                }
+
+                bool hasCbResults = _currentItems.Count > 0;
+                _topDivider.Visibility = hasCbResults ? Visibility.Visible : Visibility.Collapsed;
+                _panesContainer.Visibility = hasCbResults ? Visibility.Visible : Visibility.Collapsed;
+                UpdateSelectionVisuals(false);
+                return;
+            }
 
             // 1. Hex / RGB Color Preview Swatch
             if (!cmdMode && !string.IsNullOrEmpty(query) && !query.StartsWith("?") && !query.StartsWith("$"))
@@ -983,6 +1072,18 @@ namespace MacOSTahoe
                         AddResultItem(BuildAppResultItem(ranked[i].Value), maxItems);
                     }
                 }
+            }
+
+            // 7b. Direct file/folder path & Desktop files search (supports Quick Look via Ctrl+Space)
+            if (!cmdMode && !string.IsNullOrEmpty(cleanQuery) && !query.StartsWith("?") && !query.StartsWith("$"))
+            {
+                PopulateFileResults(cleanQuery, maxItems);
+            }
+
+            // 7c. Matching Clipboard History entries inside normal search
+            if (!cmdMode && cleanQuery.Length >= 2 && !query.StartsWith("?") && !query.StartsWith("$"))
+            {
+                PopulateClipboardResults(cleanQuery, false, maxItems, 3);
             }
 
             // 8. Fallback web search if query didn't match or user wants web search
@@ -1571,6 +1672,132 @@ namespace MacOSTahoe
                 },
                 new SystemCommandDef
                 {
+                    Title = "Сортировать рабочий стол: по типу",
+                    Subtitle = "Упорядочить значки рабочего стола по категории файла",
+                    Keywords = "сортировать сортировка рабочий стол по типу kind sort desktop",
+                    SfIcon = "desktop",
+                    IconFile = "desktop.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Kind"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Сортировать рабочий стол: по имени",
+                    Subtitle = "Упорядочить значки рабочего стола по алфавиту",
+                    Keywords = "сортировать сортировка рабочий стол по имени name sort desktop",
+                    SfIcon = "desktop",
+                    IconFile = "desktop.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Name"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Сортировать рабочий стол: по дате",
+                    Subtitle = "Упорядочить значки рабочего стола по дате изменения",
+                    Keywords = "сортировать сортировка рабочий стол по дате date modified sort desktop",
+                    SfIcon = "desktop",
+                    IconFile = "desktop.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("DateModified"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Сортировать рабочий стол: по размеру",
+                    Subtitle = "Упорядочить значки рабочего стола по размеру файла",
+                    Keywords = "сортировать сортировка рабочий стол по размеру size sort desktop",
+                    SfIcon = "desktop",
+                    IconFile = "desktop.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Size"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Упорядочить значки (Clean Up)",
+                    Subtitle = "Выровнять и аккуратно расставить значки рабочего стола",
+                    Keywords = "упорядочить значки иконки clean up cleanup рабочий стол выровнять",
+                    SfIcon = "refresh",
+                    IconFile = "desktop.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.CleanUpDesktop(); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Стопки рабочего стола (Вкл/Выкл)",
+                    Subtitle = "Сгруппировать файлы рабочего стола в интерактивные стопки",
+                    Keywords = "стопки stacks рабочий стол группировка",
+                    SfIcon = "folder",
+                    IconFile = "desktop.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopStacks(); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Окно: влево",
+                    Subtitle = "Разместить активное окно в левой половине экрана",
+                    Keywords = "окно влево половина left tile snap sequoia тайлинг",
+                    SfIcon = "chevron-left",
+                    IconFile = "mission-control.png",
+                    Action = delegate { SnapHelper.TileWindow(IntPtr.Zero, "left"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Окно: вправо",
+                    Subtitle = "Разместить активное окно в правой половине экрана",
+                    Keywords = "окно вправо половина right tile snap sequoia тайлинг",
+                    SfIcon = "chevron-right",
+                    IconFile = "mission-control.png",
+                    Action = delegate { SnapHelper.TileWindow(IntPtr.Zero, "right"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Окно: на весь экран (Fill)",
+                    Subtitle = "Заполнить рабочую область экрана активным окном",
+                    Keywords = "окно весь экран развернуть fill maximize tile sequoia",
+                    SfIcon = "maximize",
+                    IconFile = "mission-control.png",
+                    Action = delegate { SnapHelper.TileWindow(IntPtr.Zero, "fill"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Окно: по центру",
+                    Subtitle = "Центрировать активное окно (74% × 80%)",
+                    Keywords = "окно по центру центр center tile sequoia",
+                    SfIcon = "windows",
+                    IconFile = "mission-control.png",
+                    Action = delegate { SnapHelper.TileWindow(IntPtr.Zero, "center"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Окно: вернуть размер",
+                    Subtitle = "Восстановить исходные размер и позицию окна до тайлинга",
+                    Keywords = "окно вернуть размер восстановить restore tile sequoia",
+                    SfIcon = "minimize",
+                    IconFile = "mission-control.png",
+                    Action = delegate { SnapHelper.TileWindow(IntPtr.Zero, "restore"); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "История буфера обмена",
+                    Subtitle = "Открыть журнал скопированных текстов, изображений и файлов",
+                    Keywords = "история буфер обмена clipboard history cb вставка",
+                    SfIcon = "note",
+                    IconFile = "notes.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.ToggleClipboardHistory(); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Ночной свет (Night Shift)",
+                    Subtitle = "Включить или выключить тёплую цветовую температуру экрана",
+                    Keywords = "ночной свет night shift теплый экран температура",
+                    SfIcon = "sun",
+                    IconFile = "settings.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.ToggleNightShift(); }
+                },
+                new SystemCommandDef
+                {
+                    Title = "Фокус (Не беспокоить)",
+                    Subtitle = "Переключить режим фокусирования и отключения уведомлений",
+                    Keywords = "фокус не беспокоить focus dnd do not disturb",
+                    SfIcon = "moon",
+                    IconFile = "settings.png",
+                    Action = delegate { if (ShellController.Instance != null) ShellController.Instance.ToggleFocusMode(); }
+                },
+                new SystemCommandDef
+                {
                     Title = "Выход из лаунчера",
                     Subtitle = "Закрыть Tahoe Launcher и вернуть панель Windows",
                     Keywords = "выход exit quit закрыть панель windows",
@@ -1581,6 +1808,8 @@ namespace MacOSTahoe
             };
 
             string normQuery = NormalizeSearchText(cleanQuery);
+            string normAlt = NormalizeSearchText(ConvertKeyboardLayout(cleanQuery));
+            if (string.Equals(normAlt, normQuery, StringComparison.Ordinal)) normAlt = "";
 
             List<KeyValuePair<int, SystemCommandDef>> matched = new List<KeyValuePair<int, SystemCommandDef>>();
             for (int i = 0; i < cmds.Length; i++)
@@ -1595,7 +1824,7 @@ namespace MacOSTahoe
 
                     if (normTitle.StartsWith(normQuery, StringComparison.OrdinalIgnoreCase))
                         score = 0 + i;
-                    else if ( (" " + normKw + " ").IndexOf(" " + normQuery + " ", StringComparison.OrdinalIgnoreCase) >= 0)
+                    else if ((" " + normKw + " ").IndexOf(" " + normQuery + " ", StringComparison.OrdinalIgnoreCase) >= 0)
                         score = 100 + i;
                     else if (normTitle.IndexOf(normQuery, StringComparison.OrdinalIgnoreCase) >= 0)
                         score = 200 + i;
@@ -1603,6 +1832,12 @@ namespace MacOSTahoe
                         score = 300 + i;
                     else if (normSub.IndexOf(normQuery, StringComparison.OrdinalIgnoreCase) >= 0)
                         score = 400 + i;
+                    else if (!string.IsNullOrEmpty(normAlt) && normTitle.StartsWith(normAlt, StringComparison.OrdinalIgnoreCase))
+                        score = 500 + i;
+                    else if (!string.IsNullOrEmpty(normAlt) && (" " + normKw + " ").IndexOf(" " + normAlt + " ", StringComparison.OrdinalIgnoreCase) >= 0)
+                        score = 600 + i;
+                    else if (!string.IsNullOrEmpty(normAlt) && (normTitle.IndexOf(normAlt, StringComparison.OrdinalIgnoreCase) >= 0 || normKw.IndexOf(normAlt, StringComparison.OrdinalIgnoreCase) >= 0))
+                        score = 700 + i;
                     else
                         continue;
                 }
@@ -1644,7 +1879,7 @@ namespace MacOSTahoe
 
         private static void CopyTextSafe(string text)
         {
-            if (text == null) return;
+            if (string.IsNullOrEmpty(text)) return;
             try
             {
                 Clipboard.SetText(text);
@@ -1653,6 +1888,307 @@ namespace MacOSTahoe
             {
                 try { Clipboard.SetDataObject(text, false); } catch { }
             }
+        }
+
+        private static List<ClipboardHistoryItem> GetClipboardSnapshotSafe()
+        {
+            try
+            {
+                if (ShellController.Instance != null)
+                {
+                    List<ClipboardHistoryItem> items = ShellController.Instance.GetClipboardHistorySnapshot();
+                    if (items != null) return items;
+                }
+            }
+            catch { }
+            return new List<ClipboardHistoryItem>();
+        }
+
+        private void PopulateClipboardResults(string filter, bool includeNonTextWhenUnfiltered, int maxItems, int capToAdd)
+        {
+            List<ClipboardHistoryItem> snapshot = GetClipboardSnapshotSafe();
+            if (snapshot.Count == 0 || capToAdd <= 0) return;
+
+            string normFilter = NormalizeSearchText(filter);
+            string altFilter = NormalizeSearchText(ConvertKeyboardLayout(filter));
+            if (string.Equals(altFilter, normFilter, StringComparison.Ordinal)) altFilter = "";
+
+            int added = 0;
+            for (int i = 0; i < snapshot.Count && _currentItems.Count < maxItems && added < capToAdd; i++)
+            {
+                ClipboardHistoryItem item = snapshot[i];
+                if (item == null) continue;
+
+                string textPool = !string.IsNullOrEmpty(item.FullText) ? item.FullText : (item.PreviewText ?? "");
+                if (!includeNonTextWhenUnfiltered && string.IsNullOrEmpty(textPool)) continue;
+
+                if (!string.IsNullOrEmpty(normFilter))
+                {
+                    string normPool = NormalizeSearchText(textPool + " " + (item.PreviewText ?? ""));
+                    bool match = normPool.IndexOf(normFilter, StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!match && !string.IsNullOrEmpty(altFilter))
+                    {
+                        match = normPool.IndexOf(altFilter, StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
+                    if (!match) continue;
+                }
+
+                AddResultItem(BuildClipboardResultItem(item), maxItems);
+                added++;
+            }
+        }
+
+        private SpotlightResultItem BuildClipboardResultItem(ClipboardHistoryItem cb)
+        {
+            string rawFull = !string.IsNullOrEmpty(cb.FullText) ? cb.FullText : (cb.PreviewText ?? "");
+            string rawPreview = !string.IsNullOrEmpty(cb.PreviewText) ? cb.PreviewText : rawFull;
+            string singleLine = Regex.Replace(rawPreview.Trim(), @"\s+", " ");
+            if (singleLine.Length > 72) singleLine = singleLine.Substring(0, 69) + "...";
+            if (string.IsNullOrEmpty(singleLine))
+            {
+                singleLine = string.Equals(cb.Kind, "image", StringComparison.OrdinalIgnoreCase)
+                    ? "Изображение из буфера"
+                    : "(Запись буфера обмена)";
+            }
+
+            string kindLabel = "Текст";
+            if (string.Equals(cb.Kind, "image", StringComparison.OrdinalIgnoreCase)) kindLabel = "Изображение";
+            else if (string.Equals(cb.Kind, "files", StringComparison.OrdinalIgnoreCase)) kindLabel = "Файлы";
+
+            DateTime localTime = cb.CapturedAt.Kind == DateTimeKind.Utc
+                ? cb.CapturedAt.ToLocalTime()
+                : cb.CapturedAt;
+            string timeStr = cb.CapturedAt != DateTime.MinValue
+                ? localTime.ToString("dd.MM HH:mm", CultureInfo.InvariantCulture)
+                : "";
+            string sub = kindLabel
+                + (string.IsNullOrEmpty(timeStr) ? "" : (" • " + timeStr))
+                + (cb.IsPinned ? " • Закреплено" : "");
+
+            string detailText = rawFull.Trim();
+            if (detailText.Length > 320) detailText = detailText.Substring(0, 317) + "...";
+
+            string fileLoc = null;
+            if (string.Equals(cb.Kind, "files", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(rawFull))
+            {
+                try
+                {
+                    string[] lines = rawFull.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (lines.Length > 0)
+                    {
+                        string firstPath = lines[0].Trim();
+                        if (!string.IsNullOrEmpty(firstPath) && (File.Exists(firstPath) || Directory.Exists(firstPath)))
+                        {
+                            fileLoc = firstPath;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            string copyPayload = rawFull;
+            return new SpotlightResultItem
+            {
+                Title = singleLine,
+                Subtitle = sub,
+                Badge = cb.IsPinned ? "Закреплено" : "Буфер",
+                Category = "Буфер обмена",
+                SfIconName = cb.IsPinned ? "pin" : "note",
+                ExtraDetail = !string.IsNullOrEmpty(detailText) ? detailText : null,
+                FileLocation = fileLoc,
+                PrimaryActionLabel = string.IsNullOrEmpty(copyPayload) ? "Открыть (Enter)" : "Вставить (Enter)",
+                SecondaryActionLabel = string.IsNullOrEmpty(copyPayload) ? null : "Только копировать",
+                OnExecute = delegate { CopyAndPasteClipboardText(copyPayload); },
+                OnSecondaryAction = string.IsNullOrEmpty(copyPayload)
+                    ? (Action)null
+                    : delegate
+                    {
+                        CopyTextSafe(copyPayload);
+                        if (ShellController.Instance != null)
+                        {
+                            ShellController.Instance.ShowOsd("note", "Скопировано в буфер", -1.0);
+                        }
+                    }
+            };
+        }
+
+        private static void CopyAndPasteClipboardText(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                if (ShellController.Instance != null) ShellController.Instance.ToggleClipboardHistory();
+                return;
+            }
+
+            CopyTextSafe(text);
+
+            IntPtr target = ShellController.Instance != null ? ShellController.Instance.LastExternalForegroundHwnd : IntPtr.Zero;
+            if (target == IntPtr.Zero || !NativeMethods.IsWindow(target) || NativeMethods.IsDesktopWindow(target))
+            {
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.ShowOsd("note", "Скопировано в буфер", -1.0);
+                }
+                return;
+            }
+
+            if (ShellController.Instance != null)
+            {
+                ShellController.Instance.RevealWindowForActivation(target);
+            }
+            bool activated = NativeMethods.TryForceForegroundWindow(target);
+            if (!activated)
+            {
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.ShowOsd("note", "Скопировано в буфер", -1.0);
+                }
+                return;
+            }
+
+            DispatcherTimer pasteTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
+            pasteTimer.Tick += delegate
+            {
+                pasteTimer.Stop();
+                try
+                {
+                    if (NativeMethods.GetForegroundWindow() == target)
+                    {
+                        NativeMethods.ClearKeyboardModifiers();
+                        NativeMethods.SelfKey(0x11, 0);
+                        NativeMethods.SelfKey(0x56, 0);
+                        NativeMethods.SelfKey(0x56, NativeMethods.KEYEVENTF_KEYUP);
+                        NativeMethods.SelfKey(0x11, NativeMethods.KEYEVENTF_KEYUP);
+                    }
+                }
+                catch { }
+            };
+            pasteTimer.Start();
+        }
+
+        private bool ContainsFileLocation(string path)
+        {
+            for (int i = 0; i < _currentItems.Count; i++)
+            {
+                string loc = _currentItems[i].FileLocation;
+                if (!string.IsNullOrEmpty(loc) && string.Equals(loc, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void PopulateFileResults(string cleanQuery, int maxItems)
+        {
+            if (_currentItems.Count >= maxItems || string.IsNullOrEmpty(cleanQuery)) return;
+
+            try
+            {
+                string candidate = cleanQuery.Trim().Trim('"');
+                if (candidate.StartsWith("~\\") || candidate.StartsWith("~/") || candidate == "~")
+                {
+                    string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    candidate = candidate.Length <= 2 ? home : IOPath.Combine(home, candidate.Substring(2));
+                }
+                if (candidate.IndexOf('%') >= 0)
+                {
+                    candidate = Environment.ExpandEnvironmentVariables(candidate);
+                }
+                if (candidate.IndexOf('\\') >= 0 || candidate.IndexOf('/') >= 0 ||
+                    (candidate.Length >= 2 && candidate[1] == ':'))
+                {
+                    bool isFile = File.Exists(candidate);
+                    bool isDir = !isFile && Directory.Exists(candidate);
+                    if ((isFile || isDir) && !ContainsFileLocation(candidate))
+                    {
+                        AddResultItem(BuildFileResultItem(candidate, isDir), maxItems);
+                    }
+                }
+            }
+            catch { }
+
+            if (cleanQuery.Length < 2 || _currentItems.Count >= maxItems) return;
+
+            try
+            {
+                string desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (string.IsNullOrEmpty(desktopDir) || !Directory.Exists(desktopDir)) return;
+
+                string altQuery = ConvertKeyboardLayout(cleanQuery);
+                string[] entries = Directory.GetFileSystemEntries(desktopDir);
+                List<KeyValuePair<int, string>> matchedFiles = new List<KeyValuePair<int, string>>();
+                int scanLimit = Math.Min(entries.Length, 100);
+                for (int i = 0; i < scanLimit; i++)
+                {
+                    string path = entries[i];
+                    string name = IOPath.GetFileName(path);
+                    if (string.IsNullOrEmpty(name) || string.Equals(name, "desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
+                    try
+                    {
+                        FileAttributes attrs = File.GetAttributes(path);
+                        if ((attrs & (FileAttributes.Hidden | FileAttributes.System)) == (FileAttributes.Hidden | FileAttributes.System))
+                        {
+                            continue;
+                        }
+                    }
+                    catch { continue; }
+
+                    if (ContainsFileLocation(path)) continue;
+
+                    int score = 999;
+                    if (name.StartsWith(cleanQuery, StringComparison.OrdinalIgnoreCase)) score = 0;
+                    else if (name.IndexOf(cleanQuery, StringComparison.OrdinalIgnoreCase) >= 0) score = 2;
+                    else if (!string.IsNullOrEmpty(altQuery) && !string.Equals(altQuery, cleanQuery, StringComparison.Ordinal))
+                    {
+                        if (name.StartsWith(altQuery, StringComparison.OrdinalIgnoreCase)) score = 4;
+                        else if (name.IndexOf(altQuery, StringComparison.OrdinalIgnoreCase) >= 0) score = 6;
+                    }
+                    if (score < 100) matchedFiles.Add(new KeyValuePair<int, string>(score, path));
+                }
+
+                matchedFiles.Sort(delegate(KeyValuePair<int, string> a, KeyValuePair<int, string> b)
+                {
+                    int c = a.Key.CompareTo(b.Key);
+                    return c != 0 ? c : string.Compare(IOPath.GetFileName(a.Value), IOPath.GetFileName(b.Value), StringComparison.CurrentCultureIgnoreCase);
+                });
+
+                int added = 0;
+                for (int i = 0; i < matchedFiles.Count && _currentItems.Count < maxItems && added < 4; i++)
+                {
+                    string p = matchedFiles[i].Value;
+                    bool isDir = Directory.Exists(p);
+                    AddResultItem(BuildFileResultItem(p, isDir), maxItems);
+                    added++;
+                }
+            }
+            catch { }
+        }
+
+        private SpotlightResultItem BuildFileResultItem(string fullPath, bool isDir)
+        {
+            string name = IOPath.GetFileName(fullPath);
+            if (string.IsNullOrEmpty(name)) name = fullPath;
+
+            ImageSource ico = null;
+            if (!isDir && ShellController.Instance != null)
+            {
+                try { ico = ShellController.Instance.ExtractHighResIcon(fullPath, 0); } catch { }
+            }
+
+            string capPath = fullPath;
+            return new SpotlightResultItem
+            {
+                Title = name,
+                Subtitle = isDir ? "Папка • Рабочий стол" : "Файл • Ctrl+Space для Quick Look",
+                Badge = isDir ? "Папка" : "Файл",
+                Category = isDir ? "Папка" : "Файл",
+                SfIconName = isDir ? "folder" : "note",
+                Icon = ico,
+                FileLocation = fullPath,
+                PrimaryActionLabel = "Открыть (Enter)",
+                OnExecute = delegate { ShellController.RunProcess(capPath, ""); }
+            };
         }
 
         private static int ScoreAppMatch(AppCatalogEntry item, string query, string altQuery)
