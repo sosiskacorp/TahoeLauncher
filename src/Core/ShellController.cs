@@ -49,6 +49,7 @@ namespace MacOSTahoe
         public CalendarWidgetWindow CalendarPopup;
         public NetworkMenuWindow NetworkMenu;
         public SoundMenuWindow SoundMenu;
+        public NowPlayingPopoverWindow NowPlayingPopover;
         public AboutSystemWindow AboutWindow;
         public Window ScreenDimOverlay;
         public StageManagerWindow StageManager;
@@ -1997,6 +1998,11 @@ namespace MacOSTahoe
             ApplyModuleVisibility();
             try
             {
+                NowPlayingManager.Instance.Start();
+            }
+            catch { }
+            try
+            {
                 DesktopOrganizer.StartDesktopWatchers(OnDesktopFilesystemChanged);
             }
             catch { }
@@ -2458,6 +2464,7 @@ namespace MacOSTahoe
             if (CalendarPopup != null && CalendarPopup.IsVisible) CalendarPopup.HideAnimated();
             if (NetworkMenu != null && NetworkMenu.IsVisible) NetworkMenu.HideAnimated();
             if (SoundMenu != null && SoundMenu.IsVisible) SoundMenu.HideAnimated();
+            if (NowPlayingPopover != null && NowPlayingPopover.IsVisible) NowPlayingPopover.HideAnimated();
             if (Spotlight != null && Spotlight.IsVisible) Spotlight.HideAnimated();
             if (Launchpad != null && Launchpad.IsVisible) Launchpad.HideWithAnimation();
             if (WindowSwitcher != null && WindowSwitcher.IsVisible) WindowSwitcher.HideAnimated();
@@ -3827,6 +3834,7 @@ namespace MacOSTahoe
                         if (QuickLook != null && QuickLook.IsVisible) QuickLook.HideAnimated();
                         if (ClipboardHistory != null && ClipboardHistory.IsVisible) ClipboardHistory.HideAnimated();
                         if (DockFolderPopup != null && DockFolderPopup.IsVisible) DockFolderPopup.HideAnimated();
+                        if (NowPlayingPopover != null && NowPlayingPopover.IsVisible) NowPlayingPopover.HideAnimated();
                         if (StageManager != null && StageManager.IsVisible) StageManager.Hide();
                         if (SplitViewDivider != null && SplitViewDivider.IsVisible) SplitViewDivider.Hide();
                     }
@@ -4351,6 +4359,20 @@ namespace MacOSTahoe
             }
         }
 
+        public void ToggleNowPlayingPopover(double anchorCenterX = -1.0)
+        {
+            if (NowPlayingPopover == null) NowPlayingPopover = new NowPlayingPopoverWindow();
+            if (NowPlayingPopover.IsVisible)
+            {
+                NowPlayingPopover.HideAnimated();
+            }
+            else
+            {
+                CloseAllPopups();
+                NowPlayingPopover.ShowAnimated(anchorCenterX);
+            }
+        }
+
         public void ToggleCalendarPopup()
         {
             if (CalendarPopup == null) CalendarPopup = new CalendarWidgetWindow();
@@ -4435,6 +4457,15 @@ namespace MacOSTahoe
                 {
                     SoundMenu.ApplyThemeVisuals();
                     if (SoundMenu.IsVisible) SoundMenu.RefreshState();
+                }
+            }
+            catch { }
+            try
+            {
+                if (NowPlayingPopover != null)
+                {
+                    NowPlayingPopover.ApplyThemeVisuals();
+                    if (NowPlayingPopover.IsVisible) NowPlayingPopover.RefreshState();
                 }
             }
             catch { }
@@ -4928,6 +4959,7 @@ namespace MacOSTahoe
                 if (CalendarPopup != null && CalendarPopup.IsVisible) CalendarPopup.HideAnimated();
                 if (NetworkMenu != null && NetworkMenu.IsVisible) NetworkMenu.HideAnimated();
                 if (SoundMenu != null && SoundMenu.IsVisible) SoundMenu.HideAnimated();
+                if (NowPlayingPopover != null && NowPlayingPopover.IsVisible) NowPlayingPopover.HideAnimated();
                 if (WindowSwitcher != null && WindowSwitcher.IsVisible) WindowSwitcher.HideAnimated();
                 if (BackgroundTasks != null && BackgroundTasks.IsVisible) BackgroundTasks.HideAnimated();
                 if (DockFolderPopup != null && DockFolderPopup.IsVisible) DockFolderPopup.HideAnimated();

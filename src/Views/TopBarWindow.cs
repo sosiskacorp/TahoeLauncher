@@ -44,8 +44,13 @@ namespace MacOSTahoe
         private TextBlock _spaceText;
         private string _lastSpaceLabel = "";
         private Border _nowPlayingBtn;
+        private Border _nowPlayingThumbBorder;
+        private Image _nowPlayingThumbImage;
+        private MiniEqualizerBars _nowPlayingEqBars;
         private Border _nowPlayingIconHost;
         private TextBlock _nowPlayingTitle;
+        private Color _lastNowPlayingAccent = Colors.Transparent;
+        private bool _lastNowPlayingCustomAccent = false;
         private TextBlock _langText;
         private TextBlock _cpuMemText;
         private Border _focusIndicator;
@@ -1033,6 +1038,7 @@ namespace MacOSTahoe
             _edgeRevealed = false;
             try
             {
+                if (_nowPlayingEqBars != null) _nowPlayingEqBars.ForceStop();
                 CloseActiveMenuPopup();
                 if (IsVisible || Visibility == Visibility.Visible)
                 {
@@ -1072,6 +1078,7 @@ namespace MacOSTahoe
                     }
                 }
                 EnforceWorkArea();
+                UpdateNowPlayingPill();
             }
             catch { }
         }
@@ -1100,10 +1107,12 @@ namespace MacOSTahoe
                     }
                     _edgeRevealed = true;
                     if (!IsVisible) Show();
+                    UpdateNowPlayingPill();
                 }
                 else
                 {
                     _edgeRevealed = false;
+                    if (_nowPlayingEqBars != null) _nowPlayingEqBars.ForceStop();
                     CloseActiveMenuPopup();
                     if (IsVisible || Visibility == Visibility.Visible) Hide();
                 }
@@ -1155,6 +1164,7 @@ namespace MacOSTahoe
                 NetworkHelper.StatusUpdated -= OnNetworkStatusChanged;
                 NetworkHelper.WifiStateChanged -= OnNetworkStatusChanged;
                 NowPlayingManager.Instance.MediaUpdated -= OnMediaUpdated;
+                if (_nowPlayingEqBars != null) _nowPlayingEqBars.ForceStop();
                 if (_pollTimer != null) _pollTimer.Stop();
                 if (_hotCornerTimer != null) _hotCornerTimer.Stop();
                 if (_hwndSource != null)
@@ -1227,8 +1237,35 @@ namespace MacOSTahoe
             rightStack.Orientation = Orientation.Horizontal;
             rightStack.VerticalAlignment = VerticalAlignment.Center;
 
-            // Compact Now Playing pill (event-driven, zero polling overhead)
+            // Compact Now Playing pill (event-driven WinRT SMTC, opens Liquid Glass mini-player popover)
             StackPanel npInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            _nowPlayingThumbBorder = new Border
+            {
+                Width = 15,
+                Height = 15,
+                CornerRadius = new CornerRadius(3.5),
+                Margin = new Thickness(0, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            RectangleGeometry thumbClip = new RectangleGeometry(new Rect(0.0, 0.0, 15.0, 15.0), 3.5, 3.5);
+            if (thumbClip.CanFreeze) thumbClip.Freeze();
+            _nowPlayingThumbBorder.Clip = thumbClip;
+            _nowPlayingThumbImage = new Image
+            {
+                Stretch = Stretch.UniformToFill,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _nowPlayingThumbBorder.Child = _nowPlayingThumbImage;
+            npInner.Children.Add(_nowPlayingThumbBorder);
+
+            _nowPlayingEqBars = new MiniEqualizerBars(10.5, 2.0, 1.4, LiquidGlassTheme.AccentBlueBrush);
+            _nowPlayingEqBars.Margin = new Thickness(0, 0, 5, 0);
+            _nowPlayingEqBars.Visibility = Visibility.Collapsed;
+            npInner.Children.Add(_nowPlayingEqBars);
+
             _nowPlayingIconHost = new Border
             {
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1242,7 +1279,7 @@ namespace MacOSTahoe
                 FontSize = 11.5,
                 FontWeight = FontWeights.Medium,
                 Foreground = _barTextSoftBrush,
-                MaxWidth = 150.0,
+                MaxWidth = 165.0,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -1251,7 +1288,7 @@ namespace MacOSTahoe
             _nowPlayingBtn = new Border
             {
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(7, 2, 8, 2),
+                Padding = new Thickness(6, 2, 8, 2),
                 Margin = new Thickness(1, 2, 4, 2),
                 Background = _statusPillBrush,
                 BorderBrush = _statusPillBorderBrush,
@@ -1265,7 +1302,16 @@ namespace MacOSTahoe
             _nowPlayingBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
-                if (ShellController.Instance != null) ShellController.Instance.ToggleControlCenter();
+                double anchorCenterX = -1.0;
+                try
+                {
+                    Point ptPx = _nowPlayingBtn.PointToScreen(new Point(_nowPlayingBtn.ActualWidth / 2.0, 0.0));
+                    double dpi = NativeMethods.GetDpiScale(this);
+                    if (dpi <= 0.0) dpi = 1.0;
+                    anchorCenterX = ptPx.X / dpi;
+                }
+                catch { }
+                if (ShellController.Instance != null) ShellController.Instance.ToggleNowPlayingPopover(anchorCenterX);
             };
             _nowPlayingBtn.MouseDown += delegate(object s, MouseButtonEventArgs e)
             {
@@ -2335,15 +2381,51 @@ namespace MacOSTahoe
                 if (info != null && info.HasActiveMedia && !string.IsNullOrEmpty(info.Title))
                 {
                     _nowPlayingTitle.Text = info.Title;
-                    _nowPlayingIconHost.Child = LiquidGlassTheme.CreateSfIcon(
-                        "music", 12.0,
-                        info.IsPlaying ? LiquidGlassTheme.AccentBlueBrush : _dimmedWhiteBrush);
-                    _nowPlayingBtn.ToolTip = string.Format("{0} — {1} ({2})\nЛКМ: Пункт управления • ПКМ/СКМ: Пуск/Пауза",
-                        info.Title, info.Artist, info.IsPlaying ? "Играет" : "Пауза");
+
+                    if (info.CoverImage != null)
+                    {
+                        _nowPlayingThumbImage.Source = info.CoverImage;
+                        _nowPlayingThumbBorder.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        _nowPlayingThumbImage.Source = null;
+                        _nowPlayingThumbBorder.Visibility = Visibility.Collapsed;
+                    }
+
+                    if (_lastNowPlayingAccent != info.AccentColor || _lastNowPlayingCustomAccent != info.HasCustomAccent)
+                    {
+                        _lastNowPlayingAccent = info.AccentColor;
+                        _lastNowPlayingCustomAccent = info.HasCustomAccent;
+                        _nowPlayingEqBars.SetAccentBrush(MediaUiBrushes.CreateDynamicAccentGradient(info.AccentColor, info.HasCustomAccent));
+                    }
+
+                    bool activeVis = IsVisible && !_suspendedForFullscreen;
+                    if (info.IsPlaying)
+                    {
+                        _nowPlayingEqBars.Visibility = Visibility.Visible;
+                        _nowPlayingEqBars.SetPlaying(activeVis);
+                        _nowPlayingIconHost.Visibility = Visibility.Collapsed;
+                    }
+                    else
+                    {
+                        _nowPlayingEqBars.ForceStop();
+                        _nowPlayingEqBars.Visibility = Visibility.Collapsed;
+                        _nowPlayingIconHost.Child = LiquidGlassTheme.CreateSfIcon("music", 12.0, _dimmedWhiteBrush);
+                        _nowPlayingIconHost.Visibility = Visibility.Visible;
+                    }
+
+                    string stateLabel = info.IsLiveStream ? "Прямой эфир" : (info.IsPlaying ? "Играет" : "Пауза");
+                    _nowPlayingBtn.ToolTip = string.Format("{0} — {1} ({2}, {3})\nЛКМ: Мини-плеер • ПКМ/СКМ: Пуск/Пауза",
+                        info.Title, info.Artist, info.SourceApp, stateLabel);
                     _nowPlayingBtn.Visibility = Visibility.Visible;
                 }
                 else
                 {
+                    _nowPlayingEqBars.ForceStop();
+                    _nowPlayingEqBars.Visibility = Visibility.Collapsed;
+                    _nowPlayingThumbImage.Source = null;
+                    _nowPlayingThumbBorder.Visibility = Visibility.Collapsed;
                     _nowPlayingBtn.Visibility = Visibility.Collapsed;
                 }
             }

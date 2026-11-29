@@ -16,8 +16,6 @@ namespace MacOSTahoe
         private static readonly Brush _pillInactiveLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
         private static readonly Brush _pillHoverDark = FreezeBrush(Color.FromArgb(72, 255, 255, 255));
         private static readonly Brush _pillHoverLight = FreezeBrush(Color.FromArgb(42, 18, 24, 38));
-        private static readonly Brush _progressTrackDark = FreezeBrush(Color.FromArgb(46, 255, 255, 255));
-        private static readonly Brush _progressTrackLight = FreezeBrush(Color.FromArgb(34, 18, 24, 38));
         private static readonly Brush _coverBgDark = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
         private static readonly Brush _coverBgLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
         private static readonly Brush _pillSliderTrackDark = FreezeBrush(Color.FromArgb(52, 255, 255, 255));
@@ -50,14 +48,15 @@ namespace MacOSTahoe
         private TextBlock _mediaArtist;
         private Border _mediaSourceIconHost;
         private TextBlock _mediaSourceBadge;
+        private SessionSwitcherBadge _sessionSwitcher;
         private Border _prevBtn;
         private Border _playBtn;
         private Border _nextBtn;
         private bool _lastPlayingState = false;
-        private Border _timelineTrack;
-        private Border _timelineFill;
-        private TextBlock _timeElapsed;
-        private TextBlock _timeTotal;
+        private InteractiveMediaScrubber _scrubber;
+        private Color _lastAccentColor = Colors.Transparent;
+        private bool _lastCustomAccent = false;
+        private Brush _cachedAccentBrush = null;
 
         private Border _soundSettingsBtn;
         private Border _soundSettingsIconHost;
@@ -111,7 +110,7 @@ namespace MacOSTahoe
 
             Deactivated += delegate
             {
-                if (!_isClosing && IsVisible) HideAnimated();
+                if (!_isClosing && IsVisible && (_scrubber == null || !_scrubber.IsDragging)) HideAnimated();
             };
 
             IsVisibleChanged += delegate(object s, DependencyPropertyChangedEventArgs e)
@@ -281,7 +280,15 @@ namespace MacOSTahoe
                 Background = _coverBgDark,
                 BorderBrush = LiquidGlassTheme.DividerBrush,
                 BorderThickness = new Thickness(1),
-                HorizontalAlignment = HorizontalAlignment.Left
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Cursor = Cursors.Hand,
+                ToolTip = "Открыть окно плеера"
+            };
+            _coverBorder.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                NowPlayingManager.Instance.ActivateSourceApp();
+                HideAnimated();
             };
             Grid coverGrid = new Grid();
             coverGrid.SizeChanged += delegate
@@ -314,6 +321,10 @@ namespace MacOSTahoe
             trackRow.Children.Add(_coverBorder);
 
             StackPanel trackCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+            Grid sourceBar = new Grid();
+            sourceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            sourceBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             StackPanel sourceRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _mediaSourceIconHost = new Border
             {
@@ -327,10 +338,40 @@ namespace MacOSTahoe
                 FontSize = 10,
                 FontWeight = FontWeights.Bold,
                 Foreground = LiquidGlassTheme.AccentBlueBrush,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
             sourceRow.Children.Add(_mediaSourceIconHost);
             sourceRow.Children.Add(_mediaSourceBadge);
+
+            Border sourceBtn = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(2, 1, 4, 1),
+                Margin = new Thickness(-2, 0, 0, 0),
+                Background = Brushes.Transparent,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Cursor = Cursors.Hand,
+                ToolTip = "Открыть окно плеера",
+                Child = sourceRow
+            };
+            sourceBtn.MouseEnter += delegate { sourceBtn.Background = LiquidGlassTheme.CreateHoverPillBrush(); };
+            sourceBtn.MouseLeave += delegate { sourceBtn.Background = Brushes.Transparent; };
+            sourceBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                NowPlayingManager.Instance.ActivateSourceApp();
+                HideAnimated();
+            };
+            Grid.SetColumn(sourceBtn, 0);
+            sourceBar.Children.Add(sourceBtn);
+
+            _sessionSwitcher = new SessionSwitcherBadge
+            {
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            Grid.SetColumn(_sessionSwitcher, 1);
+            sourceBar.Children.Add(_sessionSwitcher);
 
             _mediaTitle = new TextBlock
             {
@@ -349,64 +390,19 @@ namespace MacOSTahoe
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 1, 0, 0)
             };
-            trackCol.Children.Add(sourceRow);
+            trackCol.Children.Add(sourceBar);
             trackCol.Children.Add(_mediaTitle);
             trackCol.Children.Add(_mediaArtist);
             Grid.SetColumn(trackCol, 1);
             trackRow.Children.Add(trackCol);
             mediaRoot.Children.Add(trackRow);
 
-            // Clean timeline pill
-            Grid timelineGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            timelineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            timelineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            timelineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            _timeElapsed = new TextBlock
+            // Interactive timeline scrubber with clickable -MM:SS toggle
+            _scrubber = new InteractiveMediaScrubber
             {
-                Text = "00:00",
-                FontSize = 9.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = LiquidGlassTheme.MutedTextBrush,
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(0, 0, 0, 8)
             };
-            Grid.SetColumn(_timeElapsed, 0);
-            timelineGrid.Children.Add(_timeElapsed);
-
-            _timelineTrack = new Border
-            {
-                Height = 5.0,
-                CornerRadius = new CornerRadius(2.5),
-                Background = _progressTrackDark,
-                Margin = new Thickness(8, 0, 8, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                ClipToBounds = true
-            };
-            _timelineFill = new Border
-            {
-                Height = 5.0,
-                Width = 0.0,
-                CornerRadius = new CornerRadius(2.5),
-                Background = LiquidGlassTheme.CreateAccentGradientBrush(),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _timelineTrack.Child = _timelineFill;
-            _timelineTrack.SizeChanged += delegate { UpdateTimelineFill(); };
-            Grid.SetColumn(_timelineTrack, 1);
-            timelineGrid.Children.Add(_timelineTrack);
-
-            _timeTotal = new TextBlock
-            {
-                Text = "03:00",
-                FontSize = 9.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = LiquidGlassTheme.MutedTextBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(_timeTotal, 2);
-            timelineGrid.Children.Add(_timeTotal);
-            mediaRoot.Children.Add(timelineGrid);
+            mediaRoot.Children.Add(_scrubber);
 
             // Playback Controls
             StackPanel controls = new StackPanel
@@ -550,9 +546,8 @@ namespace MacOSTahoe
             _coverBorder.BorderBrush = LiquidGlassTheme.DividerBrush;
             _mediaTitle.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _mediaArtist.Foreground = LiquidGlassTheme.SecondaryTextBrush;
-            _timeElapsed.Foreground = LiquidGlassTheme.MutedTextBrush;
-            _timeTotal.Foreground = LiquidGlassTheme.MutedTextBrush;
-            _timelineTrack.Background = dark ? _progressTrackDark : _progressTrackLight;
+            if (_scrubber != null) _scrubber.ApplyThemeVisuals();
+            if (_sessionSwitcher != null) _sessionSwitcher.ApplyThemeVisuals();
 
             _prevBtn.Background = dark ? _pillInactiveDark : _pillInactiveLight;
             _prevBtn.Child = LiquidGlassTheme.CreateSfIcon("prev", 13.0, LiquidGlassTheme.PrimaryTextBrush);
@@ -563,6 +558,8 @@ namespace MacOSTahoe
             _soundSettingsBtn.BorderBrush = LiquidGlassTheme.DividerBrush;
             _soundSettingsText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _soundSettingsIconHost.Child = LiquidGlassTheme.CreateSfIcon("settings", 13.5, LiquidGlassTheme.SecondaryTextBrush);
+            _lastAccentColor = Colors.Transparent;
+            UpdateNowPlayingUI();
         }
 
         public void RefreshState()
@@ -681,32 +678,31 @@ namespace MacOSTahoe
             return row;
         }
 
-        private void UpdateTimelineFill()
-        {
-            if (_timelineTrack == null || _timelineFill == null) return;
-            double trackW = _timelineTrack.ActualWidth;
-            if (trackW <= 0.0) return;
-
-            NowPlayingInfo info = NowPlayingManager.Instance.CurrentInfo;
-            int cur = info != null ? Math.Max(0, info.PositionSeconds) : 0;
-            int total = info != null ? Math.Max(1, info.DurationSeconds) : 180;
-            double ratio = Math.Max(0.0, Math.Min(1.0, (double)cur / (double)total));
-            _timelineFill.Width = ratio <= 0.002 ? 0.0 : Math.Max(5.0, trackW * ratio);
-        }
-
         private void UpdateNowPlayingUI()
         {
             NowPlayingInfo info = NowPlayingManager.Instance.CurrentInfo;
             if (info == null) return;
 
+            if (_cachedAccentBrush == null || _lastAccentColor != info.AccentColor || _lastCustomAccent != info.HasCustomAccent)
+            {
+                _lastAccentColor = info.AccentColor;
+                _lastCustomAccent = info.HasCustomAccent;
+                _cachedAccentBrush = MediaUiBrushes.CreateDynamicAccentGradient(info.AccentColor, info.HasCustomAccent);
+                _playBtn.Background = _cachedAccentBrush;
+                _mediaSourceIconHost.Child = LiquidGlassTheme.CreateSfIcon("music", 11.0, _cachedAccentBrush);
+                _mediaSourceBadge.Foreground = _cachedAccentBrush;
+            }
+
             _mediaSourceBadge.Text = info.SourceApp;
+            if (_sessionSwitcher != null) _sessionSwitcher.Update(info);
             _mediaTitle.Text = info.Title;
             _mediaArtist.Text = info.Artist;
 
-            if (_playBtn.Child == null || _lastPlayingState != info.IsPlaying)
+            bool playing = info.HasActiveMedia && info.IsPlaying;
+            if (_playBtn.Child == null || _lastPlayingState != playing)
             {
-                _lastPlayingState = info.IsPlaying;
-                _playBtn.Child = LiquidGlassTheme.CreateSfIcon(info.IsPlaying ? "pause" : "play", 14.5, Brushes.White);
+                _lastPlayingState = playing;
+                _playBtn.Child = LiquidGlassTheme.CreateSfIcon(playing ? "pause" : "play", 14.5, Brushes.White);
             }
 
             if (info.CoverImage != null)
@@ -722,17 +718,7 @@ namespace MacOSTahoe
                 _coverFallback.Visibility = Visibility.Visible;
             }
 
-            int cur = Math.Max(0, info.PositionSeconds);
-            int total = Math.Max(1, info.DurationSeconds);
-            _timeElapsed.Text = FormatTime(cur);
-            _timeTotal.Text = FormatTime(total);
-            UpdateTimelineFill();
-        }
-
-        private static string FormatTime(int seconds)
-        {
-            if (seconds < 0) seconds = 0;
-            return string.Format("{0:D2}:{1:D2}", seconds / 60, seconds % 60);
+            if (_scrubber != null) _scrubber.Update(info);
         }
 
         public void ShowAnimated()
