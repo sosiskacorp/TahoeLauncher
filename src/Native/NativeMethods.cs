@@ -471,6 +471,54 @@ namespace MacOSTahoe
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool AddClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct GUITHREADINFO
+        {
+            public int cbSize;
+            public int flags;
+            public IntPtr hwndActive;
+            public IntPtr hwndFocus;
+            public IntPtr hwndCapture;
+            public IntPtr hwndMenuOwner;
+            public IntPtr hwndMoveSize;
+            public IntPtr hwndCaret;
+            public RECT rcCaret;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+        public static string GetFocusedControlClassName(IntPtr foregroundHwnd)
+        {
+            if (foregroundHwnd == IntPtr.Zero) return "";
+            try
+            {
+                uint pid;
+                uint tid = GetWindowThreadProcessId(foregroundHwnd, out pid);
+                if (tid == 0) return "";
+                GUITHREADINFO gti = new GUITHREADINFO();
+                gti.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+                if (!GetGUIThreadInfo(tid, ref gti)) return "";
+                if (gti.hwndFocus == IntPtr.Zero) return "";
+                StringBuilder sb = new StringBuilder(128);
+                int len = GetClassName(gti.hwndFocus, sb, sb.Capacity);
+                return len > 0 ? sb.ToString() : "";
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
         public delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
@@ -1170,6 +1218,23 @@ namespace MacOSTahoe
             }
         }
 
+        public static void SetDesktopIconsVisible(bool visible)
+        {
+            try
+            {
+                IntPtr defView = GetShellDefView();
+                if (defView == IntPtr.Zero) return;
+                IntPtr listView = FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
+                if (listView == IntPtr.Zero) return;
+                bool currentlyVisible = IsWindowVisible(listView);
+                if (currentlyVisible != visible)
+                {
+                    ShowWindow(listView, visible ? SW_SHOW : SW_HIDE);
+                }
+            }
+            catch { }
+        }
+
         public static void HideNativeTaskbars()
         {
             HideNativeTaskbars(false);
@@ -1682,6 +1747,7 @@ namespace MacOSTahoe
         public static void RestoreAllNativeShell()
         {
             RestorePersistedSpaceWindows();
+            SetDesktopIconsVisible(true);
             RestoreNativeTaskbars();
             RestoreWorkArea();
         }

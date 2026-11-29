@@ -40,6 +40,7 @@ namespace MacOSTahoe
         public bool IsTrash { get; set; }
         public bool IsAppsLauncher { get; set; }
         public bool IsDesktopFolder { get; set; }
+        public bool IsDownloadsFolder { get; set; }
         public bool IsExplorer { get; set; }
         public bool IsWindowSwitcher { get; set; }
     }
@@ -83,6 +84,16 @@ namespace MacOSTahoe
         public List<string> HiddenApps { get; set; }
         public List<CustomAppConfig> CustomApps { get; set; }
         public List<DockItemConfig> PinnedDockItems { get; set; }
+        public bool EnableDesktopStacks { get; set; }
+        public string DesktopStackGroupBy { get; set; }
+        public string DesktopSortMode { get; set; }
+        public bool DesktopSortRightToLeft { get; set; }
+        public bool DesktopAutoSort { get; set; }
+        public bool EnableQuickLookSpace { get; set; }
+        public bool EnableClipboardHistory { get; set; }
+        public bool NightShiftEnabled { get; set; }
+        public double NightShiftWarmth { get; set; }
+        public bool FocusModeEnabled { get; set; }
 
         public LauncherConfig()
         {
@@ -115,6 +126,16 @@ namespace MacOSTahoe
             HiddenApps = new List<string>();
             CustomApps = new List<CustomAppConfig>();
             PinnedDockItems = new List<DockItemConfig>();
+            EnableDesktopStacks = false;
+            DesktopStackGroupBy = "Kind";
+            DesktopSortMode = "Kind";
+            DesktopSortRightToLeft = true;
+            DesktopAutoSort = false;
+            EnableQuickLookSpace = true;
+            EnableClipboardHistory = true;
+            NightShiftEnabled = false;
+            NightShiftWarmth = 0.45;
+            FocusModeEnabled = false;
         }
     }
 
@@ -131,6 +152,7 @@ namespace MacOSTahoe
         public bool IsTrash;
         public bool IsAppsLauncher;
         public bool IsDesktopFolder;
+        public bool IsDownloadsFolder;
         public bool IsExplorer;
         public bool IsWindowSwitcher;
         public bool IsDynamic;

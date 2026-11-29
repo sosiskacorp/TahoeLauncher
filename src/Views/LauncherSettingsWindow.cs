@@ -518,6 +518,135 @@ namespace MacOSTahoe
                 if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
             }));
 
+            sp.Children.Add(CreateSectionHeader("Рабочий стол и стопки (macOS Finder)", "desktop", _badgeGreenBrush));
+            sp.Children.Add(CreateToggleRow("Сортировать рабочий стол справа налево (как в macOS)", "Размещает значки колонками от правого края экрана влево", cfg.DesktopSortRightToLeft, delegate(bool v)
+            {
+                cfg.DesktopSortRightToLeft = v;
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SaveConfig();
+                    if (!cfg.EnableDesktopStacks)
+                    {
+                        ShellController.Instance.SortDesktop(cfg.DesktopSortMode);
+                    }
+                }
+            }));
+            sp.Children.Add(CreateToggleRow("Автосортировка рабочего стола", "Автоматически сортирует значки при изменении файлов на Рабочем столе", cfg.DesktopAutoSort, delegate(bool v)
+            {
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SetDesktopAutoSort(v);
+                }
+                else
+                {
+                    cfg.DesktopAutoSort = v;
+                }
+            }));
+            sp.Children.Add(CreateToggleRow("Стопки рабочего стола (Stacks)", "Группирует значки рабочего стола в интерактивные стопки по типу или дате", cfg.EnableDesktopStacks, delegate(bool v)
+            {
+                if (ShellController.Instance != null && ShellController.Instance.Config != null)
+                {
+                    if (ShellController.Instance.Config.EnableDesktopStacks != v)
+                    {
+                        ShellController.Instance.ToggleDesktopStacks();
+                    }
+                }
+                else
+                {
+                    cfg.EnableDesktopStacks = v;
+                }
+            }));
+
+            Border desktopActionsRow = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 3, 0, 3)
+            };
+            StackPanel desktopActionsStack = new StackPanel();
+            desktopActionsStack.Children.Add(new TextBlock
+            {
+                Text = "Быстрая сортировка и выравнивание рабочего стола",
+                FontSize = 12.0,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                Margin = new Thickness(0, 0, 0, 7)
+            });
+            WrapPanel desktopSortButtons = new WrapPanel();
+            string[] sortBtnLabels = new string[] { "По типу", "По имени", "По дате", "По размеру" };
+            string[] sortBtnModes = new string[] { "Kind", "Name", "DateModified", "Size" };
+            string[] sortBtnIcons = new string[] { "desktop", "desktop", "clock", "desktop" };
+            for (int i = 0; i < sortBtnLabels.Length; i++)
+            {
+                string capMode = sortBtnModes[i];
+                Border sBtn = CreateSmallButton(sortBtnIcons[i], sortBtnLabels[i], delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.SortDesktop(capMode);
+                }, false);
+                sBtn.Margin = new Thickness(0, 0, 6, 4);
+                desktopSortButtons.Children.Add(sBtn);
+            }
+            Border cleanUpBtn = CreateSmallButton("refresh", "Выровнять сетку", delegate
+            {
+                if (ShellController.Instance != null) ShellController.Instance.CleanUpDesktop();
+            }, false);
+            cleanUpBtn.Margin = new Thickness(0, 0, 0, 4);
+            desktopSortButtons.Children.Add(cleanUpBtn);
+            desktopActionsStack.Children.Add(desktopSortButtons);
+            desktopActionsRow.Child = desktopActionsStack;
+            sp.Children.Add(desktopActionsRow);
+
+            sp.Children.Add(CreateSectionHeader("Дополнительные функции macOS Tahoe", "star", _badgePurpleBrush));
+            sp.Children.Add(CreateToggleRow("Быстрый просмотр по Пробелу (Quick Look)", "Предпросмотр выделенного файла на Рабочем столе или в Проводнике по клавише Space", cfg.EnableQuickLookSpace, delegate(bool v)
+            {
+                cfg.EnableQuickLookSpace = v;
+                if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateToggleRow("История буфера обмена (Ctrl+Alt+V)", "Сохраняет скопированные тексты, изображения и списки файлов", cfg.EnableClipboardHistory, delegate(bool v)
+            {
+                cfg.EnableClipboardHistory = v;
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SaveConfig();
+                    if (ShellController.Instance.ClipboardHistory != null)
+                    {
+                        if (v) ShellController.Instance.ClipboardHistory.StartListening();
+                        else ShellController.Instance.ClipboardHistory.StopListening();
+                    }
+                }
+            }));
+            sp.Children.Add(CreateToggleRow("Ночной свет (Night Shift)", "Мягкий тёплый оттенок экрана для работы в тёмное время суток", cfg.NightShiftEnabled, delegate(bool v)
+            {
+                if (ShellController.Instance != null && ShellController.Instance.Config != null)
+                {
+                    if (ShellController.Instance.Config.NightShiftEnabled != v)
+                    {
+                        ShellController.Instance.ToggleNightShift();
+                    }
+                }
+                else
+                {
+                    cfg.NightShiftEnabled = v;
+                }
+            }));
+            sp.Children.Add(CreateToggleRow("Фокус (Не беспокоить)", "Отображает активный статус «Не беспокоить» в строке меню", cfg.FocusModeEnabled, delegate(bool v)
+            {
+                if (ShellController.Instance != null && ShellController.Instance.Config != null)
+                {
+                    if (ShellController.Instance.Config.FocusModeEnabled != v)
+                    {
+                        ShellController.Instance.ToggleFocusMode();
+                    }
+                }
+                else
+                {
+                    cfg.FocusModeEnabled = v;
+                }
+            }));
+
             sp.Children.Add(CreateSectionHeader("Горячие углы экрана (Hot Corners)", "spaces", _badgeOrangeBrush));
             sp.Children.Add(CreateToggleRow("Включить горячие углы", "Запускает выбранное действие при подведении курсора к углу экрана", cfg.EnableHotCorners, delegate(bool v)
             {
@@ -870,7 +999,7 @@ namespace MacOSTahoe
                 g.Children.Add(info);
 
                 StackPanel btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                if (!item.IsExplorer && !item.IsAppsLauncher && !item.IsTrash && !item.IsDesktopFolder)
+                if (!item.IsExplorer && !item.IsAppsLauncher && !item.IsTrash && !item.IsDesktopFolder && !item.IsDownloadsFolder)
                 {
                     string capId = item.Id;
                     btns.Children.Add(CreateSmallButton("chevron-up", null, delegate
@@ -1121,6 +1250,10 @@ namespace MacOSTahoe
             sp.Children.Add(CreateShortcutRow("Alt + Tab  /  Alt + ~", "Переключение приложений (Cmd+Tab) и окон текущего приложения"));
             sp.Children.Add(CreateShortcutRow("Win + Shift + A", "Открыть окно «Настройки лаунчера»"));
             sp.Children.Add(CreateShortcutRow("Win + B  /  Win + Alt + D", "Фоновые задачи и трей / Автоскрытие Dock"));
+            sp.Children.Add(CreateShortcutRow("Space (Пробел)", "Быстрый просмотр (Quick Look) выделенного файла на Рабочем столе или в Проводнике"));
+            sp.Children.Add(CreateShortcutRow("Ctrl + Alt + V", "Открыть историю буфера обмена (текст, изображения, файлы)"));
+            sp.Children.Add(CreateShortcutRow("Ctrl + Alt + S", "Включить или выключить стопки рабочего стола (Stacks)"));
+            sp.Children.Add(CreateShortcutRow("Ctrl + Alt + O", "Сортировать значки рабочего стола по выбранному режиму"));
             sp.Children.Add(CreateShortcutRow("ПКМ по иконке в Dock / Лаунчере", "Закрепить, открепить, запуск от Администратора, папка файла"));
 
             sp.Children.Add(CreateSectionHeader("Управление процессом и конфигурацией", "settings", _badgeGrayBrush));

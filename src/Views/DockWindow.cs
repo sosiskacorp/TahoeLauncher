@@ -1004,11 +1004,18 @@ namespace MacOSTahoe
                     if (p.X >= -18.0 && p.X <= w + 18.0 && p.Y >= -36.0 && p.Y <= h + 24.0)
                     {
                         bool wasAlreadyActive = item.IsRunning || item.IsAppsLauncher || item.IsWindowSwitcher ||
-                                                item.IsTrash || item.IsDesktopFolder;
+                                                item.IsTrash || item.IsDesktopFolder || item.IsDownloadsFolder;
                         anim.LaunchFullBounce = !wasAlreadyActive;
                         if (ShellController.Instance != null)
                         {
-                            ShellController.Instance.LaunchOrFocusDockItem(item);
+                            if (item.IsDesktopFolder || item.IsDownloadsFolder)
+                            {
+                                ShellController.Instance.ShowDockFolderPopup(item, container);
+                            }
+                            else
+                            {
+                                ShellController.Instance.LaunchOrFocusDockItem(item);
+                            }
                         }
                         anim.LastSeenBounceStart = item.BounceStartTime;
                         anim.PressVelocity += 1.4;
@@ -1047,7 +1054,8 @@ namespace MacOSTahoe
         private List<OpenWindowEntry> GetWindowsForDockItem(DockAppItem item)
         {
             List<OpenWindowEntry> matched = new List<OpenWindowEntry>();
-            if (item == null || item.IsSeparator || item.IsTrash || item.IsAppsLauncher || item.IsWindowSwitcher)
+            if (item == null || item.IsSeparator || item.IsTrash || item.IsAppsLauncher ||
+                item.IsWindowSwitcher || item.IsDesktopFolder || item.IsDownloadsFolder)
             {
                 return matched;
             }
@@ -1270,6 +1278,22 @@ namespace MacOSTahoe
                     if (ShellController.Instance != null) ShellController.Instance.LaunchOrFocusDockItem(item);
                 }));
             }
+            else if (item.IsDesktopFolder || item.IsDownloadsFolder)
+            {
+                stack.Children.Add(CreateDockMenuRow("folder", "Показать содержимое", false, delegate
+                {
+                    popup.IsOpen = false;
+                    if (ShellController.Instance != null)
+                    {
+                        ShellController.Instance.ShowDockFolderPopup(item, item.RootContainer as FrameworkElement);
+                    }
+                }));
+                stack.Children.Add(CreateDockMenuRow("desktop", "Открыть в Проводнике", false, delegate
+                {
+                    popup.IsOpen = false;
+                    ShellController.RunProcess(item.LaunchCommand, item.LaunchArgs);
+                }));
+            }
             else
             {
                 bool targetElevated = false;
@@ -1379,7 +1403,7 @@ namespace MacOSTahoe
                     }
                 }));
             }
-            else if (item.IsPinned && !item.IsExplorer && !item.IsAppsLauncher && !item.IsTrash && !item.IsDesktopFolder)
+            else if (item.IsPinned && !item.IsExplorer && !item.IsAppsLauncher && !item.IsTrash && !item.IsDesktopFolder && !item.IsDownloadsFolder)
             {
                 stack.Children.Add(CreateDockSeparator());
                 stack.Children.Add(CreateDockMenuRow("chevron-left", "Переместить влево", false, delegate
@@ -1447,7 +1471,7 @@ namespace MacOSTahoe
             }
 
             // Running app controls: Скрыть / Показать & Завершить
-            if (!item.IsTrash && !item.IsAppsLauncher && !item.IsWindowSwitcher &&
+            if (!item.IsTrash && !item.IsAppsLauncher && !item.IsWindowSwitcher && !item.IsDesktopFolder && !item.IsDownloadsFolder &&
                 (appWindows.Count > 0 || item.ActiveHwnd != IntPtr.Zero))
             {
                 bool anyVisible = false;

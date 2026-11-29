@@ -57,6 +57,12 @@ namespace MacOSTahoe
         public SplitViewPickerWindow SplitViewPicker;
         public BackgroundTasksWindow BackgroundTasks;
         public OsdHudWindow OsdHud;
+        public DesktopStacksWindow DesktopStacks;
+        public QuickLookWindow QuickLook;
+        public volatile IntPtr QuickLookHwnd = IntPtr.Zero;
+        public ClipboardHistoryWindow ClipboardHistory;
+        public DockFolderPopup DockFolderPopup;
+        public Window NightShiftOverlay;
         public List<StageGroup> CurrentStageGroups = new List<StageGroup>();
         public StageGroup ActiveStageGroup = null;
         public List<List<IntPtr>> MergedStageWindows = new List<List<IntPtr>>();
@@ -89,6 +95,18 @@ namespace MacOSTahoe
         private readonly object _configLock = new object();
         private readonly object _iconLock = new object();
         private int _catalogRefreshing = 0;
+        private bool _autoSortInProgress = false;
+        private DateTime _lastAutoSortUtc = DateTime.MinValue;
+        private DispatcherTimer _nightShiftSaveTimer;
+        private string _lastDockPopupId = "";
+        private static readonly Brush _nightShiftTintBrush = CreateFrozenNightShiftBrush();
+
+        private static Brush CreateFrozenNightShiftBrush()
+        {
+            SolidColorBrush b = new SolidColorBrush(Color.FromRgb(255, 152, 54));
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
 
         public ImageSource DefaultAppIcon
         {
@@ -252,6 +270,57 @@ namespace MacOSTahoe
                             if (loaded.PinnedDockItems == null) loaded.PinnedDockItems = new List<DockItemConfig>();
                             if (loaded.DockIconSize < 36.0 || loaded.DockIconSize > 72.0) loaded.DockIconSize = 50.0;
                             if (loaded.DockZoomRange < 0.0 || loaded.DockZoomRange > 40.0) loaded.DockZoomRange = 26.0;
+                            if (string.IsNullOrEmpty(loaded.DesktopStackGroupBy)) loaded.DesktopStackGroupBy = "Kind";
+                            else loaded.DesktopStackGroupBy = string.Equals(loaded.DesktopStackGroupBy, "Date", StringComparison.OrdinalIgnoreCase) ? "Date" : "Kind";
+                            if (string.IsNullOrEmpty(loaded.DesktopSortMode)) loaded.DesktopSortMode = "Kind";
+                            else loaded.DesktopSortMode = NormalizeDesktopSortMode(loaded.DesktopSortMode);
+
+                            if (json.IndexOf("\"DesktopSortRightToLeft\"", StringComparison.Ordinal) < 0)
+                                loaded.DesktopSortRightToLeft = true;
+                            if (json.IndexOf("\"EnableQuickLookSpace\"", StringComparison.Ordinal) < 0)
+                                loaded.EnableQuickLookSpace = true;
+                            if (json.IndexOf("\"EnableClipboardHistory\"", StringComparison.Ordinal) < 0)
+                                loaded.EnableClipboardHistory = true;
+
+                            if (json.IndexOf("\"NightShiftWarmth\"", StringComparison.Ordinal) < 0 ||
+                                double.IsNaN(loaded.NightShiftWarmth) ||
+                                double.IsInfinity(loaded.NightShiftWarmth))
+                            {
+                                loaded.NightShiftWarmth = 0.45;
+                            }
+                            else
+                            {
+                                if (loaded.NightShiftWarmth < 0.1) loaded.NightShiftWarmth = 0.1;
+                                if (loaded.NightShiftWarmth > 1.0) loaded.NightShiftWarmth = 1.0;
+                            }
+
+                            if (loaded.PinnedDockItems.Count > 0)
+                            {
+                                bool hasDownloads = false;
+                                int desktopIdx = -1;
+                                int trashIdx = -1;
+                                for (int i = 0; i < loaded.PinnedDockItems.Count; i++)
+                                {
+                                    DockItemConfig item = loaded.PinnedDockItems[i];
+                                    if (item == null) continue;
+                                    if (item.IsDownloadsFolder || string.Equals(item.Id, "downloads", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        item.IsDownloadsFolder = true;
+                                        hasDownloads = true;
+                                        break;
+                                    }
+                                    if (item.IsDesktopFolder && desktopIdx < 0) desktopIdx = i;
+                                    if (item.IsTrash && trashIdx < 0) trashIdx = i;
+                                }
+                                if (!hasDownloads)
+                                {
+                                    int insertIdx = loaded.PinnedDockItems.Count;
+                                    if (desktopIdx >= 0) insertIdx = desktopIdx + 1;
+                                    else if (trashIdx >= 0) insertIdx = trashIdx;
+                                    loaded.PinnedDockItems.Insert(insertIdx, CreateDefaultDownloadsDockItem());
+                                }
+                            }
+
                             Config = loaded;
                             return;
                         }
@@ -531,6 +600,8 @@ namespace MacOSTahoe
                 IsDesktopFolder = true
             });
 
+            Config.PinnedDockItems.Add(CreateDefaultDownloadsDockItem());
+
             Config.PinnedDockItems.Add(new DockItemConfig
             {
                 Id = "trash",
@@ -551,6 +622,21 @@ namespace MacOSTahoe
                 Config.FavoriteApps.Add("Терминал");
                 Config.FavoriteApps.Add("Параметры");
             }
+        }
+
+        /// <summary>Creates the default built-in Downloads Dock stack item.</summary>
+        private static DockItemConfig CreateDefaultDownloadsDockItem()
+        {
+            return new DockItemConfig
+            {
+                Id = "downloads",
+                Name = "Загрузки",
+                IconFile = "finder.png",
+                LaunchCommand = "explorer.exe",
+                LaunchArgs = IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+                ProcessNames = new string[0],
+                IsDownloadsFolder = true
+            };
         }
 
         private string ResolveCandidatePath(params string[] candidates)
@@ -610,6 +696,7 @@ namespace MacOSTahoe
                     IsTrash = cfg.IsTrash,
                     IsAppsLauncher = cfg.IsAppsLauncher,
                     IsDesktopFolder = cfg.IsDesktopFolder,
+                    IsDownloadsFolder = cfg.IsDownloadsFolder,
                     IsExplorer = cfg.IsExplorer,
                     IsWindowSwitcher = cfg.IsWindowSwitcher,
                     CurrentSize = Config.DockIconSize,
@@ -715,7 +802,7 @@ namespace MacOSTahoe
             for (int i = Config.PinnedDockItems.Count - 1; i >= 0; i--)
             {
                 DockItemConfig c = Config.PinnedDockItems[i];
-                if (c.IsSeparator || c.IsExplorer || c.IsAppsLauncher || c.IsTrash) continue;
+                if (c.IsSeparator || c.IsExplorer || c.IsAppsLauncher || c.IsTrash || c.IsDesktopFolder || c.IsDownloadsFolder) continue;
                 if (!string.IsNullOrEmpty(c.Id) && string.Equals(c.Id, cmdOrIdOrTitle, StringComparison.OrdinalIgnoreCase))
                 {
                     Config.PinnedDockItems.RemoveAt(i);
@@ -728,9 +815,9 @@ namespace MacOSTahoe
                 for (int i = Config.PinnedDockItems.Count - 1; i >= 0; i--)
                 {
                     DockItemConfig c = Config.PinnedDockItems[i];
-                    if (c.IsSeparator || c.IsExplorer || c.IsAppsLauncher || c.IsTrash) continue;
+                    if (c.IsSeparator || c.IsExplorer || c.IsAppsLauncher || c.IsTrash || c.IsDesktopFolder || c.IsDownloadsFolder) continue;
                     if (string.Equals(c.Name, cmdOrIdOrTitle, StringComparison.OrdinalIgnoreCase) ||
-                        (!string.IsNullOrEmpty(c.LaunchCommand) && !c.IsDesktopFolder &&
+                        (!string.IsNullOrEmpty(c.LaunchCommand) &&
                          string.Equals(c.LaunchCommand, cmdOrIdOrTitle, StringComparison.OrdinalIgnoreCase)))
                     {
                         Config.PinnedDockItems.RemoveAt(i);
@@ -1883,6 +1970,16 @@ namespace MacOSTahoe
             Dock = new DockWindow();
             if (Config.ShowDesktopWidgets) DesktopWidgets = new DesktopWidgetsWindow();
 
+            try
+            {
+                ClipboardHistory = new ClipboardHistoryWindow();
+                if (Config == null || Config.EnableClipboardHistory)
+                {
+                    ClipboardHistory.StartListening();
+                }
+            }
+            catch { }
+
             // Create the Alt+Tab HUD up front (window object + HWND, but not shown): building
             // it lazily inside the first key press added 40-80 ms to that press only, which
             // made the first Alt+Tab feel like it did not register.
@@ -1898,6 +1995,11 @@ namespace MacOSTahoe
             else WindowMoveConstraint.Install(Dispatcher.CurrentDispatcher);
 
             ApplyModuleVisibility();
+            try
+            {
+                DesktopOrganizer.StartDesktopWatchers(OnDesktopFilesystemChanged);
+            }
+            catch { }
 
             if (Config.EnableStageManager)
             {
@@ -1957,6 +2059,7 @@ namespace MacOSTahoe
                         if (TopBar != null) TopBar.UpdateDimensionsForScreen();
                         if (Dock != null) Dock.UpdateDimensionsForScreen();
                         if (DesktopWidgets != null) DesktopWidgets.UpdateDimensionsForScreen();
+                        if (DesktopStacks != null) DesktopStacks.UpdateDimensionsForScreen();
                         if (StageManager != null) StageManager.UpdateDimensionsForScreen();
                         if (OsdHud != null && OsdHud.IsVisible) OsdHud.UpdatePosition();
                         if (ScreenDimOverlay != null)
@@ -1965,6 +2068,13 @@ namespace MacOSTahoe
                             ScreenDimOverlay.Top = 0;
                             ScreenDimOverlay.Width = SystemParameters.PrimaryScreenWidth;
                             ScreenDimOverlay.Height = SystemParameters.PrimaryScreenHeight;
+                        }
+                        if (NightShiftOverlay != null)
+                        {
+                            NightShiftOverlay.Left = 0;
+                            NightShiftOverlay.Top = 0;
+                            NightShiftOverlay.Width = SystemParameters.PrimaryScreenWidth;
+                            NightShiftOverlay.Height = SystemParameters.PrimaryScreenHeight;
                         }
                         SyncFullscreenUi();
                     }
@@ -2191,6 +2301,32 @@ namespace MacOSTahoe
                     DesktopWidgets.Hide();
                 }
             }
+            if (Config != null && Config.EnableDesktopStacks)
+            {
+                NativeMethods.SetDesktopIconsVisible(false);
+                EnsureDesktopStacksWindow();
+                if (DesktopStacks != null)
+                {
+                    if (!DesktopStacks.IsVisible)
+                    {
+                        DesktopStacks.Show();
+                    }
+                    else
+                    {
+                        DesktopStacks.RefreshStacks();
+                    }
+                    NativeMethods.SendWindowToBottom(DesktopStacks);
+                }
+            }
+            else
+            {
+                if (DesktopStacks != null && DesktopStacks.IsVisible)
+                {
+                    DesktopStacks.Hide();
+                }
+                NativeMethods.SetDesktopIconsVisible(true);
+            }
+            ApplyNightShiftOverlay();
             if (Config.HideWindowsTaskbar && !TaskbarTemporarilyShown)
                 NativeMethods.HideNativeTaskbars();
             else
@@ -2270,6 +2406,16 @@ namespace MacOSTahoe
                     _fullscreenPollTimer.Stop();
                     _fullscreenPollTimer = null;
                 }
+                if (_nightShiftSaveTimer != null && _nightShiftSaveTimer.IsEnabled)
+                {
+                    _nightShiftSaveTimer.Stop();
+                    SaveConfig();
+                }
+                DesktopOrganizer.StopDesktopWatchers();
+                if (ClipboardHistory != null)
+                {
+                    ClipboardHistory.StopListening();
+                }
                 StopFullscreenEdgeTimer();
                 NowPlayingManager.Instance.Stop();
                 if (_catalogDebounceTimer != null) _catalogDebounceTimer.Stop();
@@ -2292,6 +2438,12 @@ namespace MacOSTahoe
                     OsdHud.CloseSafely();
                     OsdHud = null;
                 }
+                if (NightShiftOverlay != null)
+                {
+                    NightShiftOverlay.Close();
+                    NightShiftOverlay = null;
+                }
+                NativeMethods.SetDesktopIconsVisible(true);
                 if (TopBar != null) TopBar.UnregisterAndRestoreWorkArea();
                 if (restoreNativeShell) NativeMethods.RestoreAllNativeShell();
                 NativeMethods.ClearKeyboardModifiers();
@@ -2312,6 +2464,10 @@ namespace MacOSTahoe
             if (AppSwitcher != null && AppSwitcher.IsVisible) AppSwitcher.HideAnimated();
             if (SplitViewPicker != null && SplitViewPicker.IsVisible) SplitViewPicker.Hide();
             if (BackgroundTasks != null && BackgroundTasks.IsVisible) BackgroundTasks.HideAnimated();
+            if (QuickLook != null && QuickLook.IsVisible) QuickLook.HideAnimated();
+            if (ClipboardHistory != null && ClipboardHistory.IsVisible) ClipboardHistory.HideAnimated();
+            if (DockFolderPopup != null && DockFolderPopup.IsVisible) DockFolderPopup.HideAnimated();
+            if (DesktopStacks != null) DesktopStacks.CloseExpandedStack();
             if (OsdHud != null && OsdHud.IsVisible) OsdHud.HideImmediately();
         }
 
@@ -3667,6 +3823,10 @@ namespace MacOSTahoe
                     try
                     {
                         if (DesktopWidgets != null && DesktopWidgets.IsVisible) DesktopWidgets.Hide();
+                        if (DesktopStacks != null && DesktopStacks.IsVisible) DesktopStacks.Hide();
+                        if (QuickLook != null && QuickLook.IsVisible) QuickLook.HideAnimated();
+                        if (ClipboardHistory != null && ClipboardHistory.IsVisible) ClipboardHistory.HideAnimated();
+                        if (DockFolderPopup != null && DockFolderPopup.IsVisible) DockFolderPopup.HideAnimated();
                         if (StageManager != null && StageManager.IsVisible) StageManager.Hide();
                         if (SplitViewDivider != null && SplitViewDivider.IsVisible) SplitViewDivider.Hide();
                     }
@@ -3684,6 +3844,7 @@ namespace MacOSTahoe
                     if (Dock != null) Dock.SetFullscreenHidden(true);
                     if (TopBar != null) TopBar.SuspendForFullscreen();
                     if (DesktopWidgets != null && DesktopWidgets.IsVisible) DesktopWidgets.Hide();
+                    if (DesktopStacks != null && DesktopStacks.IsVisible) DesktopStacks.Hide();
                     if (StageManager != null && StageManager.IsVisible) StageManager.Hide();
                     if (SplitViewDivider != null && SplitViewDivider.IsVisible) SplitViewDivider.Hide();
                     NativeMethods.HideNativeTaskbars(true);
@@ -3707,6 +3868,11 @@ namespace MacOSTahoe
                 }
                 catch { }
                 ApplyModuleVisibility();
+                try
+                {
+                    DesktopOrganizer.StartDesktopWatchers(OnDesktopFilesystemChanged);
+                }
+                catch { }
                 try
                 {
                     if (Config != null && Config.EnableStageManager && StageManager != null && !StageManager.IsVisible)
@@ -4340,6 +4506,10 @@ namespace MacOSTahoe
                 }
             }
             catch { }
+            try { if (DesktopStacks != null) DesktopStacks.ApplyThemeVisuals(); } catch { }
+            try { if (QuickLook != null) QuickLook.ApplyThemeVisuals(); } catch { }
+            try { if (ClipboardHistory != null) ClipboardHistory.ApplyThemeVisuals(); } catch { }
+            try { if (DockFolderPopup != null) DockFolderPopup.ApplyThemeVisuals(); } catch { }
         }
 
         public void ToggleDarkMode()
@@ -4524,6 +4694,431 @@ namespace MacOSTahoe
             }
             ScreenDimOverlay.Opacity = dimOpacity;
             if (!ScreenDimOverlay.IsVisible) ScreenDimOverlay.Show();
+        }
+
+        // =====================================================================
+        // DESKTOP STACKS, ORGANIZER, QUICK LOOK, CLIPBOARD, NIGHT SHIFT, FOCUS
+        // =====================================================================
+
+        private static string NormalizeDesktopSortMode(string mode)
+        {
+            if (string.IsNullOrEmpty(mode)) return "Kind";
+            string m = mode.Trim();
+            if (string.Equals(m, "Name", StringComparison.OrdinalIgnoreCase)) return "Name";
+            if (string.Equals(m, "DateModified", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(m, "Date", StringComparison.OrdinalIgnoreCase))
+            {
+                return "DateModified";
+            }
+            if (string.Equals(m, "Size", StringComparison.OrdinalIgnoreCase)) return "Size";
+            return "Kind";
+        }
+
+        private void EnsureDesktopStacksWindow()
+        {
+            if (DesktopStacks != null) return;
+            try
+            {
+                DesktopStacks = new DesktopStacksWindow();
+                DesktopStacks.IsVisibleChanged += delegate
+                {
+                    if (!IsCleanShutdown)
+                    {
+                        try { DesktopOrganizer.StartDesktopWatchers(OnDesktopFilesystemChanged); } catch { }
+                    }
+                };
+            }
+            catch
+            {
+                DesktopStacks = null;
+            }
+        }
+
+        private void OnDesktopFilesystemChanged()
+        {
+            if (IsCleanShutdown) return;
+            if (DesktopStacks != null && DesktopStacks.IsVisible && Config != null && Config.EnableDesktopStacks)
+            {
+                try { DesktopStacks.RefreshStacks(); } catch { }
+            }
+            if (Config != null && Config.DesktopAutoSort && !Config.EnableDesktopStacks && !_fullscreenUiHidden && !_autoSortInProgress)
+            {
+                if ((DateTime.UtcNow - _lastAutoSortUtc).TotalMilliseconds < 1500.0) return;
+                _autoSortInProgress = true;
+                try
+                {
+                    _lastAutoSortUtc = DateTime.UtcNow;
+                    DesktopOrganizer.SortDesktopIcons(Config.DesktopSortMode, Config.DesktopSortRightToLeft, true);
+                }
+                catch { }
+                finally
+                {
+                    _autoSortInProgress = false;
+                }
+            }
+        }
+
+        public void ApplyNightShiftOverlay()
+        {
+            try
+            {
+                Application app = Application.Current;
+                Dispatcher disp = app != null ? app.Dispatcher : null;
+                if (disp != null && !disp.HasShutdownStarted && !disp.CheckAccess())
+                {
+                    disp.BeginInvoke(new Action(delegate { ApplyNightShiftOverlayOnUiThread(); }));
+                    return;
+                }
+                ApplyNightShiftOverlayOnUiThread();
+            }
+            catch { }
+        }
+
+        private void ApplyNightShiftOverlayOnUiThread()
+        {
+            try
+            {
+                if (Config == null || !Config.NightShiftEnabled)
+                {
+                    if (NightShiftOverlay != null && NightShiftOverlay.IsVisible)
+                    {
+                        NightShiftOverlay.Hide();
+                    }
+                    return;
+                }
+
+                double warmth = Config.NightShiftWarmth;
+                if (double.IsNaN(warmth) || double.IsInfinity(warmth)) warmth = 0.45;
+                if (warmth < 0.1) warmth = 0.1;
+                if (warmth > 1.0) warmth = 1.0;
+
+                if (NightShiftOverlay == null)
+                {
+                    NightShiftOverlay = new Window();
+                    NightShiftOverlay.Title = "Tahoe Night Shift";
+                    NightShiftOverlay.WindowStyle = WindowStyle.None;
+                    NightShiftOverlay.AllowsTransparency = true;
+                    NightShiftOverlay.ResizeMode = ResizeMode.NoResize;
+                    NightShiftOverlay.Background = _nightShiftTintBrush;
+                    NightShiftOverlay.Topmost = true;
+                    NightShiftOverlay.ShowInTaskbar = false;
+                    NightShiftOverlay.ShowActivated = false;
+                    NightShiftOverlay.Focusable = false;
+                    NightShiftOverlay.IsHitTestVisible = false;
+                    NightShiftOverlay.Left = 0;
+                    NightShiftOverlay.Top = 0;
+                    NightShiftOverlay.Width = SystemParameters.PrimaryScreenWidth;
+                    NightShiftOverlay.Height = SystemParameters.PrimaryScreenHeight;
+                    NightShiftOverlay.SourceInitialized += delegate(object s, EventArgs e)
+                    {
+                        if (NightShiftOverlay == null) return;
+                        WindowInteropHelper h = new WindowInteropHelper(NightShiftOverlay);
+                        if (h.Handle != IntPtr.Zero)
+                        {
+                            int ex = NativeMethods.GetWindowLong(h.Handle, NativeMethods.GWL_EXSTYLE);
+                            NativeMethods.SetWindowLong(h.Handle, NativeMethods.GWL_EXSTYLE,
+                                ex | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TRANSPARENT);
+                        }
+                    };
+                }
+
+                NightShiftOverlay.Opacity = 0.06 + warmth * 0.28;
+                if (!NightShiftOverlay.IsVisible) NightShiftOverlay.Show();
+            }
+            catch { }
+        }
+
+        public void SortDesktop(string mode)
+        {
+            if (Config == null) return;
+            string normalized = NormalizeDesktopSortMode(mode);
+            Config.DesktopSortMode = normalized;
+            SaveConfig();
+
+            bool rtl = Config.DesktopSortRightToLeft;
+            _autoSortInProgress = true;
+            try
+            {
+                _lastAutoSortUtc = DateTime.UtcNow;
+                DesktopOrganizer.SortDesktopIcons(normalized, rtl, true);
+            }
+            catch { }
+            finally
+            {
+                _autoSortInProgress = false;
+            }
+
+            if (DesktopStacks != null && DesktopStacks.IsVisible)
+            {
+                try { DesktopStacks.RefreshStacks(); } catch { }
+            }
+
+            string label = "по типу";
+            if (normalized == "Name") label = "по имени";
+            else if (normalized == "DateModified") label = "по дате";
+            else if (normalized == "Size") label = "по размеру";
+            ShowOsd("desktop", "Рабочий стол отсортирован (" + label + ")", -1.0);
+        }
+
+        public void CleanUpDesktop()
+        {
+            bool rtl = (Config != null) ? Config.DesktopSortRightToLeft : true;
+            _autoSortInProgress = true;
+            try
+            {
+                _lastAutoSortUtc = DateTime.UtcNow;
+                DesktopOrganizer.CleanUpDesktopGrid(rtl);
+            }
+            catch { }
+            finally
+            {
+                _autoSortInProgress = false;
+            }
+            ShowOsd("desktop", "Сетка рабочего стола выровнена", -1.0);
+        }
+
+        public void ToggleDesktopStacks()
+        {
+            if (Config == null) return;
+            Config.EnableDesktopStacks = !Config.EnableDesktopStacks;
+            SaveConfig();
+            ApplyModuleVisibility();
+            if (ControlCenter != null && ControlCenter.IsVisible) ControlCenter.RefreshState();
+            ShowOsd("desktop", Config.EnableDesktopStacks ? "Стопки рабочего стола Вкл" : "Стопки рабочего стола Выкл", -1.0);
+        }
+
+        public void SetDesktopStackGroupBy(string groupBy)
+        {
+            if (Config == null) return;
+            string norm = string.Equals(groupBy, "Date", StringComparison.OrdinalIgnoreCase) ? "Date" : "Kind";
+            Config.DesktopStackGroupBy = norm;
+            SaveConfig();
+            if (DesktopStacks != null && DesktopStacks.IsVisible)
+            {
+                DesktopStacks.RefreshStacks();
+            }
+        }
+
+        public void SetDesktopAutoSort(bool enabled)
+        {
+            if (Config == null) return;
+            Config.DesktopAutoSort = enabled;
+            SaveConfig();
+            if (enabled && !Config.EnableDesktopStacks && !_fullscreenUiHidden)
+            {
+                try { DesktopOrganizer.StartDesktopWatchers(OnDesktopFilesystemChanged); } catch { }
+                SortDesktop(Config.DesktopSortMode);
+            }
+        }
+
+        public void ShowQuickLook(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                if (QuickLook == null) QuickLook = new QuickLookWindow();
+                try
+                {
+                    QuickLookHwnd = new WindowInteropHelper(QuickLook).EnsureHandle();
+                }
+                catch { }
+                if (Spotlight != null && Spotlight.IsVisible) Spotlight.HideAnimated();
+                if (Launchpad != null && Launchpad.IsVisible) Launchpad.HideWithAnimation();
+                if (ControlCenter != null && ControlCenter.IsVisible) ControlCenter.HideAnimated();
+                if (CalendarPopup != null && CalendarPopup.IsVisible) CalendarPopup.HideAnimated();
+                if (NetworkMenu != null && NetworkMenu.IsVisible) NetworkMenu.HideAnimated();
+                if (SoundMenu != null && SoundMenu.IsVisible) SoundMenu.HideAnimated();
+                if (WindowSwitcher != null && WindowSwitcher.IsVisible) WindowSwitcher.HideAnimated();
+                if (BackgroundTasks != null && BackgroundTasks.IsVisible) BackgroundTasks.HideAnimated();
+                if (DockFolderPopup != null && DockFolderPopup.IsVisible) DockFolderPopup.HideAnimated();
+                if (DesktopStacks != null) DesktopStacks.CloseExpandedStack();
+                QuickLook.ShowForPath(path);
+            }
+            catch { }
+        }
+
+        public void TriggerQuickLookFromActiveSurface()
+        {
+            try
+            {
+                if (QuickLookWindow.Active || (QuickLook != null && QuickLook.IsVisible))
+                {
+                    if (QuickLook != null) QuickLook.HideAnimated();
+                    return;
+                }
+                if (_fullscreenUiHidden || Config == null || !Config.EnableQuickLookSpace) return;
+
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg == IntPtr.Zero) return;
+
+                StringBuilder sbCls = new StringBuilder(64);
+                NativeMethods.GetClassName(fg, sbCls, sbCls.Capacity);
+                string cls = sbCls.ToString();
+
+                string selectedPath = "";
+                if (cls == "Progman" || cls == "WorkerW")
+                {
+                    selectedPath = DesktopOrganizer.GetSelectedDesktopFilePath();
+                }
+                else if (cls == "CabinetWClass" || cls == "ExploreWClass")
+                {
+                    selectedPath = QuickLookWindow.TryGetSelectedFileInExplorer(fg);
+                }
+
+                if (!string.IsNullOrEmpty(selectedPath))
+                {
+                    ShowQuickLook(selectedPath);
+                }
+            }
+            catch { }
+        }
+
+        public void ToggleClipboardHistory()
+        {
+            if (Config != null && !Config.EnableClipboardHistory)
+            {
+                ShowOsd("note", "История буфера обмена отключена", -1.0);
+                return;
+            }
+            if (ClipboardHistory == null)
+            {
+                ClipboardHistory = new ClipboardHistoryWindow();
+                ClipboardHistory.StartListening();
+            }
+            if (ClipboardHistory.IsVisible)
+            {
+                ClipboardHistory.HideAnimated();
+            }
+            else
+            {
+                CloseAllPopups();
+                ClipboardHistory.ToggleAnimated();
+            }
+        }
+
+        public List<ClipboardHistoryItem> GetClipboardHistorySnapshot()
+        {
+            return (ClipboardHistory != null) ? ClipboardHistory.GetRecentItems() : new List<ClipboardHistoryItem>();
+        }
+
+        public void ToggleNightShift()
+        {
+            if (Config == null) return;
+            Config.NightShiftEnabled = !Config.NightShiftEnabled;
+            SaveConfig();
+            ApplyNightShiftOverlay();
+            if (ControlCenter != null && ControlCenter.IsVisible) ControlCenter.RefreshState();
+            ShowOsd(Config.NightShiftEnabled ? "sun" : "moon", Config.NightShiftEnabled ? "Ночной свет Вкл" : "Ночной свет Выкл", -1.0);
+        }
+
+        public void SetNightShiftWarmth(double warmth01)
+        {
+            if (Config == null) return;
+            if (double.IsNaN(warmth01) || double.IsInfinity(warmth01)) return;
+            double clamped = warmth01;
+            if (clamped < 0.1) clamped = 0.1;
+            if (clamped > 1.0) clamped = 1.0;
+
+            Config.NightShiftWarmth = clamped;
+            if (Config.NightShiftEnabled)
+            {
+                ApplyNightShiftOverlay();
+            }
+
+            try
+            {
+                if (_nightShiftSaveTimer == null)
+                {
+                    _nightShiftSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                    _nightShiftSaveTimer.Tick += delegate
+                    {
+                        _nightShiftSaveTimer.Stop();
+                        SaveConfig();
+                    };
+                }
+                _nightShiftSaveTimer.Stop();
+                _nightShiftSaveTimer.Start();
+            }
+            catch
+            {
+                SaveConfig();
+            }
+        }
+
+        public void ToggleFocusMode()
+        {
+            if (Config == null) return;
+            Config.FocusModeEnabled = !Config.FocusModeEnabled;
+            SaveConfig();
+            if (TopBar != null) TopBar.UpdateFocusIndicator();
+            if (ControlCenter != null && ControlCenter.IsVisible) ControlCenter.RefreshState();
+            ShowOsd("moon", Config.FocusModeEnabled ? "Фокус: Не беспокоить Вкл" : "Фокус: Не беспокоить Выкл", -1.0);
+        }
+
+        public void ShowDockFolderPopup(DockAppItem item, FrameworkElement anchor)
+        {
+            if (item == null) return;
+
+            string folderPath = "";
+            if (item.IsDesktopFolder)
+            {
+                folderPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            }
+            else if (item.IsDownloadsFolder)
+            {
+                folderPath = IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            }
+            if (string.IsNullOrEmpty(folderPath) || !Directory.Exists(folderPath))
+            {
+                if (!string.IsNullOrEmpty(item.LaunchArgs) && Directory.Exists(item.LaunchArgs))
+                {
+                    folderPath = item.LaunchArgs;
+                }
+            }
+
+            string itemId = item.Id ?? "";
+            if (DockFolderPopup != null && DockFolderPopup.IsVisible &&
+                string.Equals(_lastDockPopupId, itemId, StringComparison.OrdinalIgnoreCase))
+            {
+                DockFolderPopup.HideAnimated();
+                return;
+            }
+
+            Rect anchorRect = Rect.Empty;
+            if (anchor != null && anchor.IsLoaded)
+            {
+                try
+                {
+                    Point tlPx = anchor.PointToScreen(new Point(0.0, 0.0));
+                    double aw = anchor.ActualWidth > 0.0 ? anchor.ActualWidth : 50.0;
+                    double ah = anchor.ActualHeight > 0.0 ? anchor.ActualHeight : 50.0;
+                    PresentationSource src = PresentationSource.FromVisual(anchor);
+                    double dpiX = 1.0;
+                    double dpiY = 1.0;
+                    if (src != null && src.CompositionTarget != null)
+                    {
+                        dpiX = src.CompositionTarget.TransformToDevice.M11;
+                        dpiY = src.CompositionTarget.TransformToDevice.M22;
+                    }
+                    else
+                    {
+                        NativeMethods.GetPrimaryDpiScale(out dpiX, out dpiY);
+                    }
+                    if (dpiX <= 0.1 || double.IsNaN(dpiX)) dpiX = 1.0;
+                    if (dpiY <= 0.1 || double.IsNaN(dpiY)) dpiY = 1.0;
+                    anchorRect = new Rect(tlPx.X / dpiX, tlPx.Y / dpiY, aw, ah);
+                }
+                catch
+                {
+                    anchorRect = Rect.Empty;
+                }
+            }
+
+            if (DockFolderPopup == null) DockFolderPopup = new DockFolderPopup();
+            CloseAllPopups();
+            _lastDockPopupId = itemId;
+            string title = !string.IsNullOrEmpty(item.Name) ? item.Name : "Папка";
+            DockFolderPopup.ShowForFolder(title, folderPath, anchorRect);
         }
 
         /// <summary>
@@ -4838,7 +5433,7 @@ namespace MacOSTahoe
                 return;
             }
 
-            if (item.IsTrash || item.IsDesktopFolder)
+            if (item.IsTrash || item.IsDesktopFolder || item.IsDownloadsFolder)
             {
                 RunProcess(item.LaunchCommand, item.LaunchArgs);
                 return;

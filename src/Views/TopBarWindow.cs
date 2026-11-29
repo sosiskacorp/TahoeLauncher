@@ -48,6 +48,8 @@ namespace MacOSTahoe
         private TextBlock _nowPlayingTitle;
         private TextBlock _langText;
         private TextBlock _cpuMemText;
+        private Border _focusIndicator;
+        private Border _focusIconHost;
         private Popup _activeMenuPopup;
         private Border _activeMenuButton;
         private FrameworkElement _lastMenuClosedTarget;
@@ -88,6 +90,9 @@ namespace MacOSTahoe
         private static readonly Brush _langBorderBrush = FreezeBrush(Color.FromArgb(140, 255, 255, 255));
         private static readonly Brush _dimmedWhiteBrush = FreezeBrush(Color.FromArgb(120, 255, 255, 255));
         private static readonly Brush _menuShortcutHoverBrush = FreezeBrush(Color.FromArgb(228, 255, 255, 255));
+        private static readonly Brush _focusPillBrush = FreezeBrush(Color.FromArgb(95, 118, 92, 238));
+        private static readonly Brush _focusPillHoverBrush = FreezeBrush(Color.FromArgb(140, 130, 108, 250));
+        private static readonly Brush _focusPillBorderBrush = FreezeBrush(Color.FromArgb(135, 180, 162, 255));
         private static readonly Geometry _appleLogoGeom = FreezeGeometry(Geometry.Parse("M 11.1,5.2 C 10.4,5.2 9.4,5.8 8.9,5.8 C 8.4,5.8 7.5,5.2 6.6,5.2 C 5.1,5.2 3.5,6.4 3.5,8.9 C 3.5,11.6 5.6,14.8 7.0,14.8 C 7.7,14.8 8.1,14.3 9.0,14.3 C 9.9,14.3 10.2,14.8 11.0,14.8 C 12.4,14.8 13.7,12.5 14.1,11.3 C 12.3,10.5 12.0,7.7 13.9,6.6 C 13.2,5.6 12.1,5.2 11.1,5.2 Z M 10.6,2.2 C 9.6,2.3 8.5,3.2 8.7,4.6 C 9.8,4.7 10.9,3.8 10.6,2.2 Z"));
 
         private static Brush FreezeBrush(Color c)
@@ -391,7 +396,7 @@ namespace MacOSTahoe
                                 }
                             }
 
-                            // Hotkey: Alt + Space -> Quick Spotlight Search
+                            // Hotkey: Alt + Space -> Quick Spotlight Search; Space -> Quick Look
                             if (vkCode == 0x20) // Space
                             {
                                 bool isWinDown = IsPhysicalWinDown();
@@ -405,7 +410,9 @@ namespace MacOSTahoe
                                     // Must actually have Alt pressed down (WM_SYSKEYDOWN 0x0104 or LLKHF_ALTDOWN 0x20)
                                     bool altFlag = (msg == 0x0104) || ((flags & 0x20) != 0);
                                     bool isAltDown = altFlag && (((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0));
-                                    bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0);
+                                    bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                    bool anyAlt = altFlag || IsPhysicalAltDown();
+                                    bool anyShift = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
 
                                     if (isAltDown && !isCtrlDown)
                                     {
@@ -416,6 +423,115 @@ namespace MacOSTahoe
                                         }));
                                         return true;
                                     }
+                                    if (!anyAlt && !isCtrlDown && !anyShift)
+                                    {
+                                        bool qlActive = QuickLookWindow.Active;
+                                        bool canOpenQl = (!qlActive &&
+                                            ShellController.Instance != null &&
+                                            !ShellController.Instance.IsFullscreenUiHidden &&
+                                            ShellController.Instance.Config != null &&
+                                            ShellController.Instance.Config.EnableQuickLookSpace);
+                                        if (qlActive || canOpenQl)
+                                        {
+                                            IntPtr fg = NativeMethods.GetForegroundWindow();
+                                            if (fg != IntPtr.Zero)
+                                            {
+                                                if (qlActive && ShellController.Instance != null && fg == ShellController.Instance.QuickLookHwnd)
+                                                {
+                                                    Dispatcher.BeginInvoke(new Action(delegate
+                                                    {
+                                                        if (ShellController.Instance != null && ShellController.Instance.QuickLook != null)
+                                                        {
+                                                            ShellController.Instance.QuickLook.HideAnimated();
+                                                        }
+                                                    }));
+                                                    return true;
+                                                }
+                                                StringBuilder sbCls = new StringBuilder(64);
+                                                NativeMethods.GetClassName(fg, sbCls, sbCls.Capacity);
+                                                string cls = sbCls.ToString();
+                                                if (cls == "Progman" || cls == "WorkerW" || cls == "CabinetWClass" || cls == "ExploreWClass")
+                                                {
+                                                    string focusCls = NativeMethods.GetFocusedControlClassName(fg);
+                                                    if (focusCls == "SysListView32" || focusCls == "DirectUIHWND")
+                                                    {
+                                                        if (qlActive)
+                                                        {
+                                                            Dispatcher.BeginInvoke(new Action(delegate
+                                                            {
+                                                                if (ShellController.Instance != null && ShellController.Instance.QuickLook != null)
+                                                                {
+                                                                    ShellController.Instance.QuickLook.HideAnimated();
+                                                                }
+                                                            }));
+                                                            return true;
+                                                        }
+                                                        Dispatcher.BeginInvoke(new Action(delegate
+                                                        {
+                                                            if (ShellController.Instance != null)
+                                                            {
+                                                                ShellController.Instance.TriggerQuickLookFromActiveSurface();
+                                                            }
+                                                        }));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Hotkey: Ctrl + Alt + V -> Clipboard History
+                            if (vkCode == 0x56) // 'V'
+                            {
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isAltDown = IsPhysicalAltDown();
+                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
+                                {
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ToggleClipboardHistory();
+                                    }));
+                                    return true;
+                                }
+                            }
+
+                            // Hotkey: Ctrl + Alt + S -> Toggle Desktop Stacks
+                            if (vkCode == 0x53) // 'S'
+                            {
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isAltDown = IsPhysicalAltDown();
+                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
+                                {
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        ShellController.Instance.ToggleDesktopStacks();
+                                    }));
+                                    return true;
+                                }
+                            }
+
+                            // Hotkey: Ctrl + Alt + O -> Sort Desktop Icons
+                            if (vkCode == 0x4F) // 'O'
+                            {
+                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+                                bool isAltDown = IsPhysicalAltDown();
+                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+                                bool isWinDown = IsPhysicalWinDown();
+                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
+                                {
+                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    {
+                                        string sortMode = (ShellController.Instance.Config != null && !string.IsNullOrEmpty(ShellController.Instance.Config.DesktopSortMode))
+                                            ? ShellController.Instance.Config.DesktopSortMode
+                                            : "Kind";
+                                        ShellController.Instance.SortDesktop(sortMode);
+                                    }));
+                                    return true;
                                 }
                             }
 
@@ -1293,6 +1409,48 @@ namespace MacOSTahoe
             searchBtn.ToolTip = "Быстрый поиск (Alt+Пробел)";
             rightStack.Children.Add(searchBtn);
 
+            _focusIconHost = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = LiquidGlassTheme.CreateSfIcon("moon", 12.0, Brushes.White)
+            };
+            StackPanel focusInner = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            focusInner.Children.Add(_focusIconHost);
+            focusInner.Children.Add(new TextBlock
+            {
+                Text = "Фокус",
+                FontSize = 11.0,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                Margin = new Thickness(4, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            _focusIndicator = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(2, 2, 2, 2),
+                Background = _focusPillBrush,
+                BorderBrush = _focusPillBorderBrush,
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                ToolTip = "Фокус: Не беспокоить (клик — выключить)",
+                Visibility = Visibility.Collapsed,
+                Child = focusInner
+            };
+            _focusIndicator.MouseEnter += delegate { _focusIndicator.Background = _focusPillHoverBrush; };
+            _focusIndicator.MouseLeave += delegate { _focusIndicator.Background = _focusPillBrush; };
+            _focusIndicator.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (ShellController.Instance != null) ShellController.Instance.ToggleFocusMode();
+            };
+            rightStack.Children.Add(_focusIndicator);
+
             Border ccBtn = CreateBarButton(CreateControlCenterIcon(),
                 delegate(object s, MouseButtonEventArgs e)
                 {
@@ -1324,6 +1482,7 @@ namespace MacOSTahoe
 
             UpdateSpaceIndicator();
             UpdateNowPlayingPill();
+            UpdateFocusIndicator();
         }
 
         private UIElement CreateAppleLogoPath()
@@ -1829,6 +1988,8 @@ namespace MacOSTahoe
             list.Add(CreateDropdownItem("Копировать", "Ctrl+C", delegate() { SendShortcutToLastWindow(0x43); }, "note"));
             list.Add(CreateDropdownItem("Вставить", "Ctrl+V", delegate() { SendShortcutToLastWindow(0x56); }, "plus"));
             list.Add(CreateDropdownItem("Выделить всё", "Ctrl+A", delegate() { SendShortcutToLastWindow(0x41); }, "check"));
+            list.Add(CreateDropdownSeparator());
+            list.Add(CreateDropdownItem("История буфера обмена", "Ctrl+Alt+V", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleClipboardHistory(); }, "note"));
             return list;
         }
 
@@ -1837,6 +1998,7 @@ namespace MacOSTahoe
             bool isDark = LiquidGlassTheme.IsDarkMode;
             bool showWidgets = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowDesktopWidgets;
             bool dockAutoHide = ShellController.Instance != null && ShellController.Instance.DockAutoHide;
+            bool desktopStacks = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.EnableDesktopStacks;
 
             List<FrameworkElement> list = new List<FrameworkElement>();
             list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleLaunchpad(); }, "apps"));
@@ -1860,6 +2022,17 @@ namespace MacOSTahoe
                 dockAutoHide ? "Закрепить Dock (всегда виден)" : "Скрывать Dock в полноэкранных окнах",
                 "",
                 delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDockAutoHide(); }, "dock"));
+            list.Add(CreateDropdownSeparator());
+            list.Add(CreateDropdownItem(
+                "Использовать стопки рабочего стола",
+                "Ctrl+Alt+S",
+                delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopStacks(); },
+                desktopStacks ? "check" : "desktop"));
+            list.Add(CreateDropdownItem("Сортировать рабочий стол: по типу", "Ctrl+Alt+O", delegate() { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Kind"); }, "desktop"));
+            list.Add(CreateDropdownItem("Сортировать рабочий стол: по имени", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Name"); }, "desktop"));
+            list.Add(CreateDropdownItem("Сортировать рабочий стол: по дате изменения", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("DateModified"); }, "desktop"));
+            list.Add(CreateDropdownItem("Сортировать рабочий стол: по размеру", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Size"); }, "desktop"));
+            list.Add(CreateDropdownItem("Упорядочить значки по сетке (Clean Up)", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.CleanUpDesktop(); }, "refresh"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings(); }, "settings"));
             return list;
@@ -1908,6 +2081,14 @@ namespace MacOSTahoe
             list.Add(CreateDropdownItem("Макеты привязки (Win + Z)...", "Win+Z", delegate() { SnapHelper.TriggerSnapLayouts(); }, "windows"));
             list.Add(CreateDropdownItem("Привязать окно слева (Snap Left)", "Win+←", delegate() { SnapHelper.SnapLeft(); }, "chevron-left"));
             list.Add(CreateDropdownItem("Привязать окно справа (Snap Right)", "Win+→", delegate() { SnapHelper.SnapRight(); }, "chevron-right"));
+            list.Add(CreateDropdownSeparator());
+            list.Add(CreateDropdownItem("Разместить: Левая половина", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "left"); }, "chevron-left"));
+            list.Add(CreateDropdownItem("Разместить: Правая половина", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "right"); }, "chevron-right"));
+            list.Add(CreateDropdownItem("Разместить: Верхняя половина", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "top"); }, "chevron-up"));
+            list.Add(CreateDropdownItem("Разместить: Нижняя половина", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "bottom"); }, "chevron-down"));
+            list.Add(CreateDropdownItem("Разместить: По центру", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "center"); }, "windows"));
+            list.Add(CreateDropdownItem("Разместить: На весь экран (Fill)", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "fill"); }, "maximize"));
+            list.Add(CreateDropdownItem("Восстановить размер", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "restore"); }, "minimize"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Свернуть окно", "", delegate()
             {
@@ -2108,6 +2289,22 @@ namespace MacOSTahoe
             catch { }
         }
 
+        public void UpdateFocusIndicator()
+        {
+            if (_focusIndicator == null) return;
+            bool enabled = ShellController.Instance != null &&
+                           ShellController.Instance.Config != null &&
+                           ShellController.Instance.Config.FocusModeEnabled;
+            _focusIndicator.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        public void ApplyThemeVisuals()
+        {
+            UpdateFocusIndicator();
+            UpdateSpaceIndicator();
+            UpdateNowPlayingPill();
+        }
+
         public void UpdateSpaceIndicator()
         {
             if (_spaceText == null || _spaceBtn == null) return;
@@ -2187,6 +2384,7 @@ namespace MacOSTahoe
                 UpdateSoundIcon();
             }
             UpdateSpaceIndicator();
+            UpdateFocusIndicator();
 
             if (!_suspendedForFullscreen && ShellController.Instance != null && ShellController.Instance.Config != null)
             {
