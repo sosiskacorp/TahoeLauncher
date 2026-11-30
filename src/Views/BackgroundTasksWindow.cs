@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -725,6 +726,96 @@ namespace MacOSTahoe
             }
         }
 
+        public static bool IsUriProtocolRegistered(string scheme)
+        {
+            if (string.IsNullOrEmpty(scheme)) return false;
+            try
+            {
+                using (RegistryKey key = Registry.ClassesRoot.OpenSubKey(scheme + "\\shell\\open\\command"))
+                {
+                    return key != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static string ResolvePackageAumidFromRegistry(string packageNamePrefix, string defaultAppId)
+        {
+            if (string.IsNullOrEmpty(packageNamePrefix)) return "";
+            try
+            {
+                const string pkgBasePath = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+                using (RegistryKey root = Registry.CurrentUser.OpenSubKey(pkgBasePath))
+                {
+                    if (root == null) return "";
+                    string[] subNames = root.GetSubKeyNames();
+                    string bestFullName = "";
+                    for (int i = 0; i < subNames.Length; i++)
+                    {
+                        string name = subNames[i];
+                        if (!name.StartsWith(packageNamePrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.Compare(name, bestFullName, StringComparison.OrdinalIgnoreCase) > 0)
+                        {
+                            bestFullName = name;
+                        }
+                    }
+                    if (string.IsNullOrEmpty(bestFullName)) return "";
+
+                    int firstUnderscore = bestFullName.IndexOf('_');
+                    int lastUnderscore = bestFullName.LastIndexOf('_');
+                    if (firstUnderscore <= 0 || lastUnderscore <= firstUnderscore || lastUnderscore >= bestFullName.Length - 1)
+                    {
+                        return "";
+                    }
+                    string familyName = bestFullName.Substring(0, firstUnderscore) + "_" + bestFullName.Substring(lastUnderscore + 1);
+                    string appId = !string.IsNullOrEmpty(defaultAppId) ? defaultAppId : "App";
+
+                    try
+                    {
+                        using (RegistryKey pkgKey = root.OpenSubKey(bestFullName))
+                        {
+                            string rootFolder = pkgKey != null ? (pkgKey.GetValue("PackageRootFolder") as string) : "";
+                            if (!string.IsNullOrEmpty(rootFolder))
+                            {
+                                string aumid = ResolveWindowsAppsAumid(IOPath.Combine(rootFolder, "dummy.exe"));
+                                if (!string.IsNullOrEmpty(aumid)) return aumid;
+                            }
+                        }
+                    }
+                    catch { }
+
+                    return familyName + "!" + appId;
+                }
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static void OpenNativeTraySafely(string osdMessage)
+        {
+            try
+            {
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.TaskbarTemporarilyShown = true;
+                }
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    NativeMethods.OpenNativeTrayOverflow();
+                });
+                if (!string.IsNullOrEmpty(osdMessage) && ShellController.Instance != null)
+                {
+                    ShellController.Instance.ShowOsd("apps", osdMessage, -1.0);
+                }
+            }
+            catch { }
+        }
+
         public static bool ResolveSpecialLaunchTarget(string processName, string exePath, string packageAumid, out string launchCmd, out string launchArgs)
         {
             launchCmd = "";
@@ -766,6 +857,33 @@ namespace MacOSTahoe
                     return true;
                 }
 
+                if (string.Equals(processName, "EpicGamesLauncher", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (IsUriProtocolRegistered("com.epicgames.launcher"))
+                    {
+                        launchCmd = "com.epicgames.launcher://store";
+                        return true;
+                    }
+                    return false;
+                }
+
+                if (string.Equals(processName, "Discord", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (IsUriProtocolRegistered("discord"))
+                    {
+                        launchCmd = "discord://-/channels/@me";
+                        return true;
+                    }
+                    return false;
+                }
+
+                if (string.Equals(processName, "net-merge-tray", StringComparison.OrdinalIgnoreCase))
+                {
+                    launchCmd = "@native-tray";
+                    launchArgs = "net-merge: выберите значок в системном трее";
+                    return true;
+                }
+
                 if (string.Equals(processName, "sunshine", StringComparison.OrdinalIgnoreCase))
                 {
                     int webPort = ResolveSunshineWebPort(exePath);
@@ -784,24 +902,12 @@ namespace MacOSTahoe
                         return true;
                     }
 
-                    string winAppsDir = IOPath.Combine(pf, "WindowsApps");
-                    if (Directory.Exists(winAppsDir))
+                    string nvAumid = ResolvePackageAumidFromRegistry("NVIDIACorp.NVIDIAControlPanel_", "NVIDIACorp.NVIDIAControlPanel");
+                    if (!string.IsNullOrEmpty(nvAumid))
                     {
-                        try
-                        {
-                            string[] dirs = Directory.GetDirectories(winAppsDir, "NVIDIACorp.NVIDIAControlPanel_*");
-                            if (dirs != null && dirs.Length > 0)
-                            {
-                                string nvAumid = ResolveWindowsAppsAumid(IOPath.Combine(dirs[0], "nvcplui.exe"));
-                                if (!string.IsNullOrEmpty(nvAumid))
-                                {
-                                    launchCmd = "explorer.exe";
-                                    launchArgs = "shell:AppsFolder\\" + nvAumid;
-                                    return true;
-                                }
-                            }
-                        }
-                        catch { }
+                        launchCmd = "explorer.exe";
+                        launchArgs = "shell:AppsFolder\\" + nvAumid;
+                        return true;
                     }
 
                     launchCmd = "nvcplui.exe";
@@ -1605,6 +1711,43 @@ namespace MacOSTahoe
             }
         }
 
+        private static bool IsChromiumOrQtTrayApp(string processName)
+        {
+            if (string.IsNullOrEmpty(processName)) return false;
+            return string.Equals(processName, "chrome", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "msedge", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "brave", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "opera", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "firefox", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "Discord", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "Spotify", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "iMe", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "Telegram", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "YandexMusic", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "Яндекс Музыка", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "steam", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "EpicGamesLauncher", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "Code", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(processName, "RobloxPlayerBeta", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsAnyPidElevated(List<int> pids, int mainPid)
+        {
+            try
+            {
+                if (pids != null)
+                {
+                    for (int i = 0; i < pids.Count; i++)
+                    {
+                        if (pids[i] > 0 && NativeMethods.IsProcessElevated((uint)pids[i])) return true;
+                    }
+                }
+                if (mainPid > 0 && NativeMethods.IsProcessElevated((uint)mainPid)) return true;
+            }
+            catch { }
+            return false;
+        }
+
         private static IntPtr FindStrictHiddenAppFrameWindow(List<int> pids)
         {
             if (pids == null || pids.Count == 0) return IntPtr.Zero;
@@ -1616,11 +1759,16 @@ namespace MacOSTahoe
             if (pidSet.Count == 0) return IntPtr.Zero;
 
             const int WS_SYSMENU = 0x00080000;
+            const int WS_MINIMIZEBOX = 0x00020000;
             IntPtr found = IntPtr.Zero;
             NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lp)
             {
                 if (hWnd == IntPtr.Zero || !NativeMethods.IsWindow(hWnd)) return true;
                 if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+
+                int cloaked = 0;
+                NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
+                if (cloaked != 0) return true;
 
                 int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
                 if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0 ||
@@ -1630,8 +1778,10 @@ namespace MacOSTahoe
                 }
 
                 int style = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_STYLE);
-                if ((style & NativeMethods.WS_CAPTION) != NativeMethods.WS_CAPTION) return true;
-                if ((style & (WS_SYSMENU | NativeMethods.WS_THICKFRAME)) == 0) return true;
+                bool hasFrameBits = ((style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION) ||
+                                    ((style & WS_SYSMENU) != 0) ||
+                                    ((style & WS_MINIMIZEBOX) != 0);
+                if (!hasFrameBits) return true;
 
                 uint pid = 0;
                 NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
@@ -1643,7 +1793,9 @@ namespace MacOSTahoe
                 if (clsName.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase) ||
                     clsName == "IME" || clsName == "MSCTFIME UI" ||
                     clsName.IndexOf("GDI+", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    clsName == "CEF-OSC-WIDGET" || clsName == "ApplicationFrameWindow")
+                    clsName == "CEF-OSC-WIDGET" || clsName == "ApplicationFrameWindow" ||
+                    clsName == "tooltips_class32" ||
+                    clsName.IndexOf("ToolSaveBits", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return true;
                 }
@@ -1663,6 +1815,58 @@ namespace MacOSTahoe
             return found;
         }
 
+        public static string DescribeRestoreAction(BackgroundAppItem app)
+        {
+            if (app == null) return "NONE";
+
+            IntPtr target = FindBestLiveAppWindow(app.ProcessName, app.Pids);
+            if (target != IntPtr.Zero)
+            {
+                return "WINDOW:" + target.ToInt64().ToString(CultureInfo.InvariantCulture);
+            }
+
+            string liveExePath = ResolveLiveExePath(app);
+            string aumid = !string.IsNullOrEmpty(app.PackageAumid) ? app.PackageAumid : ResolveWindowsAppsAumid(liveExePath);
+            string specialCmd;
+            string specialArgs;
+            if (ResolveSpecialLaunchTarget(app.ProcessName, liveExePath, aumid, out specialCmd, out specialArgs))
+            {
+                if (string.Equals(specialCmd, "@native-tray", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "TRAY_OVERFLOW:" + specialArgs;
+                }
+                return "SPECIAL:" + specialCmd + (string.IsNullOrEmpty(specialArgs) ? "" : (" " + specialArgs));
+            }
+
+            if (!IsChromiumOrQtTrayApp(app.ProcessName))
+            {
+                if (!NativeMethods.IsCurrentProcessElevated() &&
+                    IsAnyPidElevated(app.Pids, app.Pid) &&
+                    string.Equals(app.ProcessName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "TRAY_OVERFLOW:ELEVATED_MSI_AFTERBURNER";
+                }
+
+                IntPtr hiddenFrame = FindStrictHiddenAppFrameWindow(app.Pids);
+                if (hiddenFrame != IntPtr.Zero)
+                {
+                    return "HIDDEN_FRAME:" + hiddenFrame.ToInt64().ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(liveExePath) && File.Exists(liveExePath))
+            {
+                if (string.Equals(app.ProcessName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase) &&
+                    !NativeMethods.IsCurrentProcessElevated())
+                {
+                    return "TRAY_OVERFLOW:ELEVATED_MSI_AFTERBURNER";
+                }
+                return "EXE:" + liveExePath;
+            }
+
+            return "TRAY_OVERFLOW:" + app.DisplayName;
+        }
+
         private void RestoreBackgroundApp(BackgroundAppItem app)
         {
             if (app == null) return;
@@ -1678,31 +1882,62 @@ namespace MacOSTahoe
                     return;
                 }
 
-                // Tier 2: special tray-only / daemon / split-UI / MSIX launch targets
+                // Tier 2: special tray-only / daemon / URI / split-UI / MSIX launch targets
                 string liveExePath = ResolveLiveExePath(app);
                 string aumid = !string.IsNullOrEmpty(app.PackageAumid) ? app.PackageAumid : ResolveWindowsAppsAumid(liveExePath);
                 string specialCmd;
                 string specialArgs;
                 if (ResolveSpecialLaunchTarget(app.ProcessName, liveExePath, aumid, out specialCmd, out specialArgs))
                 {
-                    ShellController.RunProcess(specialCmd, specialArgs);
+                    if (string.Equals(specialCmd, "@native-tray", StringComparison.OrdinalIgnoreCase))
+                    {
+                        OpenNativeTraySafely(specialArgs);
+                    }
+                    else
+                    {
+                        ShellController.RunProcess(specialCmd, specialArgs);
+                    }
                     return;
                 }
 
-                // Tier 3: re-launch single-instance GUI executable so it pops its own tray window
+                // Tier 3: strict hidden framed UI window (non-Chromium/Qt tray apps like DSX / Afterburner / AnyDesk)
+                if (!IsChromiumOrQtTrayApp(app.ProcessName))
+                {
+                    if (!NativeMethods.IsCurrentProcessElevated() &&
+                        IsAnyPidElevated(app.Pids, app.Pid) &&
+                        string.Equals(app.ProcessName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase))
+                    {
+                        OpenNativeTraySafely("MSI Afterburner (от админа): откройте в трее или перезапустите Tahoe от админа");
+                        return;
+                    }
+
+                    IntPtr hiddenFrame = FindStrictHiddenAppFrameWindow(app.Pids);
+                    if (hiddenFrame != IntPtr.Zero)
+                    {
+                        NativeMethods.ShowWindow(hiddenFrame, NativeMethods.SW_SHOW);
+                        ActivateResolvedWindow(app, hiddenFrame);
+                        if (NativeMethods.IsWindowVisible(hiddenFrame))
+                        {
+                            return;
+                        }
+                    }
+                }
+
+                // Tier 4: re-launch single-instance GUI executable so it pops its own tray window
                 if (!string.IsNullOrEmpty(liveExePath) && File.Exists(liveExePath))
                 {
+                    if (string.Equals(app.ProcessName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase) &&
+                        !NativeMethods.IsCurrentProcessElevated())
+                    {
+                        OpenNativeTraySafely("MSI Afterburner (от админа): откройте в трее или перезапустите Tahoe от админа");
+                        return;
+                    }
                     ShellController.RunProcess(liveExePath, "");
                     return;
                 }
 
-                // Tier 4: last-resort strict hidden framed UI window when no executable path is available
-                IntPtr hiddenFrame = FindStrictHiddenAppFrameWindow(app.Pids);
-                if (hiddenFrame != IntPtr.Zero)
-                {
-                    NativeMethods.ShowWindow(hiddenFrame, NativeMethods.SW_SHOW);
-                    ActivateResolvedWindow(app, hiddenFrame);
-                }
+                // Tier 5: fallback to Windows tray overflow so pure tray-menu apps are always reachable
+                OpenNativeTraySafely((!string.IsNullOrEmpty(app.DisplayName) ? app.DisplayName : "Программа") + ": выберите значок в системном трее");
             }
             catch { }
         }
