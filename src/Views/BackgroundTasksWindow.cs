@@ -2,7 +2,10 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -10,6 +13,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using System.Xml;
 using IOPath = System.IO.Path;
 using Microsoft.Win32;
 
@@ -18,12 +22,16 @@ namespace MacOSTahoe
     public class BackgroundAppItem
     {
         public int Pid;
+        public List<int> Pids = new List<int>();
         public string ProcessName;
         public string DisplayName;
         public string ExePath;
+        public string PackageAumid = "";
         public long MemoryMb;
         public ImageSource Icon;
         public IntPtr Hwnd;
+        public bool HasVisibleWindow = false;
+        public bool IsMinimized = false;
     }
 
     public class BackgroundTasksWindow : Window
@@ -634,19 +642,239 @@ namespace MacOSTahoe
             _taskbarToggleText.Text = vis ? "Скрыть панель задач" : "Показать панель задач";
         }
 
-        private static string ResolveKnownFolder(string path)
+        private static string ReplaceGuidToken(string input, string guid, string value)
+        {
+            if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(value)) return input;
+            if (input.IndexOf(guid, StringComparison.OrdinalIgnoreCase) < 0) return input;
+            return Regex.Replace(input, Regex.Escape(guid), value.Replace("$", "$$"), RegexOptions.IgnoreCase);
+        }
+
+        public static string ResolveKnownFolder(string path)
         {
             if (string.IsNullOrEmpty(path)) return "";
             string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string progFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             string sys32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string sysX86 = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string roamingApp = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string userProf = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string commonApp = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
 
-            path = path.Replace("{6D809377-6AF0-444B-8957-A3773F02200E}", progFiles);
-            path = path.Replace("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", progFilesX86);
-            path = path.Replace("{F38BF404-1D43-42F2-9305-67DE0B28FC23}", winDir);
-            path = path.Replace("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}", sys32);
-            return path;
+            path = ReplaceGuidToken(path, "{6D809377-6AF0-444B-8957-A3773F02200E}", progFiles);
+            path = ReplaceGuidToken(path, "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", progFilesX86);
+            path = ReplaceGuidToken(path, "{F38BF404-1D43-42F2-9305-67DE0B28FC23}", winDir);
+            path = ReplaceGuidToken(path, "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}", sys32);
+            path = ReplaceGuidToken(path, "{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}", sysX86);
+            path = ReplaceGuidToken(path, "{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}", localApp);
+            path = ReplaceGuidToken(path, "{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}", roamingApp);
+            path = ReplaceGuidToken(path, "{5E6C858F-0E22-4760-9AFE-EA3317B67173}", userProf);
+            path = ReplaceGuidToken(path, "{62AB5D82-FDC1-4DC3-A9DD-070D1D495D97}", commonApp);
+            path = ReplaceGuidToken(path, "{A77F5D77-2E2B-44C3-A6A2-ABA601054A51}", programs);
+            return Environment.ExpandEnvironmentVariables(path);
+        }
+
+        public static string ResolveWindowsAppsAumid(string exePath)
+        {
+            if (string.IsNullOrEmpty(exePath)) return "";
+            try
+            {
+                string marker = "\\WindowsApps\\";
+                int idx = exePath.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) return "";
+
+                int start = idx + marker.Length;
+                if (start >= exePath.Length) return "";
+
+                int nextSlash = exePath.IndexOfAny(new char[] { '\\', '/' }, start);
+                string pkgFullName = nextSlash > start ? exePath.Substring(start, nextSlash - start) : exePath.Substring(start);
+                if (string.IsNullOrEmpty(pkgFullName)) return "";
+
+                int firstUnderscore = pkgFullName.IndexOf('_');
+                int lastUnderscore = pkgFullName.LastIndexOf('_');
+                if (firstUnderscore <= 0 || lastUnderscore <= firstUnderscore || lastUnderscore >= pkgFullName.Length - 1)
+                {
+                    return "";
+                }
+                string familyName = pkgFullName.Substring(0, firstUnderscore) + "_" + pkgFullName.Substring(lastUnderscore + 1);
+                string pkgRoot = exePath.Substring(0, start) + pkgFullName;
+                string manifestPath = IOPath.Combine(pkgRoot, "AppxManifest.xml");
+
+                string appId = "App";
+                if (File.Exists(manifestPath))
+                {
+                    XmlDocument doc = new XmlDocument();
+                    doc.Load(manifestPath);
+                    XmlNodeList apps = doc.GetElementsByTagName("Application");
+                    if (apps != null && apps.Count > 0 && apps[0].Attributes != null)
+                    {
+                        XmlAttribute idAttr = apps[0].Attributes["Id"];
+                        if (idAttr != null && !string.IsNullOrEmpty(idAttr.Value))
+                        {
+                            appId = idAttr.Value.Trim();
+                        }
+                    }
+                }
+                return familyName + "!" + appId;
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        public static bool ResolveSpecialLaunchTarget(string processName, string exePath, string packageAumid, out string launchCmd, out string launchArgs)
+        {
+            launchCmd = "";
+            launchArgs = "";
+            try
+            {
+                if (!string.IsNullOrEmpty(packageAumid))
+                {
+                    launchCmd = "explorer.exe";
+                    launchArgs = "shell:AppsFolder\\" + packageAumid;
+                    return true;
+                }
+
+                if (string.Equals(processName, "wallpaper32", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(processName, "wallpaper64", StringComparison.OrdinalIgnoreCase))
+                {
+                    string baseDir = !string.IsNullOrEmpty(exePath) ? IOPath.GetDirectoryName(exePath) : "";
+                    if (!string.IsNullOrEmpty(baseDir))
+                    {
+                        string launcher = IOPath.Combine(baseDir, "launcher.exe");
+                        if (File.Exists(launcher))
+                        {
+                            launchCmd = launcher;
+                            return true;
+                        }
+                        string uiExe = IOPath.Combine(baseDir, IOPath.Combine("bin", "wallpaperui.exe"));
+                        if (File.Exists(uiExe))
+                        {
+                            launchCmd = uiExe;
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                if (string.Equals(processName, "steam", StringComparison.OrdinalIgnoreCase))
+                {
+                    launchCmd = "steam://open/main";
+                    return true;
+                }
+
+                if (string.Equals(processName, "sunshine", StringComparison.OrdinalIgnoreCase))
+                {
+                    int webPort = ResolveSunshineWebPort(exePath);
+                    launchCmd = "https://localhost:" + webPort.ToString(CultureInfo.InvariantCulture);
+                    return true;
+                }
+
+                if (string.Equals(processName, "nvcontainer", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(processName, "NVDisplay.Container", StringComparison.OrdinalIgnoreCase))
+                {
+                    string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                    string nvApp = IOPath.Combine(pf, "NVIDIA Corporation\\NVIDIA App\\CEF\\NVIDIA App.exe");
+                    if (File.Exists(nvApp))
+                    {
+                        launchCmd = nvApp;
+                        return true;
+                    }
+
+                    string winAppsDir = IOPath.Combine(pf, "WindowsApps");
+                    if (Directory.Exists(winAppsDir))
+                    {
+                        try
+                        {
+                            string[] dirs = Directory.GetDirectories(winAppsDir, "NVIDIACorp.NVIDIAControlPanel_*");
+                            if (dirs != null && dirs.Length > 0)
+                            {
+                                string nvAumid = ResolveWindowsAppsAumid(IOPath.Combine(dirs[0], "nvcplui.exe"));
+                                if (!string.IsNullOrEmpty(nvAumid))
+                                {
+                                    launchCmd = "explorer.exe";
+                                    launchArgs = "shell:AppsFolder\\" + nvAumid;
+                                    return true;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    launchCmd = "nvcplui.exe";
+                    return true;
+                }
+
+                if (string.Equals(processName, "MoNotificationUx", StringComparison.OrdinalIgnoreCase))
+                {
+                    launchCmd = "explorer.exe";
+                    launchArgs = "ms-settings:windowsupdate";
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static int ResolveSunshineWebPort(string exePath)
+        {
+            int webPort = 47990;
+            try
+            {
+                List<string> confPaths = new List<string>();
+                if (!string.IsNullOrEmpty(exePath))
+                {
+                    string dir = IOPath.GetDirectoryName(exePath);
+                    if (!string.IsNullOrEmpty(dir))
+                    {
+                        confPaths.Add(IOPath.Combine(dir, IOPath.Combine("config", "sunshine.conf")));
+                    }
+                }
+                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                confPaths.Add(IOPath.Combine(pf, "Apollo\\config\\sunshine.conf"));
+                confPaths.Add(IOPath.Combine(pf, "Sunshine\\config\\sunshine.conf"));
+
+                for (int i = 0; i < confPaths.Count; i++)
+                {
+                    string cp = confPaths[i];
+                    if (!File.Exists(cp)) continue;
+                    string[] lines = File.ReadAllLines(cp);
+                    for (int l = 0; l < lines.Length; l++)
+                    {
+                        string line = lines[l].Trim();
+                        if (string.IsNullOrEmpty(line) || line.StartsWith("#")) continue;
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string key = line.Substring(0, eq).Trim();
+                        if (string.Equals(key, "port", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string val = line.Substring(eq + 1).Trim();
+                            int basePort;
+                            if (int.TryParse(val, out basePort) && basePort > 0 && basePort < 65535)
+                            {
+                                return basePort + 1;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            catch { }
+            return webPort;
+        }
+
+        private static string NormalizeTrayKey(string exeName)
+        {
+            if (string.IsNullOrEmpty(exeName)) return "";
+            if (string.Equals(exeName, "nvcontainer", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(exeName, "NVDisplay.Container", StringComparison.OrdinalIgnoreCase))
+            {
+                return "nvidia-tray";
+            }
+            return exeName;
         }
 
         private static ImageSource ImageFromPngBytes(byte[] bytes)
@@ -841,43 +1069,66 @@ namespace MacOSTahoe
                                     }
 
                                     List<Process> procs;
-                                    if (runningMap.TryGetValue(exeName, out procs) && procs.Count > 0)
+                                    string trayKey = NormalizeTrayKey(exeName);
+                                    if (runningMap.TryGetValue(exeName, out procs) && procs.Count > 0 && !trayApps.ContainsKey(trayKey))
                                     {
                                         long mem = 0;
-                                        IntPtr mainHwnd = IntPtr.Zero;
                                         int mainPid = procs[0].Id;
+                                        List<int> pids = new List<int>(procs.Count);
+                                        string liveExePath = File.Exists(resolved) ? resolved : "";
                                         for (int pIdx = 0; pIdx < procs.Count; pIdx++)
                                         {
                                             try
                                             {
+                                                pids.Add(procs[pIdx].Id);
                                                 mem += procs[pIdx].WorkingSet64 / (1024 * 1024);
-                                                if (mainHwnd == IntPtr.Zero && procs[pIdx].MainWindowHandle != IntPtr.Zero)
+                                                if (procs[pIdx].MainWindowHandle != IntPtr.Zero)
                                                 {
-                                                    mainHwnd = procs[pIdx].MainWindowHandle;
                                                     mainPid = procs[pIdx].Id;
+                                                }
+                                                if (string.IsNullOrEmpty(liveExePath))
+                                                {
+                                                    string safeExe = NativeMethods.GetProcessImagePathSafe((uint)procs[pIdx].Id);
+                                                    if (!string.IsNullOrEmpty(safeExe) && File.Exists(safeExe))
+                                                    {
+                                                        liveExePath = safeExe;
+                                                    }
                                                 }
                                             }
                                             catch { }
                                         }
 
+                                        string finalExePath = !string.IsNullOrEmpty(liveExePath) ? liveExePath : resolved;
+                                        IntPtr bestHwnd = FindBestLiveAppWindow(exeName, pids);
+                                        if (bestHwnd != IntPtr.Zero)
+                                        {
+                                            uint wPid = 0;
+                                            NativeMethods.GetWindowThreadProcessId(bestHwnd, out wPid);
+                                            if (wPid != 0) mainPid = (int)wPid;
+                                        }
+
                                         ImageSource icon = ImageFromPngBytes(iconBytes);
-                                        if (icon == null) icon = ExtractIconFromExe(resolved);
+                                        if (icon == null) icon = ExtractIconFromExe(finalExePath);
                                         if (icon == null && ShellController.Instance != null)
                                         {
                                             icon = ShellController.Instance.ResolveDynamicIcon(exeName, (uint)mainPid);
                                         }
 
-                                        string friendlyName = FormatFriendlyName(exeName, tip, resolved);
+                                        string friendlyName = FormatFriendlyName(exeName, tip, finalExePath);
 
-                                        trayApps[exeName] = new BackgroundAppItem
+                                        trayApps[trayKey] = new BackgroundAppItem
                                         {
                                             Pid = mainPid,
+                                            Pids = pids,
                                             ProcessName = exeName,
                                             DisplayName = friendlyName,
-                                            ExePath = resolved,
+                                            ExePath = finalExePath,
+                                            PackageAumid = ResolveWindowsAppsAumid(finalExePath),
                                             MemoryMb = mem,
                                             Icon = icon,
-                                            Hwnd = mainHwnd
+                                            Hwnd = bestHwnd,
+                                            HasVisibleWindow = (bestHwnd != IntPtr.Zero),
+                                            IsMinimized = (bestHwnd != IntPtr.Zero && NativeMethods.IsIconic(bestHwnd))
                                         };
                                     }
                                 }
@@ -898,23 +1149,24 @@ namespace MacOSTahoe
                 for (int u = 0; u < knownTrayUtilities.Length; u++)
                 {
                     string utilName = knownTrayUtilities[u];
-                    if (trayApps.ContainsKey(utilName)) continue;
+                    string trayKey = NormalizeTrayKey(utilName);
+                    if (trayApps.ContainsKey(trayKey)) continue;
 
                     List<Process> procs;
                     if (runningMap.TryGetValue(utilName, out procs) && procs.Count > 0)
                     {
                         long mem = 0;
-                        IntPtr mainHwnd = IntPtr.Zero;
                         int mainPid = procs[0].Id;
+                        List<int> pids = new List<int>(procs.Count);
                         string exePath = "";
                         for (int pIdx = 0; pIdx < procs.Count; pIdx++)
                         {
                             try
                             {
+                                pids.Add(procs[pIdx].Id);
                                 mem += procs[pIdx].WorkingSet64 / (1024 * 1024);
-                                if (mainHwnd == IntPtr.Zero && procs[pIdx].MainWindowHandle != IntPtr.Zero)
+                                if (procs[pIdx].MainWindowHandle != IntPtr.Zero)
                                 {
-                                    mainHwnd = procs[pIdx].MainWindowHandle;
                                     mainPid = procs[pIdx].Id;
                                 }
                                 if (string.IsNullOrEmpty(exePath))
@@ -929,6 +1181,14 @@ namespace MacOSTahoe
                             catch { }
                         }
 
+                        IntPtr bestHwnd = FindBestLiveAppWindow(utilName, pids);
+                        if (bestHwnd != IntPtr.Zero)
+                        {
+                            uint wPid = 0;
+                            NativeMethods.GetWindowThreadProcessId(bestHwnd, out wPid);
+                            if (wPid != 0) mainPid = (int)wPid;
+                        }
+
                         ImageSource icon = ExtractIconFromExe(exePath);
                         if (icon == null && ShellController.Instance != null)
                         {
@@ -936,15 +1196,19 @@ namespace MacOSTahoe
                         }
 
                         string friendly = FormatFriendlyName(utilName, "", exePath);
-                        trayApps[utilName] = new BackgroundAppItem
+                        trayApps[trayKey] = new BackgroundAppItem
                         {
                             Pid = mainPid,
+                            Pids = pids,
                             ProcessName = utilName,
                             DisplayName = friendly,
                             ExePath = exePath,
+                            PackageAumid = ResolveWindowsAppsAumid(exePath),
                             MemoryMb = mem,
                             Icon = icon,
-                            Hwnd = mainHwnd
+                            Hwnd = bestHwnd,
+                            HasVisibleWindow = (bestHwnd != IntPtr.Zero),
+                            IsMinimized = (bestHwnd != IntPtr.Zero && NativeMethods.IsIconic(bestHwnd))
                         };
                     }
                 }
@@ -1027,11 +1291,17 @@ namespace MacOSTahoe
                 BorderBrush = LiquidGlassTheme.DividerBrush,
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 8, 10, 8),
-                Margin = new Thickness(0, 0, 0, 6)
+                Margin = new Thickness(0, 0, 0, 6),
+                Cursor = Cursors.Hand
             };
 
             row.MouseEnter += delegate { row.Background = LiquidGlassTheme.CreateHoverPillBrush(); };
             row.MouseLeave += delegate { row.Background = LiquidGlassTheme.CreateGlassTileBrush(false); };
+            row.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                RestoreBackgroundApp(app);
+            };
 
             Grid g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) }); // Icon
@@ -1091,9 +1361,10 @@ namespace MacOSTahoe
                 Foreground = LiquidGlassTheme.PrimaryTextBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
+            string stateLabel = app.HasVisibleWindow ? (app.IsMinimized ? "Свёрнуто" : "Открыто") : "В трее";
             TextBlock subText = new TextBlock
             {
-                Text = string.Format("{0}.exe • {1} МБ ОЗУ • В трее", app.ProcessName, app.MemoryMb),
+                Text = string.Format("{0}.exe • {1} МБ ОЗУ • {2}", app.ProcessName, app.MemoryMb, stateLabel),
                 FontSize = 10.5,
                 Foreground = LiquidGlassTheme.MutedTextBrush,
                 Margin = new Thickness(0, 1, 0, 0),
@@ -1186,49 +1457,251 @@ namespace MacOSTahoe
             return row;
         }
 
+        private static IntPtr FindBestLiveAppWindow(string processName, List<int> pids)
+        {
+            if (!string.IsNullOrEmpty(processName))
+            {
+                IntPtr h = ShellController.FindProcessWindow(processName);
+                if (h != IntPtr.Zero) return h;
+
+                if (string.Equals(processName, "wallpaper32", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(processName, "wallpaper64", StringComparison.OrdinalIgnoreCase))
+                {
+                    h = ShellController.FindProcessWindow("wallpaperui");
+                    if (h != IntPtr.Zero) return h;
+                }
+                else if (string.Equals(processName, "nvcontainer", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(processName, "NVDisplay.Container", StringComparison.OrdinalIgnoreCase))
+                {
+                    h = ShellController.FindProcessWindow("NVIDIA App");
+                    if (h != IntPtr.Zero) return h;
+                    h = ShellController.FindProcessWindow("nvcplui");
+                    if (h != IntPtr.Zero) return h;
+                }
+            }
+
+            if (pids == null || pids.Count == 0) return IntPtr.Zero;
+
+            HashSet<uint> pidSet = new HashSet<uint>();
+            for (int i = 0; i < pids.Count; i++)
+            {
+                if (pids[i] > 0) pidSet.Add((uint)pids[i]);
+            }
+            if (pidSet.Count == 0) return IntPtr.Zero;
+
+            IntPtr foundTitled = IntPtr.Zero;
+            IntPtr foundUntitled = IntPtr.Zero;
+            NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lp)
+            {
+                if (hWnd == IntPtr.Zero || !NativeMethods.IsWindow(hWnd)) return true;
+                bool hiddenBySpace = ShellController.Instance != null && ShellController.Instance.IsWindowHiddenBySpaces(hWnd);
+                if (!NativeMethods.IsWindowVisible(hWnd) && !hiddenBySpace) return true;
+
+                if (!hiddenBySpace)
+                {
+                    int cloaked = 0;
+                    NativeMethods.DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int));
+                    if (cloaked != 0) return true;
+                }
+
+                bool coversMon = NativeMethods.CoversWholeMonitor(hWnd);
+                if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero && !coversMon) return true;
+
+                int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+                if (((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0 ||
+                     (exStyle & NativeMethods.WS_EX_NOACTIVATE) != 0) && !coversMon)
+                {
+                    return true;
+                }
+
+                bool isIconic = NativeMethods.IsIconic(hWnd);
+                if (!isIconic && !hiddenBySpace && !coversMon)
+                {
+                    NativeMethods.RECT rc;
+                    if (NativeMethods.GetWindowRect(hWnd, out rc))
+                    {
+                        if (rc.Right - rc.Left < 40 || rc.Bottom - rc.Top < 40) return true;
+                    }
+                }
+
+                uint pid = 0;
+                NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == 0) return true;
+
+                StringBuilder cls = new StringBuilder(96);
+                NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
+                string clsName = cls.ToString();
+                if (clsName == "CEF-OSC-WIDGET") return true;
+
+                uint hostedPid = ShellController.ResolveHostedAppPid(hWnd, pid, clsName);
+                if (!pidSet.Contains(pid) && !pidSet.Contains(hostedPid)) return true;
+
+                string rawTitle = NativeMethods.GetWindowTextSafe(hWnd);
+                if (ShellController.IsIgnoredChromiumHelperWindow(clsName, rawTitle, coversMon)) return true;
+
+                if (!string.IsNullOrEmpty(rawTitle))
+                {
+                    foundTitled = hWnd;
+                    return false;
+                }
+                if (foundUntitled == IntPtr.Zero) foundUntitled = hWnd;
+                return true;
+            }, IntPtr.Zero);
+
+            return foundTitled != IntPtr.Zero ? foundTitled : foundUntitled;
+        }
+
+        private static string ResolveLiveExePath(BackgroundAppItem app)
+        {
+            if (app == null) return "";
+            if (!string.IsNullOrEmpty(app.ExePath) && File.Exists(app.ExePath))
+            {
+                return app.ExePath;
+            }
+            if (app.Pids != null)
+            {
+                for (int i = 0; i < app.Pids.Count; i++)
+                {
+                    if (app.Pids[i] <= 0) continue;
+                    string path = NativeMethods.GetProcessImagePathSafe((uint)app.Pids[i]);
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path)) return path;
+                }
+            }
+            if (app.Pid > 0)
+            {
+                string p = NativeMethods.GetProcessImagePathSafe((uint)app.Pid);
+                if (!string.IsNullOrEmpty(p) && File.Exists(p)) return p;
+            }
+            return app.ExePath ?? "";
+        }
+
+        private void ActivateResolvedWindow(BackgroundAppItem app, IntPtr target)
+        {
+            if (ShellController.Instance != null)
+            {
+                ShellController.Instance.RevealWindowForActivation(target);
+            }
+            bool activated = NativeMethods.TryForceForegroundWindow(target);
+            uint pid = 0;
+            NativeMethods.GetWindowThreadProcessId(target, out pid);
+            if (pid != 0)
+            {
+                StringBuilder cls = new StringBuilder(96);
+                NativeMethods.GetClassName(target, cls, cls.Capacity);
+                pid = ShellController.ResolveHostedAppPid(target, pid, cls.ToString());
+                if (!activated && !NativeMethods.IsCurrentProcessElevated() &&
+                    pid != 0 && NativeMethods.IsProcessElevated(pid))
+                {
+                    if (ShellController.Instance != null)
+                    {
+                        string label = !string.IsNullOrEmpty(app.DisplayName) ? app.DisplayName : "Приложение";
+                        ShellController.Instance.ShowOsd("shield", label + ": окно от админа — перезапустите Tahoe от админа", -1.0);
+                    }
+                }
+                if (ShellController.Instance != null && pid != 0 && pid != ShellController.Instance.SelfPid)
+                {
+                    ShellController.Instance.NoteWindowActivated(pid, target);
+                }
+            }
+        }
+
+        private static IntPtr FindStrictHiddenAppFrameWindow(List<int> pids)
+        {
+            if (pids == null || pids.Count == 0) return IntPtr.Zero;
+            HashSet<uint> pidSet = new HashSet<uint>();
+            for (int i = 0; i < pids.Count; i++)
+            {
+                if (pids[i] > 0) pidSet.Add((uint)pids[i]);
+            }
+            if (pidSet.Count == 0) return IntPtr.Zero;
+
+            const int WS_SYSMENU = 0x00080000;
+            IntPtr found = IntPtr.Zero;
+            NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lp)
+            {
+                if (hWnd == IntPtr.Zero || !NativeMethods.IsWindow(hWnd)) return true;
+                if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true;
+
+                int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
+                if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0 ||
+                    (exStyle & NativeMethods.WS_EX_NOACTIVATE) != 0)
+                {
+                    return true;
+                }
+
+                int style = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_STYLE);
+                if ((style & NativeMethods.WS_CAPTION) != NativeMethods.WS_CAPTION) return true;
+                if ((style & (WS_SYSMENU | NativeMethods.WS_THICKFRAME)) == 0) return true;
+
+                uint pid = 0;
+                NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == 0 || !pidSet.Contains(pid)) return true;
+
+                StringBuilder cls = new StringBuilder(96);
+                NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
+                string clsName = cls.ToString();
+                if (clsName.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase) ||
+                    clsName == "IME" || clsName == "MSCTFIME UI" ||
+                    clsName.IndexOf("GDI+", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    clsName == "CEF-OSC-WIDGET" || clsName == "ApplicationFrameWindow")
+                {
+                    return true;
+                }
+
+                string title = NativeMethods.GetWindowTextSafe(hWnd);
+                if (string.IsNullOrEmpty(title)) return true;
+
+                NativeMethods.RECT rc;
+                if (NativeMethods.GetWindowRect(hWnd, out rc))
+                {
+                    if (rc.Right - rc.Left < 240 || rc.Bottom - rc.Top < 160) return true;
+                }
+
+                found = hWnd;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
         private void RestoreBackgroundApp(BackgroundAppItem app)
         {
+            if (app == null) return;
             _isClosing = false;
             Hide();
             try
             {
-                if (app.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(app.Hwnd))
+                // Tier 1: live visible or space-hidden window across all matching process PIDs / companion UI
+                IntPtr target = FindBestLiveAppWindow(app.ProcessName, app.Pids);
+                if (target != IntPtr.Zero)
                 {
-                    NativeMethods.ShowWindow(app.Hwnd, NativeMethods.SW_RESTORE);
-                    NativeMethods.ShowWindow(app.Hwnd, NativeMethods.SW_SHOW);
-                    NativeMethods.ForceForegroundWindow(app.Hwnd);
+                    ActivateResolvedWindow(app, target);
                     return;
                 }
 
-                bool found = false;
-                NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lp)
+                // Tier 2: special tray-only / daemon / split-UI / MSIX launch targets
+                string liveExePath = ResolveLiveExePath(app);
+                string aumid = !string.IsNullOrEmpty(app.PackageAumid) ? app.PackageAumid : ResolveWindowsAppsAumid(liveExePath);
+                string specialCmd;
+                string specialArgs;
+                if (ResolveSpecialLaunchTarget(app.ProcessName, liveExePath, aumid, out specialCmd, out specialArgs))
                 {
-                    if (NativeMethods.GetWindow(hWnd, 4) != IntPtr.Zero) return true;
-                    int exStyle = NativeMethods.GetWindowLong(hWnd, NativeMethods.GWL_EXSTYLE);
-                    if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
+                    ShellController.RunProcess(specialCmd, specialArgs);
+                    return;
+                }
 
-                    uint pid;
-                    NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
-                    if (pid == (uint)app.Pid)
-                    {
-                        string title = NativeMethods.GetWindowTextSafe(hWnd);
-                        if (!string.IsNullOrEmpty(title) || NativeMethods.IsIconic(hWnd))
-                        {
-                            NativeMethods.ShowWindow(hWnd, NativeMethods.SW_RESTORE);
-                            NativeMethods.ShowWindow(hWnd, NativeMethods.SW_SHOW);
-                            NativeMethods.ForceForegroundWindow(hWnd);
-                            found = true;
-                            return false;
-                        }
-                    }
-                    return true;
-                }, IntPtr.Zero);
-
-                if (found) return;
-
-                if (!string.IsNullOrEmpty(app.ExePath) && File.Exists(app.ExePath))
+                // Tier 3: re-launch single-instance GUI executable so it pops its own tray window
+                if (!string.IsNullOrEmpty(liveExePath) && File.Exists(liveExePath))
                 {
-                    ShellController.RunProcess(app.ExePath, "");
+                    ShellController.RunProcess(liveExePath, "");
+                    return;
+                }
+
+                // Tier 4: last-resort strict hidden framed UI window when no executable path is available
+                IntPtr hiddenFrame = FindStrictHiddenAppFrameWindow(app.Pids);
+                if (hiddenFrame != IntPtr.Zero)
+                {
+                    NativeMethods.ShowWindow(hiddenFrame, NativeMethods.SW_SHOW);
+                    ActivateResolvedWindow(app, hiddenFrame);
                 }
             }
             catch { }
@@ -1236,6 +1709,9 @@ namespace MacOSTahoe
 
         private void KillBackgroundApp(BackgroundAppItem app)
         {
+            if (app == null) return;
+            int killed = 0;
+            bool accessDenied = false;
             try
             {
                 if (!string.IsNullOrEmpty(app.ProcessName))
@@ -1243,7 +1719,20 @@ namespace MacOSTahoe
                     Process[] procs = Process.GetProcessesByName(app.ProcessName);
                     for (int i = 0; i < procs.Length; i++)
                     {
-                        try { procs[i].Kill(); } catch { }
+                        try
+                        {
+                            procs[i].Kill();
+                            killed++;
+                        }
+                        catch (Win32Exception)
+                        {
+                            accessDenied = true;
+                        }
+                        catch (UnauthorizedAccessException)
+                        {
+                            accessDenied = true;
+                        }
+                        catch { }
                         finally { try { procs[i].Dispose(); } catch { } }
                     }
                 }
@@ -1252,10 +1741,25 @@ namespace MacOSTahoe
                     using (Process p = Process.GetProcessById(app.Pid))
                     {
                         p.Kill();
+                        killed++;
                     }
                 }
             }
+            catch (Win32Exception)
+            {
+                accessDenied = true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                accessDenied = true;
+            }
             catch { }
+
+            if (killed == 0 && accessDenied && !NativeMethods.IsCurrentProcessElevated() && ShellController.Instance != null)
+            {
+                string label = !string.IsNullOrEmpty(app.DisplayName) ? app.DisplayName : "процесс";
+                ShellController.Instance.ShowOsd("shield", "Нет прав для завершения " + label + " — запустите Tahoe от админа", -1.0);
+            }
 
             DispatcherTimer delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
             delay.Tick += delegate
