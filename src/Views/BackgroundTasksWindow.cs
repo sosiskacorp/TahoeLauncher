@@ -1614,6 +1614,7 @@ namespace MacOSTahoe
             row.MouseRightButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
+                TrayIconHelper.PreGrantForegroundForDirectTray(app.Pids, app.ProcessName);
                 _isClosing = false;
                 Hide();
                 string label = !string.IsNullOrEmpty(app.DisplayName) ? app.DisplayName : "Программа";
@@ -2090,22 +2091,7 @@ namespace MacOSTahoe
                 return;
             }
 
-            bool alreadyShown = (ShellController.Instance != null && ShellController.Instance.TaskbarTemporarilyShown);
-            bool shouldAutoHide = (ShellController.Instance != null &&
-                                   ShellController.Instance.Config != null &&
-                                   ShellController.Instance.Config.HideWindowsTaskbar &&
-                                   !alreadyShown);
-
-            if (ShellController.Instance != null)
-            {
-                ShellController.Instance.TaskbarTemporarilyShown = true;
-            }
-            _trayActivationInProgress = true;
-            if (shouldAutoHide)
-            {
-                StartTrayAutoHideWatcher();
-            }
-
+            List<int> pidsCopy = app.Pids != null ? new List<int>(app.Pids) : new List<int>();
             string procName = app.ProcessName ?? "";
             string dispName = app.DisplayName ?? "";
             string tip = app.TrayTooltip ?? "";
@@ -2113,6 +2099,46 @@ namespace MacOSTahoe
 
             ThreadPool.QueueUserWorkItem(delegate
             {
+                // 1. Direct zero-taskbar trigger (e.g. fyne.io/systray SystrayClass apps like net-merge)
+                if (TrayIconHelper.TryTriggerDirectTrayIcon(pidsCopy, procName, contextMenu))
+                {
+                    return;
+                }
+
+                // 2. Fallback to UIA + temporary native tray activation for arbitrary tray apps
+                bool prepared = false;
+                if (uiDisp != null && !uiDisp.HasShutdownStarted)
+                {
+                    try
+                    {
+                        uiDisp.Invoke(new Action(delegate
+                        {
+                            bool alreadyShown = (ShellController.Instance != null && ShellController.Instance.TaskbarTemporarilyShown);
+                            bool shouldAutoHide = (ShellController.Instance != null &&
+                                                   ShellController.Instance.Config != null &&
+                                                   ShellController.Instance.Config.HideWindowsTaskbar &&
+                                                   !alreadyShown);
+
+                            if (ShellController.Instance != null)
+                            {
+                                ShellController.Instance.TaskbarTemporarilyShown = true;
+                            }
+                            _trayActivationInProgress = true;
+                            if (shouldAutoHide)
+                            {
+                                StartTrayAutoHideWatcher();
+                            }
+                            prepared = true;
+                        }));
+                    }
+                    catch { }
+                }
+
+                if (!prepared)
+                {
+                    _trayActivationInProgress = true;
+                }
+
                 bool ok = false;
                 try
                 {
@@ -2128,7 +2154,7 @@ namespace MacOSTahoe
                     _trayActivationInProgress = false;
                 }
 
-                if (!ok && uiDisp != null)
+                if (!ok && uiDisp != null && !uiDisp.HasShutdownStarted)
                 {
                     try
                     {
@@ -2145,6 +2171,7 @@ namespace MacOSTahoe
         private void RestoreBackgroundApp(BackgroundAppItem app)
         {
             if (app == null) return;
+            TrayIconHelper.PreGrantForegroundForDirectTray(app.Pids, app.ProcessName);
             _isClosing = false;
             Hide();
             try

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -26,6 +28,11 @@ namespace MacOSTahoe
         private const uint MouseEventfLeftUp = 0x0004;
         private const uint MouseEventfRightDown = 0x0008;
         private const uint MouseEventfRightUp = 0x0010;
+
+        private const uint WmUserSystray = 0x0401;
+        private const int FyneSystrayUid = 100;
+        private const int WmLbuttonUp = 0x0202;
+        private const int WmRbuttonUp = 0x0205;
 
         public static volatile string LastDiagnostic = "";
 
@@ -119,6 +126,9 @@ namespace MacOSTahoe
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+        [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
+        private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int ElementFromHandleFn(IntPtr self, IntPtr hwnd, out IntPtr element);
 
@@ -158,6 +168,144 @@ namespace MacOSTahoe
         public static int GetNativeInputStructSize()
         {
             return Marshal.SizeOf(typeof(INPUT));
+        }
+
+        public static bool IsDirectSystrayWindowClass(string className)
+        {
+            return string.Equals(className, "SystrayClass", StringComparison.Ordinal);
+        }
+
+        public static bool TryFindDirectSystrayWindow(IList<int> pids, string processName, out IntPtr targetHwnd, out uint targetPid)
+        {
+            targetHwnd = IntPtr.Zero;
+            targetPid = 0;
+
+            HashSet<int> candidatePids = new HashSet<int>();
+            if (pids != null)
+            {
+                for (int i = 0; i < pids.Count; i++)
+                {
+                    if (pids[i] > 0) candidatePids.Add(pids[i]);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(processName))
+            {
+                try
+                {
+                    Process[] byName = Process.GetProcessesByName(processName);
+                    for (int i = 0; i < byName.Length; i++)
+                    {
+                        try { candidatePids.Add(byName[i].Id); }
+                        catch { }
+                        finally { try { byName[i].Dispose(); } catch { } }
+                    }
+                }
+                catch { }
+            }
+
+            IntPtr foundHwnd = IntPtr.Zero;
+            uint foundPid = 0;
+
+            NativeMethods.EnumWindowsProc enumCb = delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                string cls = ReadWindowClass(hwnd);
+                if (!IsDirectSystrayWindowClass(cls)) return true;
+
+                uint winPid = 0;
+                NativeMethods.GetWindowThreadProcessId(hwnd, out winPid);
+                if (winPid == 0) return true;
+
+                bool matched = candidatePids.Contains((int)winPid);
+                if (!matched && !string.IsNullOrEmpty(processName))
+                {
+                    try
+                    {
+                        string imgPath = NativeMethods.GetProcessImagePathSafe(winPid);
+                        if (!string.IsNullOrEmpty(imgPath))
+                        {
+                            string imgName = Path.GetFileNameWithoutExtension(imgPath);
+                            if (string.Equals(imgName, processName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                matched = true;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                if (matched)
+                {
+                    foundHwnd = hwnd;
+                    foundPid = winPid;
+                    return false;
+                }
+
+                return true;
+            };
+
+            NativeMethods.EnumWindows(enumCb, IntPtr.Zero);
+            GC.KeepAlive(enumCb);
+
+            targetHwnd = foundHwnd;
+            targetPid = foundPid;
+            return foundHwnd != IntPtr.Zero;
+        }
+
+        public static bool CanTriggerDirectTrayMenu(IList<int> pids, string processName)
+        {
+            IntPtr h;
+            uint p;
+            return TryFindDirectSystrayWindow(pids, processName, out h, out p);
+        }
+
+        public static void PreGrantForegroundForDirectTray(IList<int> pids, string processName)
+        {
+            try
+            {
+                IntPtr h;
+                uint p;
+                if (TryFindDirectSystrayWindow(pids, processName, out h, out p) && p != 0)
+                {
+                    NativeMethods.AllowSetForegroundWindow((int)p);
+                }
+                else
+                {
+                    NativeMethods.AllowSetForegroundWindow(-1);
+                }
+            }
+            catch { }
+        }
+
+        public static bool TryTriggerDirectTrayIcon(IList<int> pids, string processName, bool contextMenu)
+        {
+            IntPtr hwnd;
+            uint pid;
+            if (!TryFindDirectSystrayWindow(pids, processName, out hwnd, out pid))
+            {
+                LastDiagnostic = "direct:not-found";
+                return false;
+            }
+
+            WaitForMouseButtonsUp(400);
+            Thread.Sleep(30);
+
+            if (pid != 0)
+            {
+                NativeMethods.AllowSetForegroundWindow((int)pid);
+            }
+
+            IntPtr lParam = new IntPtr(contextMenu ? WmRbuttonUp : WmLbuttonUp);
+            bool posted = PostMessageW(hwnd, WmUserSystray, new IntPtr(FyneSystrayUid), lParam);
+            if (posted)
+            {
+                LastDiagnostic = "direct:posted:0x" + hwnd.ToInt64().ToString("X") + ":pid=" + pid;
+                return true;
+            }
+
+            int err = Marshal.GetLastWin32Error();
+            LastDiagnostic = "direct:post-failed:err=" + err;
+            return false;
         }
 
         private static Delegate GetVTableMethod(IntPtr comPtr, int slotIndex, Type delegateType)
