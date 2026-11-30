@@ -26,6 +26,7 @@ namespace MacOSTahoe
         public List<int> Pids = new List<int>();
         public string ProcessName;
         public string DisplayName;
+        public string TrayTooltip = "";
         public string ExePath;
         public string PackageAumid = "";
         public long MemoryMb;
@@ -1059,7 +1060,7 @@ namespace MacOSTahoe
 
                 if (string.Equals(processName, "net-merge-tray", StringComparison.OrdinalIgnoreCase))
                 {
-                    launchCmd = "@native-tray";
+                    launchCmd = "@tray-context";
                     launchArgs = "net-merge: выберите значок в системном трее";
                     return true;
                 }
@@ -1356,7 +1357,22 @@ namespace MacOSTahoe
 
                                     List<Process> procs;
                                     string trayKey = NormalizeTrayKey(exeName);
-                                    if (runningMap.TryGetValue(exeName, out procs) && procs.Count > 0 && !trayApps.ContainsKey(trayKey))
+                                    BackgroundAppItem existingTray;
+                                    if (trayApps.TryGetValue(trayKey, out existingTray))
+                                    {
+                                        if (string.IsNullOrEmpty(existingTray.TrayTooltip) && !string.IsNullOrEmpty(tip))
+                                        {
+                                            existingTray.TrayTooltip = tip;
+                                            existingTray.DisplayName = FormatFriendlyName(exeName, tip, existingTray.ExePath);
+                                        }
+                                        if (existingTray.Icon == null && iconBytes != null)
+                                        {
+                                            existingTray.Icon = ImageFromPngBytes(iconBytes);
+                                        }
+                                        continue;
+                                    }
+
+                                    if (runningMap.TryGetValue(exeName, out procs) && procs.Count > 0)
                                     {
                                         long mem = 0;
                                         int mainPid = procs[0].Id;
@@ -1408,6 +1424,7 @@ namespace MacOSTahoe
                                             Pids = pids,
                                             ProcessName = exeName,
                                             DisplayName = friendlyName,
+                                            TrayTooltip = tip,
                                             ExePath = finalExePath,
                                             PackageAumid = ResolveWindowsAppsAumid(finalExePath),
                                             MemoryMb = mem,
@@ -1578,7 +1595,8 @@ namespace MacOSTahoe
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(10, 8, 10, 8),
                 Margin = new Thickness(0, 0, 0, 6),
-                Cursor = Cursors.Hand
+                Cursor = Cursors.Hand,
+                ToolTip = "ЛКМ — открыть • ПКМ — меню трея"
             };
 
             row.MouseEnter += delegate { row.Background = LiquidGlassTheme.CreateHoverPillBrush(); };
@@ -1587,6 +1605,14 @@ namespace MacOSTahoe
             {
                 e.Handled = true;
                 RestoreBackgroundApp(app);
+            };
+            row.MouseRightButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                _isClosing = false;
+                Hide();
+                string label = !string.IsNullOrEmpty(app.DisplayName) ? app.DisplayName : "Программа";
+                ActivateViaTrayOrFallback(app, true, label + ": выберите значок в системном трее");
             };
 
             Grid g = new Grid();
@@ -2011,6 +2037,10 @@ namespace MacOSTahoe
             string specialArgs;
             if (ResolveSpecialLaunchTarget(app.ProcessName, liveExePath, aumid, out specialCmd, out specialArgs))
             {
+                if (string.Equals(specialCmd, "@tray-context", StringComparison.OrdinalIgnoreCase))
+                {
+                    return "TRAY_CONTEXT:" + (!string.IsNullOrEmpty(app.TrayTooltip) ? app.TrayTooltip : app.DisplayName);
+                }
                 if (string.Equals(specialCmd, "@native-tray", StringComparison.OrdinalIgnoreCase))
                 {
                     return "TRAY_OVERFLOW:" + specialArgs;
@@ -2024,7 +2054,7 @@ namespace MacOSTahoe
                     IsAnyPidElevated(app.Pids, app.Pid) &&
                     string.Equals(app.ProcessName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase))
                 {
-                    return "TRAY_OVERFLOW:ELEVATED_MSI_AFTERBURNER";
+                    return "TRAY_INVOKE:ELEVATED_MSI_AFTERBURNER";
                 }
 
                 IntPtr hiddenFrame = FindStrictHiddenAppFrameWindow(app.Pids);
@@ -2039,12 +2069,21 @@ namespace MacOSTahoe
                 if (string.Equals(app.ProcessName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase) &&
                     !NativeMethods.IsCurrentProcessElevated())
                 {
-                    return "TRAY_OVERFLOW:ELEVATED_MSI_AFTERBURNER";
+                    return "TRAY_INVOKE:ELEVATED_MSI_AFTERBURNER";
                 }
                 return "EXE:" + liveExePath;
             }
 
             return "TRAY_OVERFLOW:" + app.DisplayName;
+        }
+
+        private void ActivateViaTrayOrFallback(BackgroundAppItem app, bool contextMenu, string fallbackOsdMessage)
+        {
+            if (app != null && TrayIconHelper.TryActivateTrayIcon(app.ProcessName, app.DisplayName, app.TrayTooltip, contextMenu))
+            {
+                return;
+            }
+            OpenNativeTraySafely(fallbackOsdMessage);
         }
 
         private void RestoreBackgroundApp(BackgroundAppItem app)
@@ -2069,9 +2108,13 @@ namespace MacOSTahoe
                 string specialArgs;
                 if (ResolveSpecialLaunchTarget(app.ProcessName, liveExePath, aumid, out specialCmd, out specialArgs))
                 {
-                    if (string.Equals(specialCmd, "@native-tray", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(specialCmd, "@tray-context", StringComparison.OrdinalIgnoreCase))
                     {
-                        OpenNativeTraySafely(specialArgs);
+                        ActivateViaTrayOrFallback(app, true, specialArgs);
+                    }
+                    else if (string.Equals(specialCmd, "@native-tray", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ActivateViaTrayOrFallback(app, false, specialArgs);
                     }
                     else
                     {
@@ -2087,7 +2130,7 @@ namespace MacOSTahoe
                         IsAnyPidElevated(app.Pids, app.Pid) &&
                         string.Equals(app.ProcessName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase))
                     {
-                        OpenNativeTraySafely("MSI Afterburner (от админа): откройте в трее или перезапустите Tahoe от админа");
+                        ActivateViaTrayOrFallback(app, false, "MSI Afterburner (от админа): откройте в трее или перезапустите Tahoe от админа");
                         return;
                     }
 
@@ -2109,15 +2152,15 @@ namespace MacOSTahoe
                     if (string.Equals(app.ProcessName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase) &&
                         !NativeMethods.IsCurrentProcessElevated())
                     {
-                        OpenNativeTraySafely("MSI Afterburner (от админа): откройте в трее или перезапустите Tahoe от админа");
+                        ActivateViaTrayOrFallback(app, false, "MSI Afterburner (от админа): откройте в трее или перезапустите Tahoe от админа");
                         return;
                     }
                     ShellController.RunProcess(liveExePath, "");
                     return;
                 }
 
-                // Tier 5: fallback to Windows tray overflow so pure tray-menu apps are always reachable
-                OpenNativeTraySafely((!string.IsNullOrEmpty(app.DisplayName) ? app.DisplayName : "Программа") + ": выберите значок в системном трее");
+                // Tier 5: fallback via direct UIA tray activation or Windows tray overflow
+                ActivateViaTrayOrFallback(app, false, (!string.IsNullOrEmpty(app.DisplayName) ? app.DisplayName : "Программа") + ": выберите значок в системном трее");
             }
             catch { }
         }
