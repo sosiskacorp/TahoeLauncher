@@ -260,6 +260,7 @@ namespace MacOSTahoe
             _taskmgrBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
+                NativeMethods.AllowSetForegroundWindow(-1);
                 _isClosing = false;
                 Hide();
                 ShellController.RunProcess("taskmgr.exe", "");
@@ -388,6 +389,7 @@ namespace MacOSTahoe
             _settingsTrayBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
+                NativeMethods.AllowSetForegroundWindow(-1);
                 _isClosing = false;
                 Hide();
                 ShellController.RunProcess("explorer.exe", "ms-settings:taskbar");
@@ -480,18 +482,21 @@ namespace MacOSTahoe
 
             footer.Children.Add(CreateFooterChip("play", "Автозагрузка", 0, delegate
             {
+                NativeMethods.AllowSetForegroundWindow(-1);
                 _isClosing = false;
                 Hide();
                 ShellController.RunProcess("explorer.exe", "ms-settings:startupapps");
             }));
             footer.Children.Add(CreateFooterChip("shield", "Службы", 2, delegate
             {
+                NativeMethods.AllowSetForegroundWindow(-1);
                 _isClosing = false;
                 Hide();
                 ShellController.RunProcess("services.msc", "");
             }));
             footer.Children.Add(CreateFooterChip("settings", "Параметры", 4, delegate
             {
+                NativeMethods.AllowSetForegroundWindow(-1);
                 _isClosing = false;
                 Hide();
                 ShellController.RunProcess("explorer.exe", "ms-settings:privacy-backgroundapps");
@@ -803,7 +808,7 @@ namespace MacOSTahoe
         private static bool _trayPeekSawOverflow = false;
         private static int _trayPeekInactiveTicks = 0;
         private static int _trayPeekIdleAfterCloseTicks = 0;
-        private static volatile bool _trayActivationInProgress = false;
+        private static int _trayActivationDepth = 0;
 
         public static bool ShouldAutoHideNativeTrayPeek(
             double elapsedSec,
@@ -871,14 +876,27 @@ namespace MacOSTahoe
         {
             try
             {
-                IntPtr tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
-                if (tray == IntPtr.Zero || !NativeMethods.IsWindowVisible(tray)) return false;
-
                 NativeMethods.POINT pt;
+                if (!NativeMethods.GetCursorPos(out pt)) return false;
+
                 NativeMethods.RECT rc;
-                if (NativeMethods.GetCursorPos(out pt) && NativeMethods.GetWindowRect(tray, out rc))
+                IntPtr tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
+                if (tray != IntPtr.Zero && NativeMethods.IsWindowVisible(tray) &&
+                    NativeMethods.GetWindowRect(tray, out rc) &&
+                    pt.X >= rc.Left && pt.X <= rc.Right && pt.Y >= rc.Top && pt.Y <= rc.Bottom)
                 {
-                    return pt.X >= rc.Left && pt.X <= rc.Right && pt.Y >= rc.Top && pt.Y <= rc.Bottom;
+                    return true;
+                }
+
+                IntPtr secTray = IntPtr.Zero;
+                while ((secTray = NativeMethods.FindWindowEx(IntPtr.Zero, secTray, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                {
+                    if (NativeMethods.IsWindowVisible(secTray) &&
+                        NativeMethods.GetWindowRect(secTray, out rc) &&
+                        pt.X >= rc.Left && pt.X <= rc.Right && pt.Y >= rc.Top && pt.Y <= rc.Bottom)
+                    {
+                        return true;
+                    }
                 }
             }
             catch { }
@@ -925,7 +943,7 @@ namespace MacOSTahoe
                     bool menuOpen = IsTrayPopupMenuOpen();
                     bool cursorOnTaskbar = IsCursorOverNativeTaskbar();
 
-                    if (_trayActivationInProgress)
+                    if (Interlocked.CompareExchange(ref _trayActivationDepth, 0, 0) > 0)
                     {
                         if (overflowOpen || menuOpen) _trayPeekSawOverflow = true;
                         _trayPeekInactiveTicks = 0;
@@ -967,28 +985,45 @@ namespace MacOSTahoe
                 catch
                 {
                     StopTrayAutoHideWatcher();
+                    if (ShellController.Instance != null)
+                    {
+                        ShellController.Instance.TaskbarTemporarilyShown = false;
+                        if (ShellController.Instance.Config != null && ShellController.Instance.Config.HideWindowsTaskbar)
+                        {
+                            NativeMethods.HideNativeTaskbars(true);
+                        }
+                    }
                 }
             }, disp);
             _trayAutoHideTimer.Start();
         }
 
-        private static void OpenNativeTraySafely(string osdMessage)
+        private static void OpenNativeTraySafely(string osdMessage, bool forceStartWatcher = false)
         {
             try
             {
+                bool hideEnabled = (ShellController.Instance != null &&
+                                    ShellController.Instance.Config != null &&
+                                    ShellController.Instance.Config.HideWindowsTaskbar);
                 bool alreadyShown = (ShellController.Instance != null && ShellController.Instance.TaskbarTemporarilyShown);
-                bool shouldAutoHide = (ShellController.Instance != null &&
-                                       ShellController.Instance.Config != null &&
-                                       ShellController.Instance.Config.HideWindowsTaskbar &&
-                                       !alreadyShown);
+                bool shouldAutoHide = hideEnabled && (!alreadyShown || forceStartWatcher);
 
-                if (ShellController.Instance != null)
+                if (hideEnabled && ShellController.Instance != null)
                 {
                     ShellController.Instance.TaskbarTemporarilyShown = true;
                 }
+                Interlocked.Increment(ref _trayActivationDepth);
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    NativeMethods.OpenNativeTrayOverflow();
+                    try
+                    {
+                        NativeMethods.OpenNativeTrayOverflow();
+                    }
+                    finally
+                    {
+                        _trayPeekStartedUtc = DateTime.UtcNow;
+                        Interlocked.Decrement(ref _trayActivationDepth);
+                    }
                 });
                 if (!string.IsNullOrEmpty(osdMessage) && ShellController.Instance != null)
                 {
@@ -1258,10 +1293,15 @@ namespace MacOSTahoe
             _isClosing = false;
             ApplyThemeVisuals();
             RefreshTasks();
+            Height = Math.Min(568, Math.Max(360, SystemParameters.WorkArea.Height - 48));
             Left = Math.Max(10, SystemParameters.PrimaryScreenWidth - Width - 12);
             Top = (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
 
-            if (_card != null) _card.Opacity = 0.0;
+            if (_card != null)
+            {
+                _card.BeginAnimation(UIElement.OpacityProperty, null);
+                _card.Opacity = 0.0;
+            }
             Show();
             Activate();
 
@@ -1480,10 +1520,6 @@ namespace MacOSTahoe
                                 if (string.IsNullOrEmpty(exePath))
                                 {
                                     exePath = NativeMethods.GetProcessImagePathSafe((uint)procs[pIdx].Id);
-                                    if (string.IsNullOrEmpty(exePath))
-                                    {
-                                        exePath = procs[pIdx].MainModule.FileName;
-                                    }
                                 }
                             }
                             catch { }
@@ -1796,6 +1832,11 @@ namespace MacOSTahoe
                     h = ShellController.FindProcessWindow("nvcplui");
                     if (h != IntPtr.Zero) return h;
                 }
+                else if (string.Equals(processName, "steam", StringComparison.OrdinalIgnoreCase))
+                {
+                    h = ShellController.FindProcessWindow("steamwebhelper");
+                    if (h != IntPtr.Zero) return h;
+                }
             }
 
             if (pids == null || pids.Count == 0) return IntPtr.Zero;
@@ -2013,12 +2054,19 @@ namespace MacOSTahoe
                 }
 
                 string title = NativeMethods.GetWindowTextSafe(hWnd);
-                if (string.IsNullOrEmpty(title)) return true;
-
-                NativeMethods.RECT rc;
-                if (NativeMethods.GetWindowRect(hWnd, out rc))
+                if (string.IsNullOrEmpty(title) ||
+                    string.Equals(title.Trim(), "Hidden Window", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (rc.Right - rc.Left < 240 || rc.Bottom - rc.Top < 160) return true;
+                    return true;
+                }
+
+                if (!NativeMethods.IsIconic(hWnd))
+                {
+                    NativeMethods.RECT rc;
+                    if (NativeMethods.GetWindowRect(hWnd, out rc))
+                    {
+                        if (rc.Right - rc.Left < 240 || rc.Bottom - rc.Top < 160) return true;
+                    }
                 }
 
                 found = hWnd;
@@ -2113,17 +2161,17 @@ namespace MacOSTahoe
                     {
                         uiDisp.Invoke(new Action(delegate
                         {
+                            bool hideEnabled = (ShellController.Instance != null &&
+                                                ShellController.Instance.Config != null &&
+                                                ShellController.Instance.Config.HideWindowsTaskbar);
                             bool alreadyShown = (ShellController.Instance != null && ShellController.Instance.TaskbarTemporarilyShown);
-                            bool shouldAutoHide = (ShellController.Instance != null &&
-                                                   ShellController.Instance.Config != null &&
-                                                   ShellController.Instance.Config.HideWindowsTaskbar &&
-                                                   !alreadyShown);
+                            bool shouldAutoHide = hideEnabled && !alreadyShown;
 
-                            if (ShellController.Instance != null)
+                            if (hideEnabled && ShellController.Instance != null)
                             {
                                 ShellController.Instance.TaskbarTemporarilyShown = true;
                             }
-                            _trayActivationInProgress = true;
+                            Interlocked.Increment(ref _trayActivationDepth);
                             if (shouldAutoHide)
                             {
                                 StartTrayAutoHideWatcher();
@@ -2136,7 +2184,7 @@ namespace MacOSTahoe
 
                 if (!prepared)
                 {
-                    _trayActivationInProgress = true;
+                    Interlocked.Increment(ref _trayActivationDepth);
                 }
 
                 bool ok = false;
@@ -2151,7 +2199,10 @@ namespace MacOSTahoe
                 finally
                 {
                     _trayPeekStartedUtc = DateTime.UtcNow;
-                    _trayActivationInProgress = false;
+                    if (Interlocked.Decrement(ref _trayActivationDepth) < 0)
+                    {
+                        Interlocked.Exchange(ref _trayActivationDepth, 0);
+                    }
                 }
 
                 if (!ok && uiDisp != null && !uiDisp.HasShutdownStarted)
@@ -2160,7 +2211,7 @@ namespace MacOSTahoe
                     {
                         uiDisp.BeginInvoke(new Action(delegate
                         {
-                            OpenNativeTraySafely(fallbackOsdMessage);
+                            OpenNativeTraySafely(fallbackOsdMessage, true);
                         }));
                     }
                     catch { }
@@ -2220,7 +2271,8 @@ namespace MacOSTahoe
                     IntPtr hiddenFrame = FindStrictHiddenAppFrameWindow(app.Pids);
                     if (hiddenFrame != IntPtr.Zero)
                     {
-                        NativeMethods.ShowWindow(hiddenFrame, NativeMethods.SW_SHOW);
+                        int swCmd = NativeMethods.IsIconic(hiddenFrame) ? NativeMethods.SW_RESTORE : NativeMethods.SW_SHOW;
+                        NativeMethods.ShowWindowAsync(hiddenFrame, swCmd);
                         ActivateResolvedWindow(app, hiddenFrame);
                         if (NativeMethods.IsWindowVisible(hiddenFrame))
                         {

@@ -259,26 +259,118 @@ namespace MacOSTahoe
             return TryFindDirectSystrayWindow(pids, processName, out h, out p);
         }
 
+        public static bool IsDirectAfterburnerWindow(string className, string title)
+        {
+            return !string.IsNullOrEmpty(className) &&
+                   !string.IsNullOrEmpty(title) &&
+                   className.StartsWith("Afx:", StringComparison.Ordinal) &&
+                   title.StartsWith("MSI Afterburner", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryFindDirectAfterburnerWindow(IList<int> pids, out IntPtr targetHwnd, out uint targetPid)
+        {
+            targetHwnd = IntPtr.Zero;
+            targetPid = 0;
+
+            HashSet<int> candidatePids = new HashSet<int>();
+            if (pids != null)
+            {
+                for (int i = 0; i < pids.Count; i++)
+                {
+                    if (pids[i] > 0) candidatePids.Add(pids[i]);
+                }
+            }
+
+            try
+            {
+                Process[] byName = Process.GetProcessesByName("MSIAfterburner");
+                for (int i = 0; i < byName.Length; i++)
+                {
+                    try { candidatePids.Add(byName[i].Id); }
+                    catch { }
+                    finally { try { byName[i].Dispose(); } catch { } }
+                }
+            }
+            catch { }
+
+            IntPtr foundHwnd = IntPtr.Zero;
+            uint foundPid = 0;
+
+            NativeMethods.EnumWindowsProc enumCb = delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                string cls = ReadWindowClass(hwnd);
+                if (string.IsNullOrEmpty(cls) || !cls.StartsWith("Afx:", StringComparison.Ordinal)) return true;
+
+                uint winPid = 0;
+                NativeMethods.GetWindowThreadProcessId(hwnd, out winPid);
+                if (winPid == 0) return true;
+
+                bool matched = candidatePids.Contains((int)winPid);
+                if (!matched)
+                {
+                    try
+                    {
+                        string imgPath = NativeMethods.GetProcessImagePathSafe(winPid);
+                        if (!string.IsNullOrEmpty(imgPath))
+                        {
+                            string imgName = Path.GetFileNameWithoutExtension(imgPath);
+                            if (string.Equals(imgName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase))
+                            {
+                                matched = true;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                if (!matched) return true;
+
+                string title = NativeMethods.GetWindowTextSafe(hwnd);
+                if (IsDirectAfterburnerWindow(cls, title))
+                {
+                    foundHwnd = hwnd;
+                    foundPid = winPid;
+                    return false;
+                }
+                return true;
+            };
+
+            NativeMethods.EnumWindows(enumCb, IntPtr.Zero);
+            GC.KeepAlive(enumCb);
+            targetHwnd = foundHwnd;
+            targetPid = foundPid;
+            return foundHwnd != IntPtr.Zero;
+        }
+
         public static void PreGrantForegroundForDirectTray(IList<int> pids, string processName)
         {
             try
             {
-                IntPtr h;
-                uint p;
-                if (TryFindDirectSystrayWindow(pids, processName, out h, out p) && p != 0)
-                {
-                    NativeMethods.AllowSetForegroundWindow((int)p);
-                }
-                else
-                {
-                    NativeMethods.AllowSetForegroundWindow(-1);
-                }
+                NativeMethods.AllowSetForegroundWindow(-1);
             }
             catch { }
         }
 
         public static bool TryTriggerDirectTrayIcon(IList<int> pids, string processName, bool contextMenu)
         {
+            if (string.Equals(processName, "MSIAfterburner", StringComparison.OrdinalIgnoreCase) &&
+                NativeMethods.IsCurrentProcessElevated())
+            {
+                IntPtr abHwnd;
+                uint abPid;
+                if (TryFindDirectAfterburnerWindow(pids, out abHwnd, out abPid))
+                {
+                    WaitForMouseButtonsUp(400);
+                    Thread.Sleep(30);
+                    if (abPid != 0) NativeMethods.AllowSetForegroundWindow((int)abPid);
+                    IntPtr abLParam = new IntPtr(contextMenu ? WmRbuttonUp : WmLbuttonUp);
+                    if (PostMessageW(abHwnd, 0x8001 /* WM_APP + 1 */, IntPtr.Zero, abLParam))
+                    {
+                        LastDiagnostic = "direct:afterburner:0x" + abHwnd.ToInt64().ToString("X") + ":pid=" + abPid;
+                        return true;
+                    }
+                }
+            }
+
             IntPtr hwnd;
             uint pid;
             if (!TryFindDirectSystrayWindow(pids, processName, out hwnd, out pid))
@@ -715,6 +807,7 @@ namespace MacOSTahoe
             }
 
             bool activated = false;
+            bool timedOut = false;
             Thread worker = new Thread(delegate()
             {
                 IntPtr uia = IntPtr.Zero;
@@ -722,6 +815,7 @@ namespace MacOSTahoe
                 try
                 {
                     WaitForMouseButtonsUp(400);
+                    if (timedOut) return;
 
                     uia = CreateAutomationInstance();
                     if (uia == IntPtr.Zero)
@@ -737,6 +831,7 @@ namespace MacOSTahoe
                         LastDiagnostic = "no-cond";
                         return;
                     }
+                    if (timedOut) return;
 
                     IntPtr shellTray = NativeMethods.FindWindow("Shell_TrayWnd", null);
                     if (shellTray != IntPtr.Zero && !NativeMethods.IsWindowVisible(shellTray))
@@ -744,6 +839,7 @@ namespace MacOSTahoe
                         NativeMethods.ShowWindow(shellTray, SwShowNoActivate);
                         Thread.Sleep(80);
                     }
+                    if (timedOut) return;
 
                     // Pass 1: pinned icons directly on Shell_TrayWnd
                     if (shellTray != IntPtr.Zero)
@@ -754,23 +850,25 @@ namespace MacOSTahoe
                             return;
                         }
                     }
+                    if (timedOut) return;
 
                     // Pass 2: open Windows 11/10 overflow flyout cleanly and click the target icon
                     if (TryOpenOverflowFlyout(uia, trueCond, shellTray))
                     {
-                        for (int elapsed = 0; elapsed < 600; elapsed += 60)
+                        for (int elapsed = 0; elapsed < 600 && !timedOut; elapsed += 60)
                         {
                             IntPtr overflowIsland = NativeMethods.FindWindow("TopLevelWindowForOverflowXamlIsland", null);
                             if (overflowIsland != IntPtr.Zero && NativeMethods.IsWindowVisible(overflowIsland))
                             {
                                 IntPtr bridgeHwnd = FindChildByClassPrefix(overflowIsland, "Windows.UI.Composition.DesktopWindowContentBridge");
-                                if (bridgeHwnd != IntPtr.Zero &&
+                                if (bridgeHwnd != IntPtr.Zero && !timedOut &&
                                     SearchAndClickTrayElement(uia, trueCond, bridgeHwnd, TreeScopeDescendants, terms, contextMenu, "xaml-bridge"))
                                 {
                                     activated = true;
                                     return;
                                 }
-                                if (SearchAndClickTrayElement(uia, trueCond, overflowIsland, TreeScopeDescendants, terms, contextMenu, "xaml-island"))
+                                if (!timedOut &&
+                                    SearchAndClickTrayElement(uia, trueCond, overflowIsland, TreeScopeDescendants, terms, contextMenu, "xaml-island"))
                                 {
                                     activated = true;
                                     return;
@@ -780,7 +878,8 @@ namespace MacOSTahoe
                             IntPtr classicOverflow = NativeMethods.FindWindow("NotifyIconOverflowWindow", null);
                             if (classicOverflow != IntPtr.Zero && NativeMethods.IsWindowVisible(classicOverflow))
                             {
-                                if (SearchAndClickTrayElement(uia, trueCond, classicOverflow, TreeScopeDescendants, terms, contextMenu, "classic-overflow"))
+                                if (!timedOut &&
+                                    SearchAndClickTrayElement(uia, trueCond, classicOverflow, TreeScopeDescendants, terms, contextMenu, "classic-overflow"))
                                 {
                                     activated = true;
                                     return;
@@ -791,7 +890,7 @@ namespace MacOSTahoe
                         }
                     }
 
-                    LastDiagnostic = "not-found";
+                    LastDiagnostic = timedOut ? "timeout" : "not-found";
                 }
                 catch (Exception ex)
                 {
@@ -808,7 +907,12 @@ namespace MacOSTahoe
             worker.SetApartmentState(ApartmentState.MTA);
             worker.IsBackground = true;
             worker.Start();
-            worker.Join(5000);
+            if (!worker.Join(5000))
+            {
+                timedOut = true;
+                LastDiagnostic = "timeout";
+                return false;
+            }
             return activated;
         }
 

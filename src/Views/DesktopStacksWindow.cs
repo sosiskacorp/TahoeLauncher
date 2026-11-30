@@ -150,7 +150,7 @@ namespace MacOSTahoe
                         return;
                     }
                     UpdateDimensionsForScreen();
-                    DesktopOrganizer.StartDesktopWatchers(OnDesktopWatcherChanged);
+                    DesktopOrganizer.AddDesktopWatcherListener(OnDesktopWatcherChanged);
                     RefreshStacks();
                     NativeMethods.SendWindowToBottom(this);
                 }
@@ -158,7 +158,7 @@ namespace MacOSTahoe
                 {
                     CloseExpandedStack();
                     CloseContextMenu();
-                    DesktopOrganizer.StopDesktopWatchers();
+                    DesktopOrganizer.RemoveDesktopWatcherListener(OnDesktopWatcherChanged);
                 }
             };
 
@@ -1766,10 +1766,6 @@ namespace MacOSTahoe
                 if (hIcon != IntPtr.Zero)
                 {
                     try { NativeMethods.DestroyIcon(hIcon); } catch { }
-                }
-                if (imgList != null)
-                {
-                    try { Marshal.ReleaseComObject(imgList); } catch { }
                 }
             }
             return null;

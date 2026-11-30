@@ -1573,11 +1573,6 @@ namespace MacOSTahoe
                             try { NativeMethods.DestroyIcon(hIcon); } catch { }
                             hIcon = IntPtr.Zero;
                         }
-                        if (imgList != null)
-                        {
-                            try { Marshal.ReleaseComObject(imgList); } catch { }
-                            imgList = null;
-                        }
                     }
                 }
 
@@ -1614,10 +1609,6 @@ namespace MacOSTahoe
                 if (hIcon != IntPtr.Zero)
                 {
                     try { NativeMethods.DestroyIcon(hIcon); } catch { }
-                }
-                if (imgList != null)
-                {
-                    try { Marshal.ReleaseComObject(imgList); } catch { }
                 }
             }
             return null;

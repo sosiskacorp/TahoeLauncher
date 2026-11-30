@@ -69,7 +69,7 @@ namespace MacOSTahoe
 
         private HwndSource _listenerSource;
         private bool _isListening = false;
-        private bool _ignoreNextClipboardUpdate = false;
+        private DateTime _ignoreClipboardUntilUtc = DateTime.MinValue;
         private DispatcherTimer _retryTimer;
         private int _retryAttempts = 0;
         private DispatcherTimer _pasteTimer;
@@ -510,9 +510,9 @@ namespace MacOSTahoe
         {
             if (msg == WM_CLIPBOARDUPDATE)
             {
-                if (_ignoreNextClipboardUpdate)
+                if (DateTime.UtcNow <= _ignoreClipboardUntilUtc)
                 {
-                    _ignoreNextClipboardUpdate = false;
+                    _ignoreClipboardUntilUtc = DateTime.MinValue;
                     return IntPtr.Zero;
                 }
                 CaptureCurrentClipboard(0);
@@ -859,6 +859,7 @@ namespace MacOSTahoe
             _animGeneration++;
             _isClosing = false;
 
+            Height = Math.Min(560, Math.Max(360, SystemParameters.WorkArea.Height - 48));
             Left = Math.Max(12.0, (SystemParameters.PrimaryScreenWidth - Width) / 2.0);
             Top = Math.Max(36.0, (SystemParameters.PrimaryScreenHeight - Height) / 2.0);
 
@@ -1015,7 +1016,7 @@ namespace MacOSTahoe
         {
             if (item == null) return;
 
-            _ignoreNextClipboardUpdate = true;
+            _ignoreClipboardUntilUtc = DateTime.UtcNow.AddMilliseconds(700);
             bool copied = WriteItemToClipboard(item);
 
             HideImmediateForPaste();
@@ -1024,22 +1025,56 @@ namespace MacOSTahoe
                 ? ShellController.Instance.LastExternalForegroundHwnd
                 : IntPtr.Zero;
 
-            if (targetHwnd != IntPtr.Zero && NativeMethods.IsWindow(targetHwnd))
+            if (targetHwnd != IntPtr.Zero &&
+                NativeMethods.IsWindow(targetHwnd) &&
+                !NativeMethods.IsDesktopWindow(targetHwnd))
             {
-                NativeMethods.ForceForegroundWindow(targetHwnd);
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.RevealWindowForActivation(targetHwnd);
+                }
+                NativeMethods.TryForceForegroundWindow(targetHwnd);
 
                 if (_pasteTimer != null) _pasteTimer.Stop();
                 _pasteTimer = new DispatcherTimer();
-                _pasteTimer.Interval = TimeSpan.FromMilliseconds(60);
+                _pasteTimer.Interval = TimeSpan.FromMilliseconds(70);
                 _pasteTimer.Tick += delegate
                 {
                     if (_pasteTimer != null) _pasteTimer.Stop();
                     try
                     {
+                        bool focused = false;
                         if (NativeMethods.IsWindow(targetHwnd))
                         {
-                            NativeMethods.ForceForegroundWindow(targetHwnd);
+                            focused = NativeMethods.TryForceForegroundWindow(targetHwnd);
+                            if (!focused)
+                            {
+                                IntPtr curFg = NativeMethods.GetForegroundWindow();
+                                if (curFg == targetHwnd)
+                                {
+                                    focused = true;
+                                }
+                                else if (curFg != IntPtr.Zero)
+                                {
+                                    uint curPid = 0;
+                                    uint targetPid = 0;
+                                    NativeMethods.GetWindowThreadProcessId(curFg, out curPid);
+                                    NativeMethods.GetWindowThreadProcessId(targetHwnd, out targetPid);
+                                    focused = (curPid != 0 && curPid == targetPid);
+                                }
+                            }
                         }
+
+                        if (!focused)
+                        {
+                            if (copied && ShellController.Instance != null)
+                            {
+                                ShellController.Instance.ShowOsd("note", "Скопировано в буфер", -1.0);
+                            }
+                            return;
+                        }
+
+                        NativeMethods.ClearKeyboardModifiers();
                         NativeMethods.SelfKey(0x11, 0);
                         NativeMethods.SelfKey(0x56, 0);
                         NativeMethods.SelfKey(0x56, NativeMethods.KEYEVENTF_KEYUP);
@@ -1133,7 +1168,7 @@ namespace MacOSTahoe
                     break;
                 }
             }
-            _ignoreNextClipboardUpdate = false;
+            _ignoreClipboardUntilUtc = DateTime.MinValue;
             return false;
         }
 

@@ -207,8 +207,8 @@ namespace MacOSTahoe
                 GetWindowThreadProcessId(hWnd, out pid);
                 if (pid != _selfPid)
                 {
-                    if (GetWindowText(hWnd, sb, sb.Capacity) > 0)
-                        return sb.ToString();
+                    int len = GetWindowText(hWnd, sb, sb.Capacity);
+                    return len > 0 ? sb.ToString() : "";
                 }
                 IntPtr result;
                 // SMTO_ABORTIFHUNG (2) | SMTO_BLOCK (1)
@@ -217,8 +217,7 @@ namespace MacOSTahoe
                 {
                     return sb.ToString();
                 }
-                if (GetWindowText(hWnd, sb, sb.Capacity) > 0) return sb.ToString();
-                return "";
+                return GetWindowText(hWnd, sb, sb.Capacity) > 0 ? sb.ToString() : "";
             }
             catch { return ""; }
         }
@@ -784,8 +783,16 @@ namespace MacOSTahoe
             try
             {
                 hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-                if (hProc == IntPtr.Zero) return false;
-                if (!OpenProcessToken(hProc, TOKEN_QUERY, out hTok)) return false;
+                if (hProc == IntPtr.Zero)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    return err == 5 && !IsCurrentProcessElevated();
+                }
+                if (!OpenProcessToken(hProc, TOKEN_QUERY, out hTok))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    return err == 5 && !IsCurrentProcessElevated();
+                }
                 int elev = 0;
                 int ret = 0;
                 if (GetTokenInformation(hTok, TokenElevation, out elev, sizeof(int), out ret))
@@ -966,10 +973,12 @@ namespace MacOSTahoe
 
             if (IsIconic(hWnd))
             {
-                ShowWindow(hWnd, SW_RESTORE);
+                ShowWindowAsync(hWnd, SW_RESTORE);
                 if (IsIconic(hWnd))
                 {
-                    ShowWindowAsync(hWnd, SW_RESTORE);
+                    IntPtr res;
+                    SendMessageTimeout(hWnd, WM_SYSCOMMAND, new IntPtr(0xF120 /* SC_RESTORE */), IntPtr.Zero,
+                        0x0002 /* SMTO_ABORTIFHUNG */, 120, out res);
                 }
                 if (IsIconic(hWnd))
                 {
@@ -1060,17 +1069,13 @@ namespace MacOSTahoe
             if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
             if (IsIconic(hWnd) || !IsWindowVisible(hWnd)) return true;
 
-            try { ShowWindow(hWnd, SW_MINIMIZE); } catch { }
-            if (!IsIconic(hWnd) && IsWindowVisible(hWnd))
+            try
             {
-                try
-                {
-                    IntPtr res;
-                    SendMessageTimeout(hWnd, WM_SYSCOMMAND, new IntPtr(SC_MINIMIZE), IntPtr.Zero,
-                        0x0002 /* SMTO_ABORTIFHUNG */, 150, out res);
-                }
-                catch { }
+                IntPtr res;
+                SendMessageTimeout(hWnd, WM_SYSCOMMAND, new IntPtr(SC_MINIMIZE), IntPtr.Zero,
+                    0x0002 /* SMTO_ABORTIFHUNG */, 150, out res);
             }
+            catch { }
             if (!IsIconic(hWnd) && IsWindowVisible(hWnd))
             {
                 try
@@ -1214,7 +1219,7 @@ namespace MacOSTahoe
             IntPtr defView = GetShellDefView();
             if (defView != IntPtr.Zero)
             {
-                SendMessage(defView, WM_COMMAND, (IntPtr)0x7402, IntPtr.Zero);
+                PostMessage(defView, WM_COMMAND, (IntPtr)0x7402, IntPtr.Zero);
             }
         }
 
@@ -1483,6 +1488,10 @@ namespace MacOSTahoe
         {
             try
             {
+                if (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden)
+                {
+                    return;
+                }
                 IntPtr tray = FindWindow("Shell_TrayWnd", null);
                 if (tray != IntPtr.Zero)
                 {
@@ -1644,7 +1653,10 @@ namespace MacOSTahoe
                     p.BeginErrorReadLine();
                     if (!p.WaitForExit(timeoutMs))
                     {
+                        try { p.CancelOutputRead(); } catch { }
+                        try { p.CancelErrorRead(); } catch { }
                         try { p.Kill(); } catch { }
+                        try { p.WaitForExit(200); } catch { }
                         stdout = "";
                         return false;
                     }

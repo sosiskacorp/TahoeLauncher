@@ -666,6 +666,10 @@ namespace MacOSTahoe
 
             if (e.Key == Key.Right)
             {
+                if (_filterBox != null && _filterBox.IsKeyboardFocused && !string.IsNullOrEmpty(_filterBox.Text))
+                {
+                    return;
+                }
                 bool hasModifiers = (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control | ModifierKeys.Alt)) != 0;
                 if (!hasModifiers && _pageTiles.Count > 0)
                 {
@@ -685,6 +689,10 @@ namespace MacOSTahoe
 
             if (e.Key == Key.Left)
             {
+                if (_filterBox != null && _filterBox.IsKeyboardFocused && !string.IsNullOrEmpty(_filterBox.Text))
+                {
+                    return;
+                }
                 bool hasModifiers = (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control | ModifierKeys.Alt)) != 0;
                 if (!hasModifiers && _pageTiles.Count > 0)
                 {

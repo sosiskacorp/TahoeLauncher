@@ -38,6 +38,31 @@ namespace MacOSTahoe
             }
         }
 
+        private static void RevealWindowSafely(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || ShellController.Instance == null) return;
+            try
+            {
+                Application app = Application.Current;
+                if (app != null && app.Dispatcher != null && !app.Dispatcher.CheckAccess())
+                {
+                    if (!app.Dispatcher.HasShutdownStarted)
+                    {
+                        app.Dispatcher.Invoke(new Action(delegate
+                        {
+                            if (ShellController.Instance != null)
+                            {
+                                ShellController.Instance.RevealWindowForActivation(hwnd);
+                            }
+                        }));
+                    }
+                    return;
+                }
+                ShellController.Instance.RevealWindowForActivation(hwnd);
+            }
+            catch { }
+        }
+
         // Trigger Windows 11 native Snap Layouts menu on target or foreground window
         public static void TriggerSnapLayouts(IntPtr targetHwnd = default(IntPtr))
         {
@@ -46,7 +71,7 @@ namespace MacOSTahoe
                 IntPtr hwnd = ResolveTargetWindow(targetHwnd);
                 if (hwnd != IntPtr.Zero)
                 {
-                    if (ShellController.Instance != null) ShellController.Instance.RevealWindowForActivation(hwnd);
+                    RevealWindowSafely(hwnd);
                     NativeMethods.ForceForegroundWindow(hwnd);
                     Thread.Sleep(100);
                 }
@@ -62,7 +87,7 @@ namespace MacOSTahoe
                 IntPtr hwnd = ResolveTargetWindow(targetHwnd);
                 if (hwnd != IntPtr.Zero)
                 {
-                    if (ShellController.Instance != null) ShellController.Instance.RevealWindowForActivation(hwnd);
+                    RevealWindowSafely(hwnd);
                     NativeMethods.ForceForegroundWindow(hwnd);
                     Thread.Sleep(100);
                 }
@@ -78,7 +103,7 @@ namespace MacOSTahoe
                 IntPtr hwnd = ResolveTargetWindow(targetHwnd);
                 if (hwnd != IntPtr.Zero)
                 {
-                    if (ShellController.Instance != null) ShellController.Instance.RevealWindowForActivation(hwnd);
+                    RevealWindowSafely(hwnd);
                     NativeMethods.ForceForegroundWindow(hwnd);
                     Thread.Sleep(100);
                 }

@@ -78,7 +78,9 @@ namespace MacOSTahoe
         private readonly Dictionary<uint, string> _spaceProcNames = new Dictionary<uint, string>();
         private readonly Dictionary<uint, bool> _gameProcessCache = new Dictionary<uint, bool>();
         private bool _spaceSwitchInProgress;
-        private bool _fullscreenUiHidden;
+        private volatile bool _fullscreenUiHidden;
+        private bool _desktopIconsHiddenByStacks = false;
+        private static readonly Dictionary<IntPtr, uint> _hostedAppPidCache = new Dictionary<IntPtr, uint>();
         private IntPtr _activeFullscreenHwnd = IntPtr.Zero;
         private IntPtr _expandedFullscreenHwnd = IntPtr.Zero;
         private int _expandFullscreenAttempts = 0;
@@ -343,9 +345,23 @@ namespace MacOSTahoe
                     JavaScriptSerializer ser = new JavaScriptSerializer();
                     string json = FormatJson(ser.Serialize(Config));
                     File.WriteAllText(tmp, json, Encoding.UTF8);
-                    File.Copy(tmp, ConfigPath, true);
+                    if (File.Exists(ConfigPath))
+                    {
+                        File.Replace(tmp, ConfigPath, null, true);
+                    }
+                    else
+                    {
+                        File.Move(tmp, ConfigPath);
+                    }
                 }
-                catch { }
+                catch
+                {
+                    try
+                    {
+                        if (File.Exists(tmp)) File.Copy(tmp, ConfigPath, true);
+                    }
+                    catch { }
+                }
                 finally
                 {
                     try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
@@ -952,13 +968,14 @@ namespace MacOSTahoe
         {
             try
             {
-                RegistryKey rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false);
-                if (rk != null)
+                using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", false))
                 {
-                    object v = rk.GetValue("macOS_Tahoe_Apply");
-                    object v2 = rk.GetValue("TahoeLauncher");
-                    rk.Close();
-                    if (v != null || v2 != null) return true;
+                    if (rk != null)
+                    {
+                        object v = rk.GetValue("macOS_Tahoe_Apply");
+                        object v2 = rk.GetValue("TahoeLauncher");
+                        if (v != null || v2 != null) return true;
+                    }
                 }
             }
             catch { }
@@ -1100,10 +1117,6 @@ namespace MacOSTahoe
                 {
                     try { NativeMethods.DestroyIcon(hIcon); } catch { }
                 }
-                if (imgList != null)
-                {
-                    try { Marshal.ReleaseComObject(imgList); } catch { }
-                }
             }
             return null;
         }
@@ -1233,13 +1246,6 @@ namespace MacOSTahoe
             try
             {
                 string exePath = NativeMethods.GetProcessImagePathSafe(pid);
-                if (string.IsNullOrEmpty(exePath))
-                {
-                    using (Process p = Process.GetProcessById((int)pid))
-                    {
-                        exePath = p.MainModule.FileName;
-                    }
-                }
                 if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
                 {
                     ImageSource src = ExtractHighResIcon(exePath, 0);
@@ -1247,7 +1253,11 @@ namespace MacOSTahoe
                     {
                         if (!string.IsNullOrEmpty(procName))
                         {
-                            lock (_iconLock) { _exeIconCache[procName] = src; }
+                            lock (_iconLock)
+                            {
+                                if (_exeIconCache.Count > 256) _exeIconCache.Clear();
+                                _exeIconCache[procName] = src;
+                            }
                         }
                         return src;
                     }
@@ -2309,7 +2319,11 @@ namespace MacOSTahoe
             }
             if (Config != null && Config.EnableDesktopStacks)
             {
-                NativeMethods.SetDesktopIconsVisible(false);
+                if (NativeMethods.AreDesktopIconsVisible())
+                {
+                    NativeMethods.SetDesktopIconsVisible(false);
+                    _desktopIconsHiddenByStacks = true;
+                }
                 EnsureDesktopStacksWindow();
                 if (DesktopStacks != null)
                 {
@@ -2330,18 +2344,22 @@ namespace MacOSTahoe
                 {
                     DesktopStacks.Hide();
                 }
-                NativeMethods.SetDesktopIconsVisible(true);
+                if (_desktopIconsHiddenByStacks)
+                {
+                    NativeMethods.SetDesktopIconsVisible(true);
+                    _desktopIconsHiddenByStacks = false;
+                }
             }
             ApplyNightShiftOverlay();
             if (Config.HideWindowsTaskbar && !TaskbarTemporarilyShown)
                 NativeMethods.HideNativeTaskbars();
-            else
+            else if (!Config.HideWindowsTaskbar)
                 NativeMethods.RestoreNativeTaskbars();
         }
 
         public bool IsCleanShutdown = false;
         public bool IsRestarting = false;
-        public bool TaskbarTemporarilyShown = false;
+        public volatile bool TaskbarTemporarilyShown = false;
 
         public void ShutdownAndRestoreWindows()
         {
@@ -3136,7 +3154,13 @@ namespace MacOSTahoe
         /// <summary>True when the shell hid this window because it lives on another space.</summary>
         public bool IsWindowHiddenBySpaces(IntPtr hwnd)
         {
-            return hwnd != IntPtr.Zero && _hiddenBySpaceManager.ContainsKey(hwnd);
+            if (hwnd == IntPtr.Zero) return false;
+            if (!NativeMethods.IsWindow(hwnd))
+            {
+                _hiddenBySpaceManager.Remove(hwnd);
+                return false;
+            }
+            return _hiddenBySpaceManager.ContainsKey(hwnd);
         }
 
         /// <summary>
@@ -3341,6 +3365,15 @@ namespace MacOSTahoe
                     }
                     for (int i = 0; i < dead.Count; i++) WindowSpaceMap.Remove(dead[i]);
                 }
+                if (_hiddenBySpaceManager.Count > 0)
+                {
+                    List<IntPtr> deadHidden = new List<IntPtr>();
+                    foreach (IntPtr h in _hiddenBySpaceManager.Keys)
+                    {
+                        if (!NativeMethods.IsWindow(h)) deadHidden.Add(h);
+                    }
+                    for (int i = 0; i < deadHidden.Count; i++) _hiddenBySpaceManager.Remove(deadHidden[i]);
+                }
             }
             catch { }
             finally
@@ -3511,9 +3544,9 @@ namespace MacOSTahoe
                     }
                 }
 
-                // Catch-all for unknown processes running fullscreen (indie/portable/custom-engine/anti-cheat games
-                // not listed in known non-game browsers, media players, editors, or shell tools).
-                bool isGame = detectedGame || !IsKnownNonGameFullscreenProcess(pn);
+                // Only true when matched by game window class, exe/path marker, or runtime DLLs.
+                // Never treat arbitrary unlisted apps as games (fixes Alt+Tab fullscreen lockout).
+                bool isGame = detectedGame;
                 if (_gameProcessCache.Count > 256) _gameProcessCache.Clear();
                 _gameProcessCache[pid] = isGame;
                 return isGame;
@@ -3573,6 +3606,14 @@ namespace MacOSTahoe
             return false;
         }
 
+        private bool IsActiveFullscreenGameStillCoveringPrimary()
+        {
+            IntPtr prev = _activeFullscreenHwnd;
+            if (prev == IntPtr.Zero || !NativeMethods.IsWindow(prev)) return false;
+            if (!NativeMethods.IsWindowVisible(prev) || NativeMethods.IsIconic(prev)) return false;
+            return NativeMethods.IsOnPrimaryMonitor(prev) && NativeMethods.CoversWholeMonitor(prev);
+        }
+
         /// <summary>
         /// True when the foreground window is a real fullscreen app (borderless, F11, UWP, or
         /// Direct3D exclusive), not a normal maximised window and not one of the shell's own or
@@ -3614,9 +3655,16 @@ namespace MacOSTahoe
 
                 // Shell surfaces (snipping overlay, Start, Search, IME) cover the screen without
                 // being apps; treating them as fullscreen apps made the UI vanish mid-screenshot.
-                if (IsShellOverlayProcess(pid) || IsScreenshotUiActive()) return false;
+                // However, if a primary-monitor fullscreen game is already active, keep it hidden.
+                if (IsShellOverlayProcess(pid) || IsScreenshotUiActive())
+                {
+                    return _fullscreenUiHidden && IsActiveFullscreenGameStillCoveringPrimary();
+                }
 
-                if (!NativeMethods.IsOnPrimaryMonitor(fg)) return false;
+                if (!NativeMethods.IsOnPrimaryMonitor(fg))
+                {
+                    return _fullscreenUiHidden && IsActiveFullscreenGameStillCoveringPrimary();
+                }
 
                 // Direct3D/Vulkan exclusive fullscreen (QUNS_RUNNING_D3D_FULL_SCREEN ONLY;
                 // do NOT trigger on QUNS_BUSY which has false positives on desktop/Steam/UWP).
@@ -3846,6 +3894,8 @@ namespace MacOSTahoe
             if (fullscreen)
             {
                 _fullscreenUiHidden = true;
+                BackgroundTasksWindow.StopTrayAutoHideWatcher();
+                TaskbarTemporarilyShown = false;
                 CloseAllPopups();
                 try
                 {
@@ -4189,7 +4239,7 @@ namespace MacOSTahoe
         private DateTime _lastHotCornerTrigger = DateTime.MinValue;
         public void CheckHotCorners(int mouseX, int mouseY)
         {
-            if (!Config.EnableHotCorners || _fullscreenUiHidden) return;
+            if (!Config.EnableHotCorners || _fullscreenUiHidden || NativeMethods.IsCursorHidden()) return;
             if ((DateTime.Now - _lastHotCornerTrigger).TotalMilliseconds < 1200) return;
 
             int left = 0, top = 0, right = 0, bottom = 0;
@@ -4549,13 +4599,14 @@ namespace MacOSTahoe
             SaveConfig();
             try
             {
-                RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", true);
-                if (key != null)
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", true))
                 {
-                    int val = IsDarkMode ? 0 : 1;
-                    key.SetValue("AppsUseLightTheme", val, RegistryValueKind.DWord);
-                    key.SetValue("SystemUsesLightTheme", val, RegistryValueKind.DWord);
-                    key.Close();
+                    if (key != null)
+                    {
+                        int val = IsDarkMode ? 0 : 1;
+                        key.SetValue("AppsUseLightTheme", val, RegistryValueKind.DWord);
+                        key.SetValue("SystemUsesLightTheme", val, RegistryValueKind.DWord);
+                    }
                 }
                 string wp = IOPath.Combine(WallpapersDir, IsDarkMode ? "26-Tahoe-Dark-6K.jpg" : "26-Tahoe-Light-6K.jpg");
                 ApplyWallpaperFile(wp);
@@ -4681,11 +4732,12 @@ namespace MacOSTahoe
             if (string.IsNullOrEmpty(wpPath) || !File.Exists(wpPath)) return;
             try
             {
-                RegistryKey dkey = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", true);
-                if (dkey != null)
+                using (RegistryKey dkey = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", true))
                 {
-                    dkey.SetValue("WallPaper", wpPath, RegistryValueKind.String);
-                    dkey.Close();
+                    if (dkey != null)
+                    {
+                        dkey.SetValue("WallPaper", wpPath, RegistryValueKind.String);
+                    }
                 }
                 NativeMethods.SystemParametersInfo(0x0014, 0, wpPath, 3);
             }
@@ -5253,7 +5305,23 @@ namespace MacOSTahoe
                 {
                     uint cpid;
                     NativeMethods.GetWindowThreadProcessId(child, out cpid);
-                    if (cpid != 0) return cpid;
+                    if (cpid != 0)
+                    {
+                        lock (_hostedAppPidCache)
+                        {
+                            if (_hostedAppPidCache.Count > 128) _hostedAppPidCache.Clear();
+                            _hostedAppPidCache[hWnd] = cpid;
+                        }
+                        return cpid;
+                    }
+                }
+                lock (_hostedAppPidCache)
+                {
+                    uint cachedPid;
+                    if (_hostedAppPidCache.TryGetValue(hWnd, out cachedPid) && cachedPid != 0)
+                    {
+                        return cachedPid;
+                    }
                 }
             }
             catch { }
@@ -5474,10 +5542,28 @@ namespace MacOSTahoe
             // Resolve the window at click time instead of trusting item.ActiveHwnd: the dock
             // refreshes it every 1.5 s, so the cached handle can point at a window that is
             // minimised, hidden on another space or already closed, or at an untitled helper.
+            IntPtr rawFg = NativeMethods.GetForegroundWindow();
+            bool ownPopupFocused = false;
+            if (rawFg != IntPtr.Zero)
+            {
+                uint rawFgPid = 0;
+                NativeMethods.GetWindowThreadProcessId(rawFg, out rawFgPid);
+                ownPopupFocused = (rawFgPid == SelfPid);
+            }
+
             IntPtr target = ResolveDockItemWindow(item);
             if (target != IntPtr.Zero)
             {
                 item.ActiveHwnd = target;
+                if (ownPopupFocused)
+                {
+                    CloseAllPopups();
+                    _dockLastClickHwnd = target;
+                    _dockLastClickAt = DateTime.Now;
+                    ActivateDockTargetWindow(item, target);
+                    return;
+                }
+
                 IntPtr effectiveFg = GetEffectiveForegroundWindow();
                 IntPtr fgRootOwner = (effectiveFg != IntPtr.Zero)
                     ? NativeMethods.GetAncestor(effectiveFg, NativeMethods.GA_ROOTOWNER)
@@ -5558,6 +5644,26 @@ namespace MacOSTahoe
                 return;
             }
             if (!string.IsNullOrEmpty(launchKey)) _dockLastLaunchAt[launchKey] = DateTime.Now;
+            if (item.ProcessNames != null)
+            {
+                for (int p = 0; p < item.ProcessNames.Length; p++)
+                {
+                    if (string.Equals(item.ProcessNames[p], "steam", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Process[] st = Process.GetProcessesByName("steam");
+                        bool steamAlive = st != null && st.Length > 0;
+                        if (st != null)
+                        {
+                            for (int si = 0; si < st.Length; si++) { try { st[si].Dispose(); } catch { } }
+                        }
+                        if (steamAlive)
+                        {
+                            RunProcess("steam://open/main", "");
+                            return;
+                        }
+                    }
+                }
+            }
             RunProcess(item.LaunchCommand, item.LaunchArgs);
         }
 
@@ -5699,7 +5805,11 @@ namespace MacOSTahoe
                 TryInspectDockCandidate(cached, item, out cachedPid, out cachedSpaceHidden, out cachedIconic, out cachedHasTitle) &&
                 cachedHasTitle && !cachedSpaceHidden && !cachedIconic)
             {
-                return cached;
+                IntPtr mruForPid;
+                if (!_lastWindowByPid.TryGetValue(cachedPid, out mruForPid) || mruForPid == cached || !NativeMethods.IsWindow(mruForPid))
+                {
+                    return cached;
+                }
             }
 
             string[] names = item.ProcessNames;

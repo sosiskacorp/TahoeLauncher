@@ -639,6 +639,17 @@ namespace MacOSTahoe
                 }
             }
 
+            if (NativeMethods.IsCursorHidden())
+            {
+                _edgeHits = 0;
+                if (_dockRevealedByMouse)
+                {
+                    _dockRevealedByMouse = false;
+                    EnsureRenderingActive();
+                }
+                return;
+            }
+
             NativeMethods.POINT pt;
             if (!NativeMethods.GetCursorPos(out pt)) return;
 
@@ -1382,17 +1393,13 @@ namespace MacOSTahoe
                         {
                             uint pid;
                             NativeMethods.GetWindowThreadProcessId(item.ActiveHwnd, out pid);
+                            StringBuilder clsSb = new StringBuilder(96);
+                            NativeMethods.GetClassName(item.ActiveHwnd, clsSb, clsSb.Capacity);
+                            pid = ShellController.ResolveHostedAppPid(item.ActiveHwnd, pid, clsSb.ToString());
                             string safePath = NativeMethods.GetProcessImagePathSafe(pid);
                             if (!string.IsNullOrEmpty(safePath))
                             {
                                 exePath = safePath;
-                            }
-                            else
-                            {
-                                using (Process p = Process.GetProcessById((int)pid))
-                                {
-                                    exePath = p.MainModule.FileName;
-                                }
                             }
                         }
                     }
@@ -1863,18 +1870,14 @@ namespace MacOSTahoe
                                                 (cursorScreenX <= rowStartLeft + unmagnifiedRowWidth + 45.0);
 
             bool screenshotUi = ShellController.IsScreenshotUiActive();
-            if (screenshotUi)
+            if (screenshotUi || NativeMethods.IsCursorHidden())
             {
-                // The snipping overlay must stay clean and clickable: no reveal, slide away.
+                // The snipping overlay or cursor-hidden game must stay clean: no reveal, slide away.
                 _dockRevealedByMouse = false;
             }
             else if (!_fullscreenHidden)
             {
-                if (cursorScreenY >= screenH - 10.0 && cursorWithinHorizontalBounds)
-                {
-                    _dockRevealedByMouse = true;
-                }
-                else if (cursorScreenY < screenH - 120.0 || !cursorWithinHorizontalBounds)
+                if (cursorScreenY < screenH - 120.0 || !cursorWithinHorizontalBounds)
                 {
                     _dockRevealedByMouse = false;
                 }

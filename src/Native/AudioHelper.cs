@@ -213,10 +213,6 @@ namespace MacOSTahoe
                             {
                                 name = Marshal.PtrToStringUni(pv.pwszVal);
                             }
-                            else if (pv.pwszVal != IntPtr.Zero)
-                            {
-                                name = Marshal.PtrToStringUni(pv.pwszVal);
-                            }
                         }
                         if (string.IsNullOrEmpty(name)) name = "Аудиоустройство " + (i + 1);
 

@@ -45,6 +45,7 @@ namespace MacOSTahoe
         private ScaleTransform _scaleTransform;
         private int _activeTab = 0;
         private bool _isHiding = false;
+        private int _hideGen = 0;
         private DispatcherTimer _dockSliderDebounceTimer;
         private bool _pendingRebuildDock = false;
 
@@ -57,7 +58,7 @@ namespace MacOSTahoe
             Topmost = true;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Width = 820;
-            Height = 600;
+            Height = Math.Min(600, Math.Max(420, SystemParameters.WorkArea.Height - 40));
             Background = Brushes.Transparent;
             FontFamily = LiquidGlassTheme.UiFont;
 
@@ -68,9 +69,12 @@ namespace MacOSTahoe
                 if (e.NewValue is bool && (bool)e.NewValue)
                 {
                     if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                    _hideGen++;
                     _isHiding = false;
+                    Height = Math.Min(600, Math.Max(420, SystemParameters.WorkArea.Height - 40));
                     if (_outer != null && _scaleTransform != null)
                     {
+                        _outer.BeginAnimation(UIElement.OpacityProperty, null);
                         _outer.Opacity = 0.0;
                         AnimationHelper.SpringPopIn(_outer, _scaleTransform, 0.90, 240, null);
                     }
@@ -141,8 +145,10 @@ namespace MacOSTahoe
             }
             if (_outer != null && _scaleTransform != null)
             {
+                int myGen = ++_hideGen;
                 AnimationHelper.ScaleAndFadeOut(_outer, _scaleTransform, 0.94, 140, delegate
                 {
+                    if (myGen != _hideGen) return;
                     Hide();
                     _isHiding = false;
                     if (_outer != null) _outer.Opacity = 0.0;
@@ -708,7 +714,19 @@ namespace MacOSTahoe
 
             if (!string.IsNullOrEmpty(wallpapersDir) && Directory.Exists(wallpapersDir))
             {
-                string[] files = Directory.GetFiles(wallpapersDir, "*.jpg");
+                string[] allDirFiles = Directory.GetFiles(wallpapersDir);
+                List<string> imgList = new List<string>();
+                for (int fi = 0; fi < allDirFiles.Length; fi++)
+                {
+                    string ext = IOPath.GetExtension(allDirFiles[fi]);
+                    if (string.Equals(ext, ".jpg", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        imgList.Add(allDirFiles[fi]);
+                    }
+                }
+                string[] files = imgList.ToArray();
                 Array.Sort(files, StringComparer.OrdinalIgnoreCase);
 
                 for (int i = 0; i < files.Length; i++)

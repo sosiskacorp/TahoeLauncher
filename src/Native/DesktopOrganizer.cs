@@ -1075,13 +1075,12 @@ namespace MacOSTahoe
 
         private static readonly object _watcherLock = new object();
         private static readonly List<FileSystemWatcher> _watchers = new List<FileSystemWatcher>();
+        private static readonly List<Action> _watcherCallbacks = new List<Action>();
         private static DispatcherTimer _debounceTimer;
         private static Dispatcher _watcherDispatcher;
-        private static Action _watcherCallback;
 
-        public static void StartDesktopWatchers(Action onChanged)
+        public static void AddDesktopWatcherListener(Action onChanged)
         {
-            StopDesktopWatchers();
             if (onChanged == null) return;
 
             Dispatcher disp = Application.Current != null ? Application.Current.Dispatcher : Dispatcher.CurrentDispatcher;
@@ -1089,31 +1088,79 @@ namespace MacOSTahoe
 
             lock (_watcherLock)
             {
-                _watcherCallback = onChanged;
-                _watcherDispatcher = disp;
+                if (!_watcherCallbacks.Contains(onChanged))
+                {
+                    _watcherCallbacks.Add(onChanged);
+                }
+
+                if (_watchers.Count == 0 || _debounceTimer == null)
+                {
+                    StartWatchersLocked(disp);
+                }
+            }
+        }
+
+        public static void RemoveDesktopWatcherListener(Action onChanged)
+        {
+            if (onChanged == null) return;
+            bool shouldStop = false;
+            lock (_watcherLock)
+            {
+                _watcherCallbacks.Remove(onChanged);
+                if (_watcherCallbacks.Count == 0)
+                {
+                    shouldStop = true;
+                }
+            }
+            if (shouldStop)
+            {
+                StopDesktopWatchers();
+            }
+        }
+
+        public static int GetWatcherListenerCount()
+        {
+            lock (_watcherLock)
+            {
+                return _watcherCallbacks.Count;
+            }
+        }
+
+        public static void StartDesktopWatchers(Action onChanged)
+        {
+            AddDesktopWatcherListener(onChanged);
+        }
+
+        private static void StartWatchersLocked(Dispatcher disp)
+        {
+            _watcherDispatcher = disp;
+            if (_debounceTimer == null)
+            {
                 _debounceTimer = new DispatcherTimer(DispatcherPriority.Background, disp);
                 _debounceTimer.Interval = TimeSpan.FromMilliseconds(700);
                 _debounceTimer.Tick += OnWatcherDebounceTick;
+            }
 
-                List<string> roots = GetDesktopDirectoryPaths();
-                for (int i = 0; i < roots.Count; i++)
+            if (_watchers.Count > 0) return;
+
+            List<string> roots = GetDesktopDirectoryPaths();
+            for (int i = 0; i < roots.Count; i++)
+            {
+                string dir = roots[i];
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+                try
                 {
-                    string dir = roots[i];
-                    if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
-                    try
-                    {
-                        FileSystemWatcher fsw = new FileSystemWatcher(dir);
-                        fsw.IncludeSubdirectories = false;
-                        fsw.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size;
-                        fsw.Created += OnDesktopFsChanged;
-                        fsw.Deleted += OnDesktopFsChanged;
-                        fsw.Changed += OnDesktopFsChanged;
-                        fsw.Renamed += OnDesktopFsRenamed;
-                        fsw.EnableRaisingEvents = true;
-                        _watchers.Add(fsw);
-                    }
-                    catch { }
+                    FileSystemWatcher fsw = new FileSystemWatcher(dir);
+                    fsw.IncludeSubdirectories = false;
+                    fsw.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size;
+                    fsw.Created += OnDesktopFsChanged;
+                    fsw.Deleted += OnDesktopFsChanged;
+                    fsw.Changed += OnDesktopFsChanged;
+                    fsw.Renamed += OnDesktopFsRenamed;
+                    fsw.EnableRaisingEvents = true;
+                    _watchers.Add(fsw);
                 }
+                catch { }
             }
         }
 
@@ -1121,7 +1168,7 @@ namespace MacOSTahoe
         {
             lock (_watcherLock)
             {
-                _watcherCallback = null;
+                _watcherCallbacks.Clear();
                 _watcherDispatcher = null;
                 if (_debounceTimer != null)
                 {
@@ -1148,15 +1195,21 @@ namespace MacOSTahoe
 
         private static void OnWatcherDebounceTick(object sender, EventArgs e)
         {
-            Action cb = null;
+            List<Action> cbs = null;
             lock (_watcherLock)
             {
                 if (_debounceTimer != null) _debounceTimer.Stop();
-                cb = _watcherCallback;
+                if (_watcherCallbacks.Count > 0)
+                {
+                    cbs = new List<Action>(_watcherCallbacks);
+                }
             }
-            if (cb != null)
+            if (cbs != null)
             {
-                try { cb(); } catch { }
+                for (int i = 0; i < cbs.Count; i++)
+                {
+                    try { cbs[i](); } catch { }
+                }
             }
         }
 

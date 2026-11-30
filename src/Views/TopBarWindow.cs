@@ -314,7 +314,9 @@ namespace MacOSTahoe
                             bool soloTap = (_winKeyDown && !_otherKeyWhileWin);
                             _winKeyDown = false;
                             _otherKeyWhileWin = false;
-                            if (soloTap && ShellController.Instance.Config.InterceptWinKey)
+                            if (soloTap &&
+                                ShellController.Instance.Config.InterceptWinKey &&
+                                !ShellController.Instance.IsFullscreenUiHidden)
                             {
                                 NativeMethods.SelfKey(0xFF, 0);
                                 NativeMethods.SelfKey(0xFF, 2);
@@ -886,8 +888,8 @@ namespace MacOSTahoe
                 abd.cbSize = Marshal.SizeOf(abd);
                 abd.hWnd = helper.Handle;
                 abd.uCallbackMessage = _appBarCallbackMsg;
-                NativeMethods.SHAppBarMessage(NativeMethods.ABM_NEW, ref abd);
-                _appBarRegistered = true;
+                uint regRes = NativeMethods.SHAppBarMessage(NativeMethods.ABM_NEW, ref abd);
+                _appBarRegistered = (regRes != 0);
 
                 // Reserve the strip once, at registration time. Doing this on every work-area
                 // refresh meant a synchronous Explorer round-trip from the UI thread.
@@ -969,6 +971,23 @@ namespace MacOSTahoe
                 workRect.Top = barPixelHeight;
                 workRect.Right = pixelWidth;
                 workRect.Bottom = screenPixelHeight;
+
+                bool taskbarVisibleBySetting = ShellController.Instance != null &&
+                    (ShellController.Instance.TaskbarTemporarilyShown ||
+                     (ShellController.Instance.Config != null && !ShellController.Instance.Config.HideWindowsTaskbar));
+                if (taskbarVisibleBySetting)
+                {
+                    IntPtr trayHwnd = NativeMethods.FindWindow("Shell_TrayWnd", null);
+                    NativeMethods.RECT trayRc;
+                    if (trayHwnd != IntPtr.Zero &&
+                        NativeMethods.IsWindowVisible(trayHwnd) &&
+                        NativeMethods.GetWindowRect(trayHwnd, out trayRc) &&
+                        trayRc.Top > barPixelHeight + 200 &&
+                        trayRc.Bottom >= screenPixelHeight - 4)
+                    {
+                        workRect.Bottom = Math.Min(workRect.Bottom, trayRc.Top);
+                    }
+                }
                 NativeMethods.RECT curRect = new NativeMethods.RECT();
                 if (NativeMethods.SystemParametersInfoRect(0x0030, 0, ref curRect, 0))
                 {
@@ -1175,7 +1194,8 @@ namespace MacOSTahoe
             }
             catch { }
             UnregisterAndRestoreWorkArea();
-            if (ShellController.Instance == null || !ShellController.Instance.IsRestarting)
+            if (ShellController.Instance == null ||
+                (ShellController.Instance.IsCleanShutdown && !ShellController.Instance.IsRestarting))
             {
                 NativeMethods.RestoreNativeTaskbars();
             }

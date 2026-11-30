@@ -946,17 +946,6 @@ namespace MacOSTahoe
 
         public void Play()
         {
-            if (CurrentInfo != null)
-            {
-                SnapCurrentPositionToNow();
-                _anchorPositionSec = CurrentInfo.PositionExactSeconds;
-                _anchorMonoMs = _monoClock.ElapsedMilliseconds;
-                CurrentInfo.IsPlaying = true;
-                _lastPlaying = true;
-                if (_activeViews > 0 && !_uiTimer.IsEnabled) _uiTimer.Start();
-                RaiseMediaUpdated();
-            }
-
             if (CurrentInfo == null || !CurrentInfo.HasActiveMedia)
             {
                 NativeMethods.SelfKey(0xB3, 0);
@@ -965,27 +954,33 @@ namespace MacOSTahoe
                 return;
             }
 
+            SnapCurrentPositionToNow();
+            _anchorPositionSec = CurrentInfo.PositionExactSeconds;
+            _anchorMonoMs = _monoClock.ElapsedMilliseconds;
+            CurrentInfo.IsPlaying = true;
+            _lastPlaying = true;
+            if (_activeViews > 0 && !_uiTimer.IsEnabled) _uiTimer.Start();
+            RaiseMediaUpdated();
+
             InvokeSessionCommandAsync("TryPlayAsync", null, typeof(bool), true);
         }
 
         public void Pause()
         {
-            if (CurrentInfo != null)
-            {
-                SnapCurrentPositionToNow();
-                _anchorPositionSec = CurrentInfo.PositionExactSeconds;
-                _anchorMonoMs = _monoClock.ElapsedMilliseconds;
-                CurrentInfo.IsPlaying = false;
-                _lastPlaying = false;
-                RaiseMediaUpdated();
-            }
-
             if (CurrentInfo == null || !CurrentInfo.HasActiveMedia)
             {
                 NativeMethods.SelfKey(0xB3, 0);
                 NativeMethods.SelfKey(0xB3, 2);
+                ScheduleDelayedReSync(250);
                 return;
             }
+
+            SnapCurrentPositionToNow();
+            _anchorPositionSec = CurrentInfo.PositionExactSeconds;
+            _anchorMonoMs = _monoClock.ElapsedMilliseconds;
+            CurrentInfo.IsPlaying = false;
+            _lastPlaying = false;
+            RaiseMediaUpdated();
 
             InvokeSessionCommandAsync("TryPauseAsync", null, typeof(bool), false);
         }
@@ -1848,6 +1843,18 @@ namespace MacOSTahoe
                 CurrentInfo.HasValidDuration = false;
                 CurrentInfo.IsLiveStream = false;
                 CurrentInfo.CanSeek = false;
+                CurrentInfo.CanPrevious = false;
+                CurrentInfo.CanNext = false;
+                CurrentInfo.CanShuffle = false;
+                CurrentInfo.CanRepeat = false;
+                CurrentInfo.IsShuffleActive = false;
+                CurrentInfo.RepeatMode = 0;
+                CurrentInfo.PositionExactSeconds = 0.0;
+                CurrentInfo.PositionSeconds = 0;
+                CurrentInfo.DurationExactSeconds = 0.0;
+                CurrentInfo.DurationSeconds = 0;
+                CurrentInfo.HasCustomAccent = false;
+                CurrentInfo.Sessions.Clear();
                 CurrentInfo.SessionCount = 1;
                 CurrentInfo.SessionIndex = 0;
                 RaiseMediaUpdated();

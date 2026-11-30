@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
@@ -38,6 +39,8 @@ namespace MacOSTahoe
         private TranslateTransform _translateTransform;
         private ScaleTransform _scaleTransform;
         private bool _isClosing = false;
+        private DispatcherTimer _clockTimer;
+        private DateTime _lastClockDay = DateTime.Today;
 
         private static Brush FreezeBrush(Color c)
         {
@@ -98,6 +101,21 @@ namespace MacOSTahoe
                 {
                     e.Handled = true;
                     HideAnimated();
+                }
+                else if (e.Key == Key.Left)
+                {
+                    e.Handled = true;
+                    NavigateMonth(-1);
+                }
+                else if (e.Key == Key.Right)
+                {
+                    e.Handled = true;
+                    NavigateMonth(1);
+                }
+                else if (e.Key == Key.Home || e.Key == Key.T)
+                {
+                    e.Handled = true;
+                    GoToToday();
                 }
             };
 
@@ -456,11 +474,11 @@ namespace MacOSTahoe
         {
             _isClosing = false;
             DateTime today = DateTime.Today;
+            _lastClockDay = today;
             _displayedMonth = new DateTime(today.Year, today.Month, 1);
             RefreshState();
-            RebuildCalendarGrid();
             Left = SystemParameters.PrimaryScreenWidth - Width - 12;
-            Top = (ShellController.Instance != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
+            Top = (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBar) ? 34 : 12;
             if (_scaleTransform != null)
             {
                 _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
@@ -473,15 +491,38 @@ namespace MacOSTahoe
                 _translateTransform.BeginAnimation(TranslateTransform.YProperty, null);
                 _translateTransform.Y = -14.0;
             }
-            _card.Opacity = 0.0;
+            if (_card != null)
+            {
+                _card.BeginAnimation(UIElement.OpacityProperty, null);
+                _card.Opacity = 0.0;
+            }
             Show();
             Activate();
+
+            if (_clockTimer == null)
+            {
+                _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+                _clockTimer.Tick += delegate
+                {
+                    if (!IsVisible) return;
+                    DateTime now = DateTime.Now;
+                    if (_bigTime != null) _bigTime.Text = now.ToString("HH:mm");
+                    if (_bigDate != null) _bigDate.Text = FormatBigDate(now);
+                    if (now.Date != _lastClockDay)
+                    {
+                        _lastClockDay = now.Date;
+                        RebuildCalendarGrid();
+                    }
+                };
+            }
+            _clockTimer.Start();
 
             AnimationHelper.SpringSlideDownIn(_card, _translateTransform, _scaleTransform, -14.0, 240);
         }
 
         public void HideAnimated(Action onCompleted = null)
         {
+            if (_clockTimer != null) _clockTimer.Stop();
             if (_isClosing || !IsVisible) return;
             _isClosing = true;
             AnimationHelper.SlideUpAndFadeOut(_card, _translateTransform, -12.0, 130, delegate

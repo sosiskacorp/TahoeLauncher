@@ -1986,6 +1986,9 @@ namespace MacOSTahoe
                 catch { }
             }
 
+            ClipboardHistoryItem capturedCb = cb;
+            bool isRichClipboard = string.Equals(cb.Kind, "image", StringComparison.OrdinalIgnoreCase) ||
+                                   string.Equals(cb.Kind, "files", StringComparison.OrdinalIgnoreCase);
             string copyPayload = rawFull;
             return new SpotlightResultItem
             {
@@ -1996,10 +1999,18 @@ namespace MacOSTahoe
                 SfIconName = cb.IsPinned ? "pin" : "note",
                 ExtraDetail = !string.IsNullOrEmpty(detailText) ? detailText : null,
                 FileLocation = fileLoc,
-                PrimaryActionLabel = string.IsNullOrEmpty(copyPayload) ? "Открыть (Enter)" : "Вставить (Enter)",
-                SecondaryActionLabel = string.IsNullOrEmpty(copyPayload) ? null : "Только копировать",
-                OnExecute = delegate { CopyAndPasteClipboardText(copyPayload); },
-                OnSecondaryAction = string.IsNullOrEmpty(copyPayload)
+                PrimaryActionLabel = (isRichClipboard || !string.IsNullOrEmpty(copyPayload)) ? "Вставить (Enter)" : "Открыть (Enter)",
+                SecondaryActionLabel = isRichClipboard || string.IsNullOrEmpty(copyPayload) ? null : "Только копировать",
+                OnExecute = delegate
+                {
+                    if (isRichClipboard && ShellController.Instance != null && ShellController.Instance.ClipboardHistory != null)
+                    {
+                        ShellController.Instance.ClipboardHistory.PasteEntry(capturedCb);
+                        return;
+                    }
+                    CopyAndPasteClipboardText(copyPayload);
+                },
+                OnSecondaryAction = (isRichClipboard || string.IsNullOrEmpty(copyPayload))
                     ? (Action)null
                     : delegate
                     {

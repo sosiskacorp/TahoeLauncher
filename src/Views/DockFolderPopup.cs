@@ -1359,10 +1359,6 @@ namespace MacOSTahoe
                 {
                     try { NativeMethods.DestroyIcon(hIcon); } catch { }
                 }
-                if (imgList != null)
-                {
-                    try { Marshal.ReleaseComObject(imgList); } catch { }
-                }
             }
             return null;
         }

@@ -331,7 +331,10 @@ namespace MacOSTahoe
 
             Border wifiRow = CreateConnRow("Сеть", "Проверка...", "wifi", out _connWifiSub, out _connWifiDot, delegate
             {
-                if (ShellController.Instance != null) ShellController.Instance.ToggleNetworkMenu();
+                HideAnimated(delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleNetworkMenu();
+                });
             });
             connStack.Children.Add(wifiRow);
 
@@ -766,14 +769,15 @@ namespace MacOSTahoe
             _nightShiftWarmthSlider = LiquidGlassTheme.CreateMacPillSlider(0.45, "sun", delegate(double v01)
             {
                 if (_suppressNightShiftChange) return;
-                int pct = Math.Max(0, Math.Min(100, (int)Math.Round(v01 * 100.0)));
+                double clamped = Math.Max(0.1, Math.Min(1.0, v01));
+                int pct = Math.Max(10, Math.Min(100, (int)Math.Round(clamped * 100.0)));
                 if (_nightShiftWarmthText != null)
                 {
                     _nightShiftWarmthText.Text = pct.ToString(CultureInfo.InvariantCulture) + "%";
                 }
                 if (ShellController.Instance != null)
                 {
-                    ShellController.Instance.SetNightShiftWarmth(v01);
+                    ShellController.Instance.SetNightShiftWarmth(clamped);
                 }
             }, out _setNightShiftWarmthVisual);
             _nightShiftWarmthSlider.ToolTip = "Тёплая температура экрана";
