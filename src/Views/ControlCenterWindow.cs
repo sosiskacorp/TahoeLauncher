@@ -118,10 +118,6 @@ namespace MacOSTahoe
         private Border _nightShiftPill;
         private Border _nightShiftIconHost;
         private TextBlock _nightShiftPillText;
-        private TextBlock _nightShiftWarmthText;
-        private Border _nightShiftWarmthSlider;
-        private Action<double> _setNightShiftWarmthVisual;
-        private bool _suppressNightShiftChange = false;
         private bool _nightShiftActive = false;
 
         private Border _volumePill;
@@ -680,9 +676,8 @@ namespace MacOSTahoe
             };
             dispStack.Children.Add(_dispDivider);
 
-            Grid nightHeader = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            Grid nightHeader = new Grid { Margin = new Thickness(0) };
             nightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            nightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             nightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             TextBlock nightTitle = new TextBlock
@@ -696,19 +691,6 @@ namespace MacOSTahoe
             _primaryLabels.Add(nightTitle);
             Grid.SetColumn(nightTitle, 0);
             nightHeader.Children.Add(nightTitle);
-
-            _nightShiftWarmthText = new TextBlock
-            {
-                Text = "45%",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = LiquidGlassTheme.SecondaryTextBrush,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
-            };
-            _secondaryLabels.Add(_nightShiftWarmthText);
-            Grid.SetColumn(_nightShiftWarmthText, 1);
-            nightHeader.Children.Add(_nightShiftWarmthText);
 
             _nightShiftIconHost = new Border
             {
@@ -762,26 +744,9 @@ namespace MacOSTahoe
                 if (ShellController.Instance != null) ShellController.Instance.ToggleNightShift();
                 RefreshState();
             };
-            Grid.SetColumn(_nightShiftPill, 2);
+            Grid.SetColumn(_nightShiftPill, 1);
             nightHeader.Children.Add(_nightShiftPill);
             dispStack.Children.Add(nightHeader);
-
-            _nightShiftWarmthSlider = LiquidGlassTheme.CreateMacPillSlider(0.45, "sun", delegate(double v01)
-            {
-                if (_suppressNightShiftChange) return;
-                double clamped = Math.Max(0.1, Math.Min(1.0, v01));
-                int pct = Math.Max(10, Math.Min(100, (int)Math.Round(clamped * 100.0)));
-                if (_nightShiftWarmthText != null)
-                {
-                    _nightShiftWarmthText.Text = pct.ToString(CultureInfo.InvariantCulture) + "%";
-                }
-                if (ShellController.Instance != null)
-                {
-                    ShellController.Instance.SetNightShiftWarmth(clamped);
-                }
-            }, out _setNightShiftWarmthVisual);
-            _nightShiftWarmthSlider.ToolTip = "Тёплая температура экрана";
-            dispStack.Children.Add(_nightShiftWarmthSlider);
 
             dispCard.Child = dispStack;
             root.Children.Add(dispCard);
@@ -1342,7 +1307,6 @@ namespace MacOSTahoe
             _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
             _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
             ApplyPillSliderTheme(_brightnessPill, dark);
-            ApplyPillSliderTheme(_nightShiftWarmthSlider, dark);
             ApplyPillSliderTheme(_volumePill, dark);
 
             Brush tileBg = LiquidGlassTheme.CreateGlassTileBrush(false);
@@ -1603,20 +1567,6 @@ namespace MacOSTahoe
 
             _nightShiftActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.NightShiftEnabled;
             ApplyNightShiftPillVisuals();
-
-            if (_setNightShiftWarmthVisual != null)
-            {
-                double warmth = (ShellController.Instance != null && ShellController.Instance.Config != null)
-                    ? Math.Max(0.0, Math.Min(1.0, ShellController.Instance.Config.NightShiftWarmth))
-                    : 0.45;
-                _suppressNightShiftChange = true;
-                try { _setNightShiftWarmthVisual(warmth); }
-                finally { _suppressNightShiftChange = false; }
-                if (_nightShiftWarmthText != null)
-                {
-                    _nightShiftWarmthText.Text = ((int)Math.Round(warmth * 100.0)).ToString(CultureInfo.InvariantCulture) + "%";
-                }
-            }
 
             if (_setBrightnessVisual != null && ShellController.Instance != null)
             {

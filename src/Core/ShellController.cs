@@ -106,7 +106,7 @@ namespace MacOSTahoe
 
         private static Brush CreateFrozenNightShiftBrush()
         {
-            SolidColorBrush b = new SolidColorBrush(Color.FromRgb(255, 152, 54));
+            SolidColorBrush b = new SolidColorBrush(Color.FromRgb(255, 206, 148));
             if (b.CanFreeze) b.Freeze();
             return b;
         }
@@ -2080,18 +2080,12 @@ namespace MacOSTahoe
                         if (OsdHud != null && OsdHud.IsVisible) OsdHud.UpdatePosition();
                         if (ScreenDimOverlay != null)
                         {
-                            ScreenDimOverlay.Left = 0;
-                            ScreenDimOverlay.Top = 0;
-                            ScreenDimOverlay.Width = SystemParameters.PrimaryScreenWidth;
-                            ScreenDimOverlay.Height = SystemParameters.PrimaryScreenHeight;
+                            ScreenDimOverlay.Left = SystemParameters.VirtualScreenLeft;
+                            ScreenDimOverlay.Top = SystemParameters.VirtualScreenTop;
+                            ScreenDimOverlay.Width = SystemParameters.VirtualScreenWidth;
+                            ScreenDimOverlay.Height = SystemParameters.VirtualScreenHeight;
                         }
-                        if (NightShiftOverlay != null)
-                        {
-                            NightShiftOverlay.Left = 0;
-                            NightShiftOverlay.Top = 0;
-                            NightShiftOverlay.Width = SystemParameters.PrimaryScreenWidth;
-                            NightShiftOverlay.Height = SystemParameters.PrimaryScreenHeight;
-                        }
+                        ApplyNightShiftOverlay();
                         SyncFullscreenUi();
                     }
                     catch { }
@@ -2462,6 +2456,7 @@ namespace MacOSTahoe
                     OsdHud.CloseSafely();
                     OsdHud = null;
                 }
+                NightShiftHelper.RestoreAllMonitors();
                 if (NightShiftOverlay != null)
                 {
                     NightShiftOverlay.Close();
@@ -4863,6 +4858,7 @@ namespace MacOSTahoe
             {
                 if (Config == null || !Config.NightShiftEnabled)
                 {
+                    NightShiftHelper.RestoreAllMonitors();
                     if (NightShiftOverlay != null && NightShiftOverlay.IsVisible)
                     {
                         NightShiftOverlay.Hide();
@@ -4870,11 +4866,18 @@ namespace MacOSTahoe
                     return;
                 }
 
-                double warmth = Config.NightShiftWarmth;
-                if (double.IsNaN(warmth) || double.IsInfinity(warmth)) warmth = 0.45;
-                if (warmth < 0.1) warmth = 0.1;
-                if (warmth > 1.0) warmth = 1.0;
+                // Prefer native per-monitor hardware gamma ramp (natural warm white, spans all displays).
+                bool hwApplied = NightShiftHelper.ApplyToAllMonitors(true);
+                if (hwApplied)
+                {
+                    if (NightShiftOverlay != null && NightShiftOverlay.IsVisible)
+                    {
+                        NightShiftOverlay.Hide();
+                    }
+                    return;
+                }
 
+                // Subtle virtual-screen overlay fallback only if a monitor driver rejects gamma ramps (e.g. HDR).
                 if (NightShiftOverlay == null)
                 {
                     NightShiftOverlay = new Window();
@@ -4888,10 +4891,6 @@ namespace MacOSTahoe
                     NightShiftOverlay.ShowActivated = false;
                     NightShiftOverlay.Focusable = false;
                     NightShiftOverlay.IsHitTestVisible = false;
-                    NightShiftOverlay.Left = 0;
-                    NightShiftOverlay.Top = 0;
-                    NightShiftOverlay.Width = SystemParameters.PrimaryScreenWidth;
-                    NightShiftOverlay.Height = SystemParameters.PrimaryScreenHeight;
                     NightShiftOverlay.SourceInitialized += delegate(object s, EventArgs e)
                     {
                         if (NightShiftOverlay == null) return;
@@ -4905,7 +4904,11 @@ namespace MacOSTahoe
                     };
                 }
 
-                NightShiftOverlay.Opacity = 0.06 + warmth * 0.28;
+                NightShiftOverlay.Left = SystemParameters.VirtualScreenLeft;
+                NightShiftOverlay.Top = SystemParameters.VirtualScreenTop;
+                NightShiftOverlay.Width = SystemParameters.VirtualScreenWidth;
+                NightShiftOverlay.Height = SystemParameters.VirtualScreenHeight;
+                NightShiftOverlay.Opacity = 0.08;
                 if (!NightShiftOverlay.IsVisible) NightShiftOverlay.Show();
             }
             catch { }
