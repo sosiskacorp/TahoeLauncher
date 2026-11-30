@@ -337,6 +337,7 @@ namespace MacOSTahoe
             _toggleBarBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
+                StopTrayAutoHideWatcher();
                 NativeMethods.ToggleNativeTaskbar();
                 bool visibleNow = NativeMethods.IsNativeTaskbarVisible();
                 if (ShellController.Instance != null)
@@ -796,10 +797,185 @@ namespace MacOSTahoe
             }
         }
 
+        private static DispatcherTimer _trayAutoHideTimer;
+        private static DateTime _trayPeekStartedUtc = DateTime.MinValue;
+        private static bool _trayPeekSawOverflow = false;
+        private static int _trayPeekInactiveTicks = 0;
+        private static int _trayPeekIdleAfterCloseTicks = 0;
+
+        public static bool ShouldAutoHideNativeTrayPeek(
+            double elapsedSec,
+            bool sawOverflow,
+            bool overflowOpen,
+            bool menuOpen,
+            bool cursorOnTaskbar,
+            int inactiveTicks,
+            int idleAfterCloseTicks)
+        {
+            if (elapsedSec < 1.2) return false;
+            if (overflowOpen || menuOpen) return false;
+            if (sawOverflow)
+            {
+                if (!cursorOnTaskbar && inactiveTicks >= 2) return true;
+                if (idleAfterCloseTicks >= 6) return true;
+                return false;
+            }
+            if (!cursorOnTaskbar && inactiveTicks >= 2) return true;
+            if (elapsedSec >= 6.0) return true;
+            return false;
+        }
+
+        private static bool IsTrayOverflowOpen()
+        {
+            try
+            {
+                IntPtr xamlOverflow = NativeMethods.FindWindow("TopLevelWindowForOverflowXamlIsland", null);
+                if (xamlOverflow != IntPtr.Zero && NativeMethods.IsWindowVisible(xamlOverflow)) return true;
+
+                IntPtr win10Overflow = NativeMethods.FindWindow("NotifyIconOverflowWindow", null);
+                if (win10Overflow != IntPtr.Zero && NativeMethods.IsWindowVisible(win10Overflow)) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool IsTrayPopupMenuOpen()
+        {
+            try
+            {
+                IntPtr menuWnd = NativeMethods.FindWindow("#32768", null);
+                if (menuWnd != IntPtr.Zero && NativeMethods.IsWindowVisible(menuWnd)) return true;
+
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg != IntPtr.Zero)
+                {
+                    StringBuilder sbCls = new StringBuilder(96);
+                    NativeMethods.GetClassName(fg, sbCls, sbCls.Capacity);
+                    string cls = sbCls.ToString();
+                    if (cls == "#32768" ||
+                        cls == "Xaml_WindowedPopupClass" ||
+                        cls == "TopLevelWindowForOverflowXamlIsland" ||
+                        cls == "NotifyIconOverflowWindow")
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool IsCursorOverNativeTaskbar()
+        {
+            try
+            {
+                IntPtr tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
+                if (tray == IntPtr.Zero || !NativeMethods.IsWindowVisible(tray)) return false;
+
+                NativeMethods.POINT pt;
+                NativeMethods.RECT rc;
+                if (NativeMethods.GetCursorPos(out pt) && NativeMethods.GetWindowRect(tray, out rc))
+                {
+                    return pt.X >= rc.Left && pt.X <= rc.Right && pt.Y >= rc.Top && pt.Y <= rc.Bottom;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static void StopTrayAutoHideWatcher()
+        {
+            try
+            {
+                if (_trayAutoHideTimer != null)
+                {
+                    _trayAutoHideTimer.Stop();
+                    _trayAutoHideTimer = null;
+                }
+            }
+            catch { }
+            _trayPeekStartedUtc = DateTime.MinValue;
+            _trayPeekSawOverflow = false;
+            _trayPeekInactiveTicks = 0;
+            _trayPeekIdleAfterCloseTicks = 0;
+        }
+
+        private static void StartTrayAutoHideWatcher()
+        {
+            StopTrayAutoHideWatcher();
+            _trayPeekStartedUtc = DateTime.UtcNow;
+
+            Dispatcher disp = Application.Current != null ? Application.Current.Dispatcher : Dispatcher.CurrentDispatcher;
+            _trayAutoHideTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, delegate
+            {
+                try
+                {
+                    if (ShellController.Instance == null ||
+                        ShellController.Instance.Config == null ||
+                        !ShellController.Instance.Config.HideWindowsTaskbar ||
+                        !ShellController.Instance.TaskbarTemporarilyShown)
+                    {
+                        StopTrayAutoHideWatcher();
+                        return;
+                    }
+
+                    bool overflowOpen = IsTrayOverflowOpen();
+                    bool menuOpen = IsTrayPopupMenuOpen();
+                    bool cursorOnTaskbar = IsCursorOverNativeTaskbar();
+
+                    if (overflowOpen)
+                    {
+                        _trayPeekSawOverflow = true;
+                    }
+
+                    if (overflowOpen || menuOpen)
+                    {
+                        _trayPeekInactiveTicks = 0;
+                        _trayPeekIdleAfterCloseTicks = 0;
+                        return;
+                    }
+
+                    _trayPeekIdleAfterCloseTicks++;
+                    if (!cursorOnTaskbar)
+                    {
+                        _trayPeekInactiveTicks++;
+                    }
+                    else
+                    {
+                        _trayPeekInactiveTicks = 0;
+                    }
+
+                    double elapsedSec = (DateTime.UtcNow - _trayPeekStartedUtc).TotalSeconds;
+                    if (ShouldAutoHideNativeTrayPeek(elapsedSec, _trayPeekSawOverflow, overflowOpen, menuOpen,
+                        cursorOnTaskbar, _trayPeekInactiveTicks, _trayPeekIdleAfterCloseTicks))
+                    {
+                        StopTrayAutoHideWatcher();
+                        ShellController.Instance.TaskbarTemporarilyShown = false;
+                        NativeMethods.HideNativeTaskbars(true);
+                        if (ShellController.Instance.TopBar != null)
+                        {
+                            ShellController.Instance.TopBar.EnforceWorkAreaPublic();
+                        }
+                    }
+                }
+                catch
+                {
+                    StopTrayAutoHideWatcher();
+                }
+            }, disp);
+            _trayAutoHideTimer.Start();
+        }
+
         private static void OpenNativeTraySafely(string osdMessage)
         {
             try
             {
+                bool alreadyShown = (ShellController.Instance != null && ShellController.Instance.TaskbarTemporarilyShown);
+                bool shouldAutoHide = (ShellController.Instance != null &&
+                                       ShellController.Instance.Config != null &&
+                                       ShellController.Instance.Config.HideWindowsTaskbar &&
+                                       !alreadyShown);
+
                 if (ShellController.Instance != null)
                 {
                     ShellController.Instance.TaskbarTemporarilyShown = true;
@@ -811,6 +987,10 @@ namespace MacOSTahoe
                 if (!string.IsNullOrEmpty(osdMessage) && ShellController.Instance != null)
                 {
                     ShellController.Instance.ShowOsd("apps", osdMessage, -1.0);
+                }
+                if (shouldAutoHide)
+                {
+                    StartTrayAutoHideWatcher();
                 }
             }
             catch { }
