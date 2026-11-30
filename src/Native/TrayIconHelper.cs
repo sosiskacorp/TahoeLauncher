@@ -17,9 +17,17 @@ namespace MacOSTahoe
         private const int TreeScopeChildren = 2;
         private const int TreeScopeDescendants = 4;
         private const int UiaInvokePatternId = 10000;
-        private const int SwHide = 0;
-        private const int SwShow = 5;
-        private const uint ClsctxInprocServer = 1;
+        private const int SwShowNoActivate = 4;
+
+        private const int VkLbutton = 0x01;
+        private const int VkRbutton = 0x02;
+        private const uint InputMouse = 0;
+        private const uint MouseEventfLeftDown = 0x0002;
+        private const uint MouseEventfLeftUp = 0x0004;
+        private const uint MouseEventfRightDown = 0x0008;
+        private const uint MouseEventfRightUp = 0x0010;
+
+        public static volatile string LastDiagnostic = "";
 
         private static readonly string[] IgnoredTrayElements = new string[]
         {
@@ -31,6 +39,69 @@ namespace MacOSTahoe
             "system tray"
         };
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TagRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TagPoint
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HARDWAREINPUT
+        {
+            public uint uMsg;
+            public ushort wParamL;
+            public ushort wParamH;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct InputUnion
+        {
+            [FieldOffset(0)]
+            public MOUSEINPUT mi;
+            [FieldOffset(0)]
+            public KEYBDINPUT ki;
+            [FieldOffset(0)]
+            public HARDWAREINPUT hi;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct INPUT
+        {
+            public uint type;
+            public InputUnion U;
+        }
+
         [DllImport("ole32.dll")]
         private static extern int CoCreateInstance(
             ref Guid rclsid,
@@ -38,6 +109,15 @@ namespace MacOSTahoe
             uint dwClsContext,
             ref Guid riid,
             out IntPtr ppv);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetCursorPos(int x, int y);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int ElementFromHandleFn(IntPtr self, IntPtr hwnd, out IntPtr element);
@@ -55,6 +135,12 @@ namespace MacOSTahoe
         private delegate int GetBstrFn(IntPtr self, out IntPtr bstr);
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int GetBoundingRectFn(IntPtr self, out TagRect rect);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int GetClickablePointFn(IntPtr self, out TagPoint point, out int gotClickable);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int GetLengthFn(IntPtr self, out int length);
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -68,6 +154,11 @@ namespace MacOSTahoe
 
         [DllImport("user32.dll")]
         private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsCallback lpEnumFunc, IntPtr lParam);
+
+        public static int GetNativeInputStructSize()
+        {
+            return Marshal.SizeOf(typeof(INPUT));
+        }
 
         private static Delegate GetVTableMethod(IntPtr comPtr, int slotIndex, Type delegateType)
         {
@@ -91,6 +182,7 @@ namespace MacOSTahoe
             Guid clsid8 = ClsidCUIAutomation8;
             Guid iid = IidIUIAutomation;
             IntPtr uia = IntPtr.Zero;
+            const uint ClsctxInprocServer = 1;
             int hr = CoCreateInstance(ref clsid8, IntPtr.Zero, ClsctxInprocServer, ref iid, out uia);
             if (hr >= 0 && uia != IntPtr.Zero)
             {
@@ -206,6 +298,30 @@ namespace MacOSTahoe
             terms.Add(trimmed);
         }
 
+        public static bool IsOverflowChevronName(string name, string autoId, string className)
+        {
+            string lowerName = !string.IsNullOrEmpty(name) ? name.Trim().ToLowerInvariant() : "";
+            if (lowerName.Contains("показать скрытые значки") ||
+                lowerName.Contains("show hidden icons"))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(className) &&
+                className.IndexOf("Chevron", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            if (string.Equals(autoId, "SystemTrayIcon", StringComparison.OrdinalIgnoreCase) &&
+                (lowerName.Contains("скрыт") || lowerName.Contains("hidden") || lowerName.Contains("overflow")))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
         public static bool MatchesTrayIconName(string candidateName, string candidateAutoId, IList<string> searchTerms)
         {
             if (searchTerms == null || searchTerms.Count == 0) return false;
@@ -244,10 +360,211 @@ namespace MacOSTahoe
             return false;
         }
 
+        private static void WaitForMouseButtonsUp(int maxWaitMs)
+        {
+            int waited = 0;
+            while (waited < maxWaitMs)
+            {
+                bool leftDown = (GetAsyncKeyState(VkLbutton) & 0x8000) != 0;
+                bool rightDown = (GetAsyncKeyState(VkRbutton) & 0x8000) != 0;
+                if (!leftDown && !rightDown) return;
+                Thread.Sleep(20);
+                waited += 20;
+            }
+        }
+
+        private static void SendMouseClickAt(int x, int y, bool rightClick)
+        {
+            SetCursorPos(x, y);
+            Thread.Sleep(35);
+
+            int cbSize = Marshal.SizeOf(typeof(INPUT));
+            INPUT[] down = new INPUT[1];
+            down[0] = new INPUT();
+            down[0].type = InputMouse;
+            down[0].U.mi.dwFlags = rightClick ? MouseEventfRightDown : MouseEventfLeftDown;
+            SendInput(1, down, cbSize);
+
+            Thread.Sleep(25);
+
+            INPUT[] up = new INPUT[1];
+            up[0] = new INPUT();
+            up[0].type = InputMouse;
+            up[0].U.mi.dwFlags = rightClick ? MouseEventfRightUp : MouseEventfLeftUp;
+            SendInput(1, up, cbSize);
+        }
+
+        private static bool IsOverflowVisible()
+        {
+            IntPtr xamlOverflow = NativeMethods.FindWindow("TopLevelWindowForOverflowXamlIsland", null);
+            if (xamlOverflow != IntPtr.Zero && NativeMethods.IsWindowVisible(xamlOverflow)) return true;
+
+            IntPtr classicOverflow = NativeMethods.FindWindow("NotifyIconOverflowWindow", null);
+            if (classicOverflow != IntPtr.Zero && NativeMethods.IsWindowVisible(classicOverflow)) return true;
+
+            return false;
+        }
+
+        private static bool IsPopupMenuVisible()
+        {
+            IntPtr menuWnd = NativeMethods.FindWindow("#32768", null);
+            if (menuWnd != IntPtr.Zero && NativeMethods.IsWindowVisible(menuWnd)) return true;
+
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg != IntPtr.Zero)
+            {
+                string cls = ReadWindowClass(fg);
+                if (cls == "#32768" || cls == "Xaml_WindowedPopupClass")
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string ReadWindowClass(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return "";
+            StringBuilder sb = new StringBuilder(128);
+            int len = NativeMethods.GetClassName(hwnd, sb, sb.Capacity);
+            return len > 0 ? sb.ToString(0, len) : "";
+        }
+
+        private static bool TryGetElementClickPoint(IntPtr elem, out int cx, out int cy)
+        {
+            cx = 0;
+            cy = 0;
+            try
+            {
+                GetBoundingRectFn getRect = (GetBoundingRectFn)GetVTableMethod(elem, 43, typeof(GetBoundingRectFn));
+                TagRect rc;
+                int hr = getRect(elem, out rc);
+                if (hr < 0) return false;
+
+                int w = rc.Right - rc.Left;
+                int h = rc.Bottom - rc.Top;
+                if (w < 8 || h < 8 || w > 180 || h > 180) return false;
+
+                try
+                {
+                    GetClickablePointFn getPt = (GetClickablePointFn)GetVTableMethod(elem, 84, typeof(GetClickablePointFn));
+                    TagPoint pt;
+                    int got = 0;
+                    int hrPt = getPt(elem, out pt, out got);
+                    if (hrPt >= 0 && got != 0 &&
+                        pt.X >= rc.Left && pt.X <= rc.Right &&
+                        pt.Y >= rc.Top && pt.Y <= rc.Bottom)
+                    {
+                        cx = pt.X;
+                        cy = pt.Y;
+                        return true;
+                    }
+                }
+                catch { }
+
+                cx = rc.Left + (w / 2);
+                cy = rc.Top + (h / 2);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool TryOpenOverflowFlyout(IntPtr uia, IntPtr trueCond, IntPtr shellTray)
+        {
+            if (IsOverflowVisible()) return true;
+
+            if (shellTray != IntPtr.Zero)
+            {
+                IntPtr rootElem = IntPtr.Zero;
+                IntPtr elemArray = IntPtr.Zero;
+                try
+                {
+                    ElementFromHandleFn fromHandle = (ElementFromHandleFn)GetVTableMethod(uia, 6, typeof(ElementFromHandleFn));
+                    int hr = fromHandle(uia, shellTray, out rootElem);
+                    if (hr >= 0 && rootElem != IntPtr.Zero)
+                    {
+                        FindAllFn findAll = (FindAllFn)GetVTableMethod(rootElem, 6, typeof(FindAllFn));
+                        hr = findAll(rootElem, TreeScopeDescendants, trueCond, out elemArray);
+                        if (hr >= 0 && elemArray != IntPtr.Zero)
+                        {
+                            GetLengthFn getLength = (GetLengthFn)GetVTableMethod(elemArray, 3, typeof(GetLengthFn));
+                            int count = 0;
+                            if (getLength(elemArray, out count) >= 0 && count > 0)
+                            {
+                                GetElementFn getElement = (GetElementFn)GetVTableMethod(elemArray, 4, typeof(GetElementFn));
+                                for (int i = 0; i < count; i++)
+                                {
+                                    IntPtr child = IntPtr.Zero;
+                                    try
+                                    {
+                                        if (getElement(elemArray, i, out child) < 0 || child == IntPtr.Zero) continue;
+
+                                        string name = ReadElementBstr(child, 23);
+                                        string autoId = ReadElementBstr(child, 29);
+                                        string cls = ReadElementBstr(child, 30);
+                                        if (!IsOverflowChevronName(name, autoId, cls)) continue;
+
+                                        if (TryInvokePattern(child))
+                                        {
+                                            for (int w = 0; w < 220; w += 35)
+                                            {
+                                                if (IsOverflowVisible()) return true;
+                                                Thread.Sleep(35);
+                                            }
+                                        }
+
+                                        int cx, cy;
+                                        if (TryGetElementClickPoint(child, out cx, out cy))
+                                        {
+                                            SendMouseClickAt(cx, cy, false);
+                                            for (int w = 0; w < 260; w += 35)
+                                            {
+                                                if (IsOverflowVisible()) return true;
+                                                Thread.Sleep(35);
+                                            }
+                                        }
+                                    }
+                                    finally
+                                    {
+                                        SafeRelease(ref child);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    SafeRelease(ref elemArray);
+                    SafeRelease(ref rootElem);
+                }
+            }
+
+            if (!IsOverflowVisible())
+            {
+                NativeMethods.OpenNativeTrayOverflow();
+                for (int w = 0; w < 500; w += 50)
+                {
+                    if (IsOverflowVisible()) return true;
+                    Thread.Sleep(50);
+                }
+            }
+
+            return IsOverflowVisible();
+        }
+
         public static bool TryActivateTrayIcon(string processName, string displayName, string trayTooltip, bool contextMenu)
         {
             List<string> terms = BuildTraySearchTerms(processName, displayName, trayTooltip);
-            if (terms.Count == 0) return false;
+            if (terms.Count == 0)
+            {
+                LastDiagnostic = "no-terms";
+                return false;
+            }
 
             bool activated = false;
             Thread worker = new Thread(delegate()
@@ -256,98 +573,81 @@ namespace MacOSTahoe
                 IntPtr trueCond = IntPtr.Zero;
                 try
                 {
+                    WaitForMouseButtonsUp(400);
+
                     uia = CreateAutomationInstance();
-                    if (uia == IntPtr.Zero) return;
+                    if (uia == IntPtr.Zero)
+                    {
+                        LastDiagnostic = "no-uia";
+                        return;
+                    }
 
                     CreateTrueConditionFn createTrue = (CreateTrueConditionFn)GetVTableMethod(uia, 21, typeof(CreateTrueConditionFn));
                     int hr = createTrue(uia, out trueCond);
-                    if (hr < 0 || trueCond == IntPtr.Zero) return;
+                    if (hr < 0 || trueCond == IntPtr.Zero)
+                    {
+                        LastDiagnostic = "no-cond";
+                        return;
+                    }
 
-                    // 1. Check visible Shell_TrayWnd icons first (user may have pinned the tray icon)
                     IntPtr shellTray = NativeMethods.FindWindow("Shell_TrayWnd", null);
+                    if (shellTray != IntPtr.Zero && !NativeMethods.IsWindowVisible(shellTray))
+                    {
+                        NativeMethods.ShowWindow(shellTray, SwShowNoActivate);
+                        Thread.Sleep(80);
+                    }
+
+                    // Pass 1: pinned icons directly on Shell_TrayWnd
                     if (shellTray != IntPtr.Zero)
                     {
-                        if (SearchAndActivateWindow(uia, trueCond, shellTray, TreeScopeDescendants, terms, contextMenu))
+                        if (SearchAndClickTrayElement(uia, trueCond, shellTray, TreeScopeDescendants, terms, contextMenu, "pinned"))
                         {
                             activated = true;
                             return;
                         }
                     }
 
-                    // 2. Check Windows 11 XAML overflow island: briefly show it so Explorer materializes the icon elements
-                    IntPtr overflowIsland = NativeMethods.FindWindow("TopLevelWindowForOverflowXamlIsland", null);
-                    if (overflowIsland != IntPtr.Zero)
+                    // Pass 2: open Windows 11/10 overflow flyout cleanly and click the target icon
+                    if (TryOpenOverflowFlyout(uia, trueCond, shellTray))
                     {
-                        bool wasVisible = NativeMethods.IsWindowVisible(overflowIsland);
-                        try
+                        for (int elapsed = 0; elapsed < 600; elapsed += 60)
                         {
-                            if (!wasVisible)
+                            IntPtr overflowIsland = NativeMethods.FindWindow("TopLevelWindowForOverflowXamlIsland", null);
+                            if (overflowIsland != IntPtr.Zero && NativeMethods.IsWindowVisible(overflowIsland))
                             {
-                                NativeMethods.ShowWindowAsync(overflowIsland, SwShow);
-                                Thread.Sleep(85);
-                            }
-
-                            IntPtr bridgeHwnd = FindChildByClassPrefix(overflowIsland, "Windows.UI.Composition.DesktopWindowContentBridge");
-                            IntPtr targetRoot = bridgeHwnd != IntPtr.Zero ? bridgeHwnd : overflowIsland;
-
-                            if (SearchAndActivateWindow(uia, trueCond, targetRoot, TreeScopeDescendants, terms, contextMenu))
-                            {
-                                activated = true;
-                            }
-                            else if (!wasVisible)
-                            {
-                                Thread.Sleep(120);
-                                if (SearchAndActivateWindow(uia, trueCond, targetRoot, TreeScopeDescendants, terms, contextMenu))
+                                IntPtr bridgeHwnd = FindChildByClassPrefix(overflowIsland, "Windows.UI.Composition.DesktopWindowContentBridge");
+                                if (bridgeHwnd != IntPtr.Zero &&
+                                    SearchAndClickTrayElement(uia, trueCond, bridgeHwnd, TreeScopeDescendants, terms, contextMenu, "xaml-bridge"))
                                 {
                                     activated = true;
+                                    return;
                                 }
-                                else if (targetRoot != overflowIsland &&
-                                         SearchAndActivateWindow(uia, trueCond, overflowIsland, TreeScopeDescendants, terms, contextMenu))
+                                if (SearchAndClickTrayElement(uia, trueCond, overflowIsland, TreeScopeDescendants, terms, contextMenu, "xaml-island"))
                                 {
                                     activated = true;
+                                    return;
                                 }
                             }
-                        }
-                        finally
-                        {
-                            if (!wasVisible)
-                            {
-                                NativeMethods.ShowWindowAsync(overflowIsland, SwHide);
-                            }
-                        }
 
-                        if (activated) return;
+                            IntPtr classicOverflow = NativeMethods.FindWindow("NotifyIconOverflowWindow", null);
+                            if (classicOverflow != IntPtr.Zero && NativeMethods.IsWindowVisible(classicOverflow))
+                            {
+                                if (SearchAndClickTrayElement(uia, trueCond, classicOverflow, TreeScopeDescendants, terms, contextMenu, "classic-overflow"))
+                                {
+                                    activated = true;
+                                    return;
+                                }
+                            }
+
+                            Thread.Sleep(60);
+                        }
                     }
 
-                    // 3. Fallback for classic NotifyIconOverflowWindow
-                    IntPtr classicOverflow = NativeMethods.FindWindow("NotifyIconOverflowWindow", null);
-                    if (classicOverflow != IntPtr.Zero)
-                    {
-                        bool wasVisible = NativeMethods.IsWindowVisible(classicOverflow);
-                        try
-                        {
-                            if (!wasVisible)
-                            {
-                                NativeMethods.ShowWindowAsync(classicOverflow, SwShow);
-                                Thread.Sleep(80);
-                            }
-
-                            if (SearchAndActivateWindow(uia, trueCond, classicOverflow, TreeScopeDescendants, terms, contextMenu))
-                            {
-                                activated = true;
-                            }
-                        }
-                        finally
-                        {
-                            if (!wasVisible)
-                            {
-                                NativeMethods.ShowWindowAsync(classicOverflow, SwHide);
-                            }
-                        }
-                    }
+                    LastDiagnostic = "not-found";
                 }
-                catch
+                catch (Exception ex)
                 {
+                    LastDiagnostic = "err:" + ex.GetType().Name;
                     activated = false;
                 }
                 finally
@@ -360,7 +660,7 @@ namespace MacOSTahoe
             worker.SetApartmentState(ApartmentState.MTA);
             worker.IsBackground = true;
             worker.Start();
-            worker.Join(3500);
+            worker.Join(5000);
             return activated;
         }
 
@@ -369,9 +669,7 @@ namespace MacOSTahoe
             IntPtr found = IntPtr.Zero;
             EnumWindowsCallback cb = delegate(IntPtr hwnd, IntPtr lp)
             {
-                StringBuilder sb = new StringBuilder(256);
-                int len = NativeMethods.GetClassName(hwnd, sb, sb.Capacity);
-                string cls = len > 0 ? sb.ToString(0, len) : "";
+                string cls = ReadWindowClass(hwnd);
                 if (!string.IsNullOrEmpty(cls) &&
                     cls.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
@@ -385,13 +683,14 @@ namespace MacOSTahoe
             return found;
         }
 
-        private static bool SearchAndActivateWindow(
+        private static bool SearchAndClickTrayElement(
             IntPtr uia,
             IntPtr trueCond,
             IntPtr rootHwnd,
             int scope,
             IList<string> terms,
-            bool contextMenu)
+            bool contextMenu,
+            string stage)
         {
             IntPtr rootElem = IntPtr.Zero;
             IntPtr elemArray = IntPtr.Zero;
@@ -425,14 +724,25 @@ namespace MacOSTahoe
 
                         string name = ReadElementBstr(child, 23);
                         string autoId = ReadElementBstr(child, 29);
-
                         if (!MatchesTrayIconName(name, autoId, terms)) continue;
 
-                        if (ActivateElement(child, contextMenu))
+                        int cx, cy;
+                        if (!TryGetElementClickPoint(child, out cx, out cy)) continue;
+
+                        SendMouseClickAt(cx, cy, contextMenu);
+                        Thread.Sleep(160);
+
+                        if (contextMenu && !IsPopupMenuVisible())
                         {
-                            Thread.Sleep(140);
-                            return true;
+                            Thread.Sleep(100);
+                            if (!IsPopupMenuVisible())
+                            {
+                                TryShowContextMenu(child);
+                            }
                         }
+
+                        LastDiagnostic = "clicked:" + stage + "@" + cx + "," + cy;
+                        return true;
                     }
                     finally
                     {
@@ -474,20 +784,6 @@ namespace MacOSTahoe
                 }
             }
             return "";
-        }
-
-        private static bool ActivateElement(IntPtr elem, bool preferContextMenu)
-        {
-            if (preferContextMenu)
-            {
-                if (TryShowContextMenu(elem)) return true;
-                return TryInvokePattern(elem);
-            }
-            else
-            {
-                if (TryInvokePattern(elem)) return true;
-                return TryShowContextMenu(elem);
-            }
         }
 
         private static bool TryShowContextMenu(IntPtr elem)

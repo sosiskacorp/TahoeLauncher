@@ -803,6 +803,7 @@ namespace MacOSTahoe
         private static bool _trayPeekSawOverflow = false;
         private static int _trayPeekInactiveTicks = 0;
         private static int _trayPeekIdleAfterCloseTicks = 0;
+        private static volatile bool _trayActivationInProgress = false;
 
         public static bool ShouldAutoHideNativeTrayPeek(
             double elapsedSec,
@@ -924,13 +925,17 @@ namespace MacOSTahoe
                     bool menuOpen = IsTrayPopupMenuOpen();
                     bool cursorOnTaskbar = IsCursorOverNativeTaskbar();
 
-                    if (overflowOpen)
+                    if (_trayActivationInProgress)
                     {
-                        _trayPeekSawOverflow = true;
+                        if (overflowOpen || menuOpen) _trayPeekSawOverflow = true;
+                        _trayPeekInactiveTicks = 0;
+                        _trayPeekIdleAfterCloseTicks = 0;
+                        return;
                     }
 
                     if (overflowOpen || menuOpen)
                     {
+                        _trayPeekSawOverflow = true;
                         _trayPeekInactiveTicks = 0;
                         _trayPeekIdleAfterCloseTicks = 0;
                         return;
@@ -2079,11 +2084,62 @@ namespace MacOSTahoe
 
         private void ActivateViaTrayOrFallback(BackgroundAppItem app, bool contextMenu, string fallbackOsdMessage)
         {
-            if (app != null && TrayIconHelper.TryActivateTrayIcon(app.ProcessName, app.DisplayName, app.TrayTooltip, contextMenu))
+            if (app == null)
             {
+                OpenNativeTraySafely(fallbackOsdMessage);
                 return;
             }
-            OpenNativeTraySafely(fallbackOsdMessage);
+
+            bool alreadyShown = (ShellController.Instance != null && ShellController.Instance.TaskbarTemporarilyShown);
+            bool shouldAutoHide = (ShellController.Instance != null &&
+                                   ShellController.Instance.Config != null &&
+                                   ShellController.Instance.Config.HideWindowsTaskbar &&
+                                   !alreadyShown);
+
+            if (ShellController.Instance != null)
+            {
+                ShellController.Instance.TaskbarTemporarilyShown = true;
+            }
+            _trayActivationInProgress = true;
+            if (shouldAutoHide)
+            {
+                StartTrayAutoHideWatcher();
+            }
+
+            string procName = app.ProcessName ?? "";
+            string dispName = app.DisplayName ?? "";
+            string tip = app.TrayTooltip ?? "";
+            Dispatcher uiDisp = Dispatcher;
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool ok = false;
+                try
+                {
+                    ok = TrayIconHelper.TryActivateTrayIcon(procName, dispName, tip, contextMenu);
+                }
+                catch
+                {
+                    ok = false;
+                }
+                finally
+                {
+                    _trayPeekStartedUtc = DateTime.UtcNow;
+                    _trayActivationInProgress = false;
+                }
+
+                if (!ok && uiDisp != null)
+                {
+                    try
+                    {
+                        uiDisp.BeginInvoke(new Action(delegate
+                        {
+                            OpenNativeTraySafely(fallbackOsdMessage);
+                        }));
+                    }
+                    catch { }
+                }
+            });
         }
 
         private void RestoreBackgroundApp(BackgroundAppItem app)
