@@ -7,3 +7,9 @@ download_and_prep_icons.py
 *.bak
 *.log
 *.pdb
+*.tmp
+*.user
+*.suo
+.vs/
+bin/
+obj/
