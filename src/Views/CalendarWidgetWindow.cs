@@ -11,15 +11,15 @@ using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
-    public class CalendarWidgetWindow : Window
+    public class CalendarWidgetWindow : Window, IThemeRefreshable
     {
         private static readonly CultureInfo RuCulture = new CultureInfo("ru-RU");
-        private static readonly Brush _weekendHeaderBrush = FreezeBrush(Color.FromArgb(205, 255, 105, 97));
-        private static readonly Brush _calBadgeBgDark = FreezeBrush(Color.FromArgb(46, 10, 132, 255));
-        private static readonly Brush _calBadgeBgLight = FreezeBrush(Color.FromArgb(30, 10, 132, 255));
-        private static readonly Brush _navBtnBgDark = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
-        private static readonly Brush _navBtnBgLight = FreezeBrush(Color.FromArgb(24, 18, 24, 38));
-        private static readonly DropShadowEffect _todayGlowEffect = CreateFrozenBlueGlow();
+        private static readonly Brush _weekendHeaderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(205, 255, 105, 97));
+        private static readonly Brush _calBadgeBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 10, 132, 255));
+        private static readonly Brush _calBadgeBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(30, 10, 132, 255));
+        private static readonly Brush _navBtnBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _navBtnBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(24, 18, 24, 38));
+        private static readonly DropShadowEffect _todayGlowEffect = LiquidGlassTheme.CreateFrozenGlow(Color.FromRgb(10, 132, 255), 12.0, 0.72);
 
         private TextBlock _bigTime;
         private TextBlock _bigDate;
@@ -41,26 +41,6 @@ namespace MacOSTahoe
         private bool _isClosing = false;
         private DispatcherTimer _clockTimer;
         private DateTime _lastClockDay = DateTime.Today;
-
-        private static Brush FreezeBrush(Color c)
-        {
-            SolidColorBrush b = new SolidColorBrush(c);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static DropShadowEffect CreateFrozenBlueGlow()
-        {
-            DropShadowEffect glow = new DropShadowEffect
-            {
-                Color = Color.FromRgb(10, 132, 255),
-                BlurRadius = 12.0,
-                ShadowDepth = 0.0,
-                Opacity = 0.72
-            };
-            if (glow.CanFreeze) glow.Freeze();
-            return glow;
-        }
 
         public CalendarWidgetWindow()
         {

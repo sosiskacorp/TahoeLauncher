@@ -664,10 +664,7 @@ namespace MacOSTahoe
 
         private static string ReadWindowClass(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero) return "";
-            StringBuilder sb = new StringBuilder(128);
-            int len = NativeMethods.GetClassName(hwnd, sb, sb.Capacity);
-            return len > 0 ? sb.ToString(0, len) : "";
+            return NativeMethods.GetClassNameSafe(hwnd);
         }
 
         private static bool TryGetElementClickPoint(IntPtr elem, out int cx, out int cy)

@@ -28,7 +28,7 @@ using WpfPath = System.Windows.Shapes.Path;
 
 namespace MacOSTahoe
 {
-    public class TopBarWindow : Window
+    public class TopBarWindow : Window, IThemeRefreshable
     {
         private TextBlock _activeAppText;
         private TextBlock _clockText;
@@ -80,39 +80,25 @@ namespace MacOSTahoe
             public Func<List<FrameworkElement>> Builder;
         }
 
-        private static readonly Brush _barBottomRimBrush = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
-        private static readonly Brush _barTopSheenBrush = FreezeLinearBrush(
+        private static readonly Brush _barBottomRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _barTopSheenBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
             new Point(0, 0), new Point(0, 1),
-            Color.FromArgb(26, 255, 255, 255),
-            Color.FromArgb(0, 255, 255, 255));
-        private static readonly Brush _barHoverBrush = FreezeBrush(Color.FromArgb(46, 255, 255, 255));
-        private static readonly Brush _barActivePillBrush = FreezeBrush(Color.FromArgb(68, 255, 255, 255));
-        private static readonly Brush _statusPillBrush = FreezeBrush(Color.FromArgb(30, 255, 255, 255));
-        private static readonly Brush _statusPillHoverBrush = FreezeBrush(Color.FromArgb(56, 255, 255, 255));
-        private static readonly Brush _statusPillBorderBrush = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
-        private static readonly Brush _barTextSoftBrush = FreezeBrush(Color.FromArgb(240, 255, 255, 255));
-        private static readonly Brush _barTextSecondaryBrush = FreezeBrush(Color.FromArgb(222, 245, 245, 247));
-        private static readonly Brush _langBorderBrush = FreezeBrush(Color.FromArgb(140, 255, 255, 255));
-        private static readonly Brush _dimmedWhiteBrush = FreezeBrush(Color.FromArgb(120, 255, 255, 255));
-        private static readonly Brush _menuShortcutHoverBrush = FreezeBrush(Color.FromArgb(228, 255, 255, 255));
-        private static readonly Brush _focusPillBrush = FreezeBrush(Color.FromArgb(95, 118, 92, 238));
-        private static readonly Brush _focusPillHoverBrush = FreezeBrush(Color.FromArgb(140, 130, 108, 250));
-        private static readonly Brush _focusPillBorderBrush = FreezeBrush(Color.FromArgb(135, 180, 162, 255));
+            new GradientStop(Color.FromArgb(26, 255, 255, 255), 0.0),
+            new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0));
+        private static readonly Brush _barHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _barActivePillBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(68, 255, 255, 255));
+        private static readonly Brush _statusPillBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(30, 255, 255, 255));
+        private static readonly Brush _statusPillHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(56, 255, 255, 255));
+        private static readonly Brush _statusPillBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _barTextSoftBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(240, 255, 255, 255));
+        private static readonly Brush _barTextSecondaryBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(222, 245, 245, 247));
+        private static readonly Brush _langBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(140, 255, 255, 255));
+        private static readonly Brush _dimmedWhiteBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(120, 255, 255, 255));
+        private static readonly Brush _menuShortcutHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(228, 255, 255, 255));
+        private static readonly Brush _focusPillBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(95, 118, 92, 238));
+        private static readonly Brush _focusPillHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(140, 130, 108, 250));
+        private static readonly Brush _focusPillBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(135, 180, 162, 255));
         private static readonly Geometry _appleLogoGeom = FreezeGeometry(Geometry.Parse("M 11.1,5.2 C 10.4,5.2 9.4,5.8 8.9,5.8 C 8.4,5.8 7.5,5.2 6.6,5.2 C 5.1,5.2 3.5,6.4 3.5,8.9 C 3.5,11.6 5.6,14.8 7.0,14.8 C 7.7,14.8 8.1,14.3 9.0,14.3 C 9.9,14.3 10.2,14.8 11.0,14.8 C 12.4,14.8 13.7,12.5 14.1,11.3 C 12.3,10.5 12.0,7.7 13.9,6.6 C 13.2,5.6 12.1,5.2 11.1,5.2 Z M 10.6,2.2 C 9.6,2.3 8.5,3.2 8.7,4.6 C 9.8,4.7 10.9,3.8 10.6,2.2 Z"));
-
-        private static Brush FreezeBrush(Color c)
-        {
-            SolidColorBrush b = new SolidColorBrush(c);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static Brush FreezeLinearBrush(Point start, Point end, Color c0, Color c1)
-        {
-            LinearGradientBrush b = new LinearGradientBrush(c0, c1, start, end);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
 
         private static Geometry FreezeGeometry(Geometry g)
         {
@@ -454,9 +440,7 @@ namespace MacOSTahoe
                                                     }));
                                                     return true;
                                                 }
-                                                StringBuilder sbCls = new StringBuilder(64);
-                                                NativeMethods.GetClassName(fg, sbCls, sbCls.Capacity);
-                                                string cls = sbCls.ToString();
+                                                string cls = NativeMethods.GetClassNameSafe(fg);
                                                 if (cls == "Progman" || cls == "WorkerW" || cls == "CabinetWClass" || cls == "ExploreWClass")
                                                 {
                                                     string focusCls = NativeMethods.GetFocusedControlClassName(fg);
@@ -1162,8 +1146,6 @@ namespace MacOSTahoe
                     _kbHook = null;
                 }
                 WindowInteropHelper helper = new WindowInteropHelper(this);
-                NativeMethods.UnregisterHotKey(helper.Handle, 9001);
-                NativeMethods.UnregisterHotKey(helper.Handle, 9002);
                 if (_appBarRegistered)
                 {
                     NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
@@ -2246,9 +2228,7 @@ namespace MacOSTahoe
             bool useWinSpaceFallback = (h == IntPtr.Zero || NativeMethods.IsDesktopWindow(h));
             if (!useWinSpaceFallback)
             {
-                StringBuilder cls = new StringBuilder(96);
-                NativeMethods.GetClassName(h, cls, cls.Capacity);
-                string c = cls.ToString();
+                string c = NativeMethods.GetClassNameSafe(h);
                 if (c == "ApplicationFrameWindow" || c == "Windows.UI.Core.CoreWindow")
                 {
                     useWinSpaceFallback = true;
@@ -2454,11 +2434,6 @@ namespace MacOSTahoe
 
         private void OnPollTick(object sender, EventArgs e)
         {
-            if (ShellController.Instance != null)
-            {
-                ShellController.Instance.SyncFullscreenUi();
-            }
-
             if (_suspendedForFullscreen)
             {
                 ForceHideNativeTaskbarsForFullscreen();
@@ -2528,9 +2503,7 @@ namespace MacOSTahoe
 
                 if (pid != _selfPid && _selfPid != 0)
                 {
-                    StringBuilder fgCls = new StringBuilder(128);
-                    NativeMethods.GetClassName(fg, fgCls, fgCls.Capacity);
-                    string clsName = fgCls.ToString();
+                    string clsName = NativeMethods.GetClassNameSafe(fg);
                     if (clsName != "Shell_TrayWnd" && clsName != "Shell_SecondaryTrayWnd" && clsName != "CEF-OSC-WIDGET")
                     {
                         string appName = ResolveFriendlyAppName(fg, pid);
@@ -2556,9 +2529,7 @@ namespace MacOSTahoe
         {
             try
             {
-                StringBuilder cls = new StringBuilder(128);
-                NativeMethods.GetClassName(hwnd, cls, cls.Capacity);
-                string clsName = cls.ToString();
+                string clsName = NativeMethods.GetClassNameSafe(hwnd);
                 if (clsName == "Progman" || clsName == "WorkerW" || clsName == "Shell_TrayWnd" || clsName == "Shell_SecondaryTrayWnd")
                 {
                     return "Рабочий стол";
@@ -2597,8 +2568,8 @@ namespace MacOSTahoe
                 else if (string.Equals(pn, "Taskmgr", StringComparison.OrdinalIgnoreCase)) friendly = "Диспетчер задач";
                 else if (string.Equals(pn, "Code", StringComparison.OrdinalIgnoreCase)) friendly = "VS Code";
 
-                _appNameCache[pid] = new CachedAppNameEntry { Name = friendly, Time = DateTime.Now };
                 if (_appNameCache.Count > 256) _appNameCache.Clear();
+                _appNameCache[pid] = new CachedAppNameEntry { Name = friendly, Time = DateTime.Now };
                 return friendly;
             }
             catch

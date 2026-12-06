@@ -9,7 +9,7 @@ using System.Windows.Media.Effects;
 
 namespace MacOSTahoe
 {
-    public class SplitViewPickerWindow : Window
+    public class SplitViewPickerWindow : Window, IThemeRefreshable
     {
         // =====================================================================
         // FROZEN SHARED EFFECTS (0-allocation reuse, C# 5.0)

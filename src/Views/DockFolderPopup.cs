@@ -16,7 +16,7 @@ using IOPath = System.IO.Path;
 
 namespace MacOSTahoe
 {
-    public class DockFolderPopup : Window
+    public class DockFolderPopup : Window, IThemeRefreshable
     {
         private enum FolderSortMode
         {
@@ -48,13 +48,13 @@ namespace MacOSTahoe
         private const int MaxDisplayEntries = 120;
         private const int MaxThumbImages = 48;
 
-        private static readonly Brush _tileHoverDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(50, 255, 255, 255)));
-        private static readonly Brush _tileHoverLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(30, 18, 24, 38)));
-        private static readonly Brush _tileSelectedDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(72, 10, 132, 255)));
-        private static readonly Brush _tileSelectedLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(52, 10, 132, 255)));
-        private static readonly Brush _tileSelectedRim = FreezeBrush(new SolidColorBrush(Color.FromArgb(215, 10, 132, 255)));
-        private static readonly Brush _menuDividerDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)));
-        private static readonly Brush _menuDividerLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(36, 20, 24, 36)));
+        private static readonly Brush _tileHoverDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(50, 255, 255, 255));
+        private static readonly Brush _tileHoverLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(30, 18, 24, 38));
+        private static readonly Brush _tileSelectedDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(72, 10, 132, 255));
+        private static readonly Brush _tileSelectedLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 10, 132, 255));
+        private static readonly Brush _tileSelectedRim = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(215, 10, 132, 255));
+        private static readonly Brush _menuDividerDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _menuDividerLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(36, 20, 24, 36));
 
         private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(30.0, 9.0, 0.56);
         private static readonly DropShadowEffect _menuShadow = LiquidGlassTheme.CreateSoftShadow(22.0, 7.0, 0.54);
@@ -145,12 +145,6 @@ namespace MacOSTahoe
             };
 
             PreviewKeyDown += OnWindowPreviewKeyDown;
-        }
-
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
         }
 
         private void BuildUI()
@@ -998,7 +992,7 @@ namespace MacOSTahoe
             stack.Children.Add(CreateMenuItem("note", "Копировать путь", delegate
             {
                 popup.IsOpen = false;
-                CopyTextSafe(entry.FullPath);
+                ClipboardUtil.CopyTextSafe(entry.FullPath);
                 if (ShellController.Instance != null)
                 {
                     ShellController.Instance.ShowOsd("note", "Путь скопирован", -1.0);
@@ -1196,7 +1190,7 @@ namespace MacOSTahoe
 
             if (extracted == null)
             {
-                extracted = ExtractShellTileIcon(entry.FullPath);
+                extracted = ShellIconHelper.ExtractShellIcon(entry.FullPath, NativeMethods.SHIL_EXTRALARGE);
             }
 
             if (extracted != null)
@@ -1282,97 +1276,6 @@ namespace MacOSTahoe
             catch
             {
                 return null;
-            }
-        }
-
-        private static ImageSource ExtractShellTileIcon(string path)
-        {
-            if (string.IsNullOrEmpty(path)) return null;
-            NativeMethods.IImageList imgList = null;
-            IntPtr hIcon = IntPtr.Zero;
-            try
-            {
-                NativeMethods.SHFILEINFO shfi = new NativeMethods.SHFILEINFO();
-                IntPtr res = NativeMethods.SHGetFileInfo(
-                    path,
-                    0,
-                    ref shfi,
-                    (uint)Marshal.SizeOf(typeof(NativeMethods.SHFILEINFO)),
-                    NativeMethods.SHGFI_SYSICONINDEX);
-                if (shfi.hIcon != IntPtr.Zero)
-                {
-                    try { NativeMethods.DestroyIcon(shfi.hIcon); } catch { }
-                    shfi.hIcon = IntPtr.Zero;
-                }
-
-                if (res != IntPtr.Zero && shfi.iIcon >= 0)
-                {
-                    Guid iid = NativeMethods.IID_IImageList;
-                    if (NativeMethods.SHGetImageList(NativeMethods.SHIL_EXTRALARGE, ref iid, out imgList) == 0 && imgList != null)
-                    {
-                        if (imgList.GetIcon(shfi.iIcon, NativeMethods.ILD_TRANSPARENT, out hIcon) == 0 && hIcon != IntPtr.Zero)
-                        {
-                            BitmapSource bmp = Imaging.CreateBitmapSourceFromHIcon(
-                                hIcon,
-                                Int32Rect.Empty,
-                                BitmapSizeOptions.FromEmptyOptions());
-                            if (bmp != null)
-                            {
-                                if (bmp.CanFreeze) bmp.Freeze();
-                                return bmp;
-                            }
-                        }
-                    }
-                }
-
-                NativeMethods.SHFILEINFO shfiIcon = new NativeMethods.SHFILEINFO();
-                IntPtr iconRes = NativeMethods.SHGetFileInfo(
-                    path,
-                    0,
-                    ref shfiIcon,
-                    (uint)Marshal.SizeOf(typeof(NativeMethods.SHFILEINFO)),
-                    NativeMethods.SHGFI_ICON | NativeMethods.SHGFI_LARGEICON);
-                if (iconRes != IntPtr.Zero && shfiIcon.hIcon != IntPtr.Zero)
-                {
-                    try
-                    {
-                        BitmapSource bmp = Imaging.CreateBitmapSourceFromHIcon(
-                            shfiIcon.hIcon,
-                            Int32Rect.Empty,
-                            BitmapSizeOptions.FromEmptyOptions());
-                        if (bmp != null)
-                        {
-                            if (bmp.CanFreeze) bmp.Freeze();
-                            return bmp;
-                        }
-                    }
-                    finally
-                    {
-                        try { NativeMethods.DestroyIcon(shfiIcon.hIcon); } catch { }
-                    }
-                }
-            }
-            catch { }
-            finally
-            {
-                if (hIcon != IntPtr.Zero)
-                {
-                    try { NativeMethods.DestroyIcon(hIcon); } catch { }
-                }
-            }
-            return null;
-        }
-
-        private static void CopyTextSafe(string text)
-        {
-            if (text == null) return;
-            try
-            {
-                Clipboard.SetText(text);
-            }
-            catch
-            {
-                try { Clipboard.SetDataObject(text, false); } catch { }
             }
         }
     }

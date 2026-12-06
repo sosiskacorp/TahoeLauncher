@@ -13,14 +13,14 @@ namespace MacOSTahoe
     /// Features artwork-tinted ambient glow, live equalizer bars, interactive timeline scrubber,
     /// skip +/-10s, shuffle/repeat, multi-session switcher, source app activation, and AirPlay output strip.
     /// </summary>
-    public class NowPlayingPopoverWindow : Window
+    public class NowPlayingPopoverWindow : Window, IThemeRefreshable
     {
-        private static readonly Brush _chipInactiveDark = FreezeBrush(Color.FromArgb(46, 255, 255, 255));
-        private static readonly Brush _chipInactiveLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
-        private static readonly Brush _chipHoverDark = FreezeBrush(Color.FromArgb(74, 255, 255, 255));
-        private static readonly Brush _chipHoverLight = FreezeBrush(Color.FromArgb(44, 18, 24, 38));
-        private static readonly Brush _coverBgDark = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
-        private static readonly Brush _coverBgLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
+        private static readonly Brush _chipInactiveDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _chipInactiveLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(26, 18, 24, 38));
+        private static readonly Brush _chipHoverDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(74, 255, 255, 255));
+        private static readonly Brush _chipHoverLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 18, 24, 38));
+        private static readonly Brush _coverBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _coverBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(26, 18, 24, 38));
 
         private Border _card;
         private Grid _cardInner;
@@ -64,13 +64,6 @@ namespace MacOSTahoe
         private bool _lastGlowCustom = false;
         private bool _lastGlowDark = true;
         private Brush _cachedAccentBrush = null;
-
-        private static Brush FreezeBrush(Color c)
-        {
-            SolidColorBrush b = new SolidColorBrush(c);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
 
         public NowPlayingPopoverWindow()
         {

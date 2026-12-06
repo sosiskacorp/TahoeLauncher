@@ -11,14 +11,7 @@ namespace MacOSTahoe
 {
     public static class MediaUiBrushes
     {
-        public static readonly Brush LiveBadgeBrush = FreezeSolid(Color.FromRgb(255, 69, 58));
-
-        private static Brush FreezeSolid(Color c)
-        {
-            SolidColorBrush b = new SolidColorBrush(c);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
+        public static readonly Brush LiveBadgeBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 69, 58));
 
         public static Brush CreateDynamicAccentGradient(Color accent, bool hasCustomAccent)
         {
@@ -71,11 +64,11 @@ namespace MacOSTahoe
     /// <summary>
     /// Seekable timeline scrubber with live hover/drag thumb preview and clickable remaining-time toggle.
     /// </summary>
-    public class InteractiveMediaScrubber : Grid
+    public class InteractiveMediaScrubber : Grid, IThemeRefreshable
     {
-        private static readonly Brush _trackDark = FreezeSolid(Color.FromArgb(48, 255, 255, 255));
-        private static readonly Brush _trackLight = FreezeSolid(Color.FromArgb(34, 18, 24, 38));
-        private static readonly Brush _thumbBorderBrush = FreezeSolid(Color.FromArgb(145, 255, 255, 255));
+        private static readonly Brush _trackDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(48, 255, 255, 255));
+        private static readonly Brush _trackLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(34, 18, 24, 38));
+        private static readonly Brush _thumbBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(145, 255, 255, 255));
         private static readonly DropShadowEffect _thumbShadow = LiquidGlassTheme.CreateSoftShadow(6.0, 1.0, 0.35);
 
         private readonly TextBlock _elapsedText;
@@ -566,7 +559,7 @@ namespace MacOSTahoe
     /// <summary>
     /// Compact glass session switcher pill (&lt; 1/2 &gt;) displayed when multiple SMTC media sources exist.
     /// </summary>
-    public class SessionSwitcherBadge : Border
+    public class SessionSwitcherBadge : Border, IThemeRefreshable
     {
         private readonly Border _prevBtn;
         private readonly Border _nextBtn;

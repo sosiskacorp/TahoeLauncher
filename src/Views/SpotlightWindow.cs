@@ -38,7 +38,7 @@ namespace MacOSTahoe
         public Color SwatchColor;
     }
 
-    public class SpotlightWindow : Window
+    public class SpotlightWindow : Window, IThemeRefreshable
     {
         private sealed class RowVisual
         {
@@ -64,11 +64,11 @@ namespace MacOSTahoe
         }
 
         // Frozen shared brushes & effects
-        private static readonly Brush _selectedSubtitleBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(222, 245, 248, 255)));
-        private static readonly Brush _selectedBadgeBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)));
-        private static readonly Brush _swatchRimLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(145, 255, 255, 255)));
-        private static readonly Brush _swatchRimDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(95, 20, 24, 36)));
-        private static readonly Brush _actionPillHoverOverlay = FreezeBrush(new SolidColorBrush(Color.FromArgb(42, 10, 132, 255)));
+        private static readonly Brush _selectedSubtitleBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(222, 245, 248, 255));
+        private static readonly Brush _selectedBadgeBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _swatchRimLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(145, 255, 255, 255));
+        private static readonly Brush _swatchRimDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(95, 20, 24, 36));
+        private static readonly Brush _actionPillHoverOverlay = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(42, 10, 132, 255));
 
         private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(34.0, 11.0, 0.58);
         private static readonly DropShadowEffect _heroShadow = LiquidGlassTheme.CreateSoftShadow(18.0, 5.0, 0.38);
@@ -133,12 +133,6 @@ namespace MacOSTahoe
                 if (!_isClosing && IsVisible) HideAnimated();
             };
             PreviewKeyDown += OnWindowPreviewKeyDown;
-        }
-
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
         }
 
         private void BuildUI()
@@ -583,7 +577,7 @@ namespace MacOSTahoe
                     Width = 72,
                     Height = 72,
                     CornerRadius = new CornerRadius(18),
-                    Background = FreezeBrush(new SolidColorBrush(item.SwatchColor)),
+                    Background = LiquidGlassTheme.CreateFrozenBrush(item.SwatchColor),
                     BorderBrush = LiquidGlassTheme.IsDarkMode ? _swatchRimLight : _swatchRimDark,
                     BorderThickness = new Thickness(1.5),
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -1168,7 +1162,7 @@ namespace MacOSTahoe
                                 ExtraDetail = "Результат вычисления готов к вставке",
                                 OnExecute = delegate
                                 {
-                                    CopyTextSafe(resStr);
+                                    ClipboardUtil.CopyTextSafe(resStr);
                                     if (ShellController.Instance != null)
                                     {
                                         ShellController.Instance.ShowOsd("calculator", "Скопировано: " + resStr, -1.0);
@@ -1208,7 +1202,7 @@ namespace MacOSTahoe
                 SecondaryActionLabel = "Копировать RGB",
                 OnExecute = delegate
                 {
-                    CopyTextSafe(hex);
+                    ClipboardUtil.CopyTextSafe(hex);
                     if (ShellController.Instance != null)
                     {
                         ShellController.Instance.ShowOsd("palette", "HEX скопирован: " + hex, -1.0);
@@ -1216,7 +1210,7 @@ namespace MacOSTahoe
                 },
                 OnSecondaryAction = delegate
                 {
-                    CopyTextSafe(rgbText);
+                    ClipboardUtil.CopyTextSafe(rgbText);
                     if (ShellController.Instance != null)
                     {
                         ShellController.Instance.ShowOsd("palette", "RGB скопирован: " + rgbText, -1.0);
@@ -1363,7 +1357,7 @@ namespace MacOSTahoe
                 SecondaryActionLabel = "Копировать с ед.",
                 OnExecute = delegate
                 {
-                    CopyTextSafe(outFormatted);
+                    ClipboardUtil.CopyTextSafe(outFormatted);
                     if (ShellController.Instance != null)
                     {
                         ShellController.Instance.ShowOsd("info", "Скопировано: " + fullResult, -1.0);
@@ -1371,7 +1365,7 @@ namespace MacOSTahoe
                 },
                 OnSecondaryAction = delegate
                 {
-                    CopyTextSafe(fullResult);
+                    ClipboardUtil.CopyTextSafe(fullResult);
                     if (ShellController.Instance != null)
                     {
                         ShellController.Instance.ShowOsd("info", "Скопировано: " + fullResult, -1.0);
@@ -1877,19 +1871,6 @@ namespace MacOSTahoe
             return ShellController.Instance != null ? ShellController.Instance.GetIcon(fileName) : null;
         }
 
-        private static void CopyTextSafe(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return;
-            try
-            {
-                Clipboard.SetText(text);
-            }
-            catch
-            {
-                try { Clipboard.SetDataObject(text, false); } catch { }
-            }
-        }
-
         private static List<ClipboardHistoryItem> GetClipboardSnapshotSafe()
         {
             try
@@ -2014,7 +1995,7 @@ namespace MacOSTahoe
                     ? (Action)null
                     : delegate
                     {
-                        CopyTextSafe(copyPayload);
+                        ClipboardUtil.CopyTextSafe(copyPayload);
                         if (ShellController.Instance != null)
                         {
                             ShellController.Instance.ShowOsd("note", "Скопировано в буфер", -1.0);
@@ -2031,7 +2012,7 @@ namespace MacOSTahoe
                 return;
             }
 
-            CopyTextSafe(text);
+            ClipboardUtil.CopyTextSafe(text);
 
             IntPtr target = ShellController.Instance != null ? ShellController.Instance.LastExternalForegroundHwnd : IntPtr.Zero;
             if (target == IntPtr.Zero || !NativeMethods.IsWindow(target) || NativeMethods.IsDesktopWindow(target))
@@ -2269,7 +2250,7 @@ namespace MacOSTahoe
                     Width = 28,
                     Height = 28,
                     CornerRadius = new CornerRadius(7),
-                    Background = FreezeBrush(new SolidColorBrush(item.SwatchColor)),
+                    Background = LiquidGlassTheme.CreateFrozenBrush(item.SwatchColor),
                     BorderBrush = LiquidGlassTheme.IsDarkMode ? _swatchRimLight : _swatchRimDark,
                     BorderThickness = new Thickness(1),
                     Margin = new Thickness(0, 0, 11, 0),

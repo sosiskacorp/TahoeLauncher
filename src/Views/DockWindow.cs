@@ -28,7 +28,7 @@ using WpfPath = System.Windows.Shapes.Path;
 
 namespace MacOSTahoe
 {
-    public class DockWindow : Window
+    public class DockWindow : Window, IThemeRefreshable
     {
         private sealed class DockItemAnimState
         {
@@ -43,26 +43,26 @@ namespace MacOSTahoe
         }
 
         // Frozen shared brushes, geometries & effects (0-allocation reuse)
-        private static readonly Brush _shelfAmbientBackingBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(40, 6, 8, 14)));
+        private static readonly Brush _shelfAmbientBackingBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(40, 6, 8, 14));
         private static readonly LinearGradientBrush _innerTopRimBrush = CreateFrozenHorizontalHighlightBrush();
-        private static readonly Brush _separatorBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)));
-        private static readonly Brush _runningDotBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(245, 255, 255, 255)));
+        private static readonly Brush _separatorBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(64, 255, 255, 255));
+        private static readonly Brush _runningDotBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(245, 255, 255, 255));
         private static readonly DropShadowEffect _shelfAmbientShadowEffect = LiquidGlassTheme.CreateSoftShadow(36.0, 12.0, 0.54);
         private static readonly DropShadowEffect _shelfContactShadowEffect = LiquidGlassTheme.CreateSoftShadow(14.0, 3.0, 0.36);
         private static readonly DropShadowEffect _iconShadowEffect = LiquidGlassTheme.CreateSoftShadow(10.0, 4.0, 0.42);
-        private static readonly DropShadowEffect _dotGlowEffect = CreateFrozenGlowShadow(6.0, 0.90, Colors.White);
+        private static readonly DropShadowEffect _dotGlowEffect = LiquidGlassTheme.CreateFrozenGlow(Colors.White, 6.0, 0.90);
 
-        private static readonly Brush _tooltipPointerFillBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(244, 16, 18, 26)));
-        private static readonly Brush _tooltipPointerStrokeBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(62, 255, 255, 255)));
+        private static readonly Brush _tooltipPointerFillBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(244, 16, 18, 26));
+        private static readonly Brush _tooltipPointerStrokeBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255));
         private static readonly Geometry _tooltipPointerFillGeom = FreezeGeometry(Geometry.Parse("M 0.5,0 L 13.5,0 L 7,6.5 Z"));
         private static readonly Geometry _tooltipPointerStrokeGeom = FreezeGeometry(Geometry.Parse("M 0.5,0 L 7,6.5 L 13.5,0"));
         private static readonly DropShadowEffect _tooltipShadowEffect = LiquidGlassTheme.CreateSoftShadow(14.0, 4.0, 0.48);
 
-        private static readonly Brush _menuSeparatorBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)));
-        private static readonly Brush _menuIconBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(236, 240, 244, 255)));
-        private static readonly Brush _menuMutedTextBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(162, 220, 224, 236)));
-        private static readonly Brush _menuDangerHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(222, 255, 69, 58)));
-        private static readonly Brush _menuDangerIconBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(245, 255, 105, 97)));
+        private static readonly Brush _menuSeparatorBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _menuIconBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(236, 240, 244, 255));
+        private static readonly Brush _menuMutedTextBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(162, 220, 224, 236));
+        private static readonly Brush _menuDangerHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(222, 255, 69, 58));
+        private static readonly Brush _menuDangerIconBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(245, 255, 105, 97));
         private static readonly DropShadowEffect _menuShadowEffect = LiquidGlassTheme.CreateSoftShadow(24.0, 8.0, 0.56);
 
         private Grid _outerRoot;
@@ -165,12 +165,6 @@ namespace MacOSTahoe
         private readonly Dictionary<DockAppItem, DockItemAnimState> _animStates =
             new Dictionary<DockAppItem, DockItemAnimState>();
 
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
-        }
-
         private static Geometry FreezeGeometry(Geometry g)
         {
             if (g != null && g.CanFreeze) g.Freeze();
@@ -179,27 +173,11 @@ namespace MacOSTahoe
 
         private static LinearGradientBrush CreateFrozenHorizontalHighlightBrush()
         {
-            LinearGradientBrush b = new LinearGradientBrush();
-            b.StartPoint = new Point(0, 0);
-            b.EndPoint = new Point(1, 0);
-            b.GradientStops.Add(new GradientStop(Color.FromArgb(16, 255, 255, 255), 0.0));
-            b.GradientStops.Add(new GradientStop(Color.FromArgb(132, 255, 255, 255), 0.5));
-            b.GradientStops.Add(new GradientStop(Color.FromArgb(16, 255, 255, 255), 1.0));
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static DropShadowEffect CreateFrozenGlowShadow(double blur, double opacity, Color color)
-        {
-            DropShadowEffect e = new DropShadowEffect
-            {
-                BlurRadius = blur,
-                ShadowDepth = 0,
-                Opacity = opacity,
-                Color = color
-            };
-            if (e.CanFreeze) e.Freeze();
-            return e;
+            return LiquidGlassTheme.CreateFrozenLinearBrush(
+                new Point(0, 0), new Point(1, 0),
+                new GradientStop(Color.FromArgb(16, 255, 255, 255), 0.0),
+                new GradientStop(Color.FromArgb(132, 255, 255, 255), 0.5),
+                new GradientStop(Color.FromArgb(16, 255, 255, 255), 1.0));
         }
 
         public void EnsureRenderingActive()
@@ -225,36 +203,6 @@ namespace MacOSTahoe
                 _isRenderingActive = false;
                 CompositionTarget.Rendering -= OnRenderFrame;
             }
-        }
-
-        private static readonly Dictionary<uint, CachedProcEntry> _procNameCache = new Dictionary<uint, CachedProcEntry>();
-        private class CachedProcEntry
-        {
-            public string Name;
-            public double Timestamp;
-        }
-
-        private string GetFastProcessName(uint pid, double now)
-        {
-            CachedProcEntry entry;
-            if (_procNameCache.TryGetValue(pid, out entry))
-            {
-                if (now - entry.Timestamp < 15.0) return entry.Name;
-            }
-
-            string name = "";
-            try
-            {
-                using (Process p = Process.GetProcessById((int)pid))
-                {
-                    name = p.ProcessName;
-                }
-            }
-            catch { }
-
-            if (_procNameCache.Count > 512) _procNameCache.Clear();
-            _procNameCache[pid] = new CachedProcEntry { Name = name, Timestamp = now };
-            return name;
         }
 
         private const double ItemMarginX = 3.5;
@@ -426,9 +374,7 @@ namespace MacOSTahoe
                     _activeWindowIsMaximized = false;
                     return;
                 }
-                StringBuilder fgCls = new StringBuilder(128);
-                NativeMethods.GetClassName(fg, fgCls, fgCls.Capacity);
-                string c = fgCls.ToString();
+                string c = NativeMethods.GetClassNameSafe(fg);
                 if (c == "Progman" || c == "WorkerW")
                 {
                     _activeWindowIsMaximized = false;
@@ -1084,9 +1030,7 @@ namespace MacOSTahoe
                     }
                     else if (w.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(w.Hwnd))
                     {
-                        StringBuilder cls = new StringBuilder(64);
-                        NativeMethods.GetClassName(w.Hwnd, cls, cls.Capacity);
-                        string c = cls.ToString();
+                        string c = NativeMethods.GetClassNameSafe(w.Hwnd);
                         if (c == "CabinetWClass" || c == "ExploreWClass")
                         {
                             matched.Add(w);
@@ -1337,10 +1281,9 @@ namespace MacOSTahoe
                     }));
                 }
 
-                if (appWindows.Count == 0 || item.IsDesktopFolder)
+                if (appWindows.Count == 0)
                 {
-                    string openIcon = item.IsDesktopFolder ? "folder" : "play";
-                    stack.Children.Add(CreateDockMenuRow(openIcon, "Открыть «" + item.Name + "»", false, delegate
+                    stack.Children.Add(CreateDockMenuRow("play", "Открыть «" + item.Name + "»", false, delegate
                     {
                         popup.IsOpen = false;
                         if (ShellController.Instance != null) ShellController.Instance.LaunchOrFocusDockItem(item);
@@ -1360,7 +1303,7 @@ namespace MacOSTahoe
                     ScheduleDelayedRescan(550);
                 }));
 
-                if (!item.IsDesktopFolder && !item.IsExplorer)
+                if (!item.IsExplorer)
                 {
                     stack.Children.Add(CreateDockMenuRow("shield", "Запустить от имени администратора", false, delegate
                     {
@@ -1393,9 +1336,7 @@ namespace MacOSTahoe
                         {
                             uint pid;
                             NativeMethods.GetWindowThreadProcessId(item.ActiveHwnd, out pid);
-                            StringBuilder clsSb = new StringBuilder(96);
-                            NativeMethods.GetClassName(item.ActiveHwnd, clsSb, clsSb.Capacity);
-                            pid = ShellController.ResolveHostedAppPid(item.ActiveHwnd, pid, clsSb.ToString());
+                            pid = ShellController.ResolveHostedAppPid(item.ActiveHwnd, pid, NativeMethods.GetClassNameSafe(item.ActiveHwnd));
                             string safePath = NativeMethods.GetProcessImagePathSafe(pid);
                             if (!string.IsNullOrEmpty(safePath))
                             {
@@ -2218,9 +2159,7 @@ namespace MacOSTahoe
                 bool fgMaximized = false;
                 if (fg != IntPtr.Zero)
                 {
-                    StringBuilder fgCls = new StringBuilder(128);
-                    NativeMethods.GetClassName(fg, fgCls, fgCls.Capacity);
-                    string c = fgCls.ToString();
+                    string c = NativeMethods.GetClassNameSafe(fg);
                     uint fgPid = 0;
                     NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
 
@@ -2285,9 +2224,7 @@ namespace MacOSTahoe
 
                     string rawTitle = NativeMethods.GetWindowTextSafe(hWnd);
 
-                    StringBuilder sbClass = new StringBuilder(128);
-                    NativeMethods.GetClassName(hWnd, sbClass, sbClass.Capacity);
-                    string cls = sbClass.ToString();
+                    string cls = NativeMethods.GetClassNameSafe(hWnd);
                     if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
                         cls == "Windows.UI.Core.CoreWindow" || cls == "CEF-OSC-WIDGET")
                         return true;
@@ -2308,7 +2245,7 @@ namespace MacOSTahoe
                     pid = ShellController.ResolveHostedAppPid(hWnd, pid, cls);
                     if (pid == selfPid) return true;
 
-                    string pn = GetFastProcessName(pid, now);
+                    string pn = NativeMethods.GetProcessNameSafe(pid);
                     if (string.IsNullOrEmpty(pn)) return true;
                     string winTitle = string.IsNullOrEmpty(rawTitle) ? pn : rawTitle;
 

@@ -14,98 +14,63 @@ using Microsoft.Win32;
 
 namespace MacOSTahoe
 {
-    public class WindowSwitcherWindow : Window
+    public class WindowSwitcherWindow : Window, IThemeRefreshable
     {
         // =====================================================================
         // FROZEN SHARED BRUSHES & EFFECTS (0-allocation reuse, C# 5.0)
         // =====================================================================
-        private static readonly Brush _backdropBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(172, 10, 14, 24)));
-        private static readonly Brush _pillBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)));
-        private static readonly Brush _pillBorderBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)));
-        private static readonly Brush _pillHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(78, 255, 255, 255)));
-        private static readonly Brush _subtleTextBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(188, 235, 235, 245)));
-        private static readonly Brush _mutedTextBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(148, 225, 225, 240)));
-        private static readonly Brush _cardBodyBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)));
-        private static readonly Brush _cardTitleBarBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(22, 255, 255, 255)));
-        private static readonly Brush _cardHoverBorderBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(235, 130, 198, 255)));
-        private static readonly Brush _miniWinBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(92, 255, 255, 255)));
-        private static readonly Brush _miniWinRimBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)));
-        private static readonly Brush _spaceActiveBorderBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(46, 160, 255)));
-        private static readonly Brush _spaceIdleBorderBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(88, 255, 255, 255)));
-        private static readonly Brush _spaceHoverBorderBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)));
-        private static readonly Brush _spaceDropBorderBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(48, 209, 88)));
-        private static readonly Brush _spaceDropBadgeBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(220, 48, 209, 88)));
-        private static readonly Brush _closeSpaceBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(190, 24, 28, 38)));
-        private static readonly Brush _closeSpaceRimBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)));
-        private static readonly Brush _closeRedBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 95, 87)));
-        private static readonly Brush _closeRedHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 59, 48)));
-        private static readonly Brush _closeRedRimBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(165, 178, 42, 36)));
-        private static readonly Brush _tlRedBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 95, 87)));
-        private static readonly Brush _tlYellowBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(254, 188, 46)));
-        private static readonly Brush _tlGreenBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(40, 200, 64)));
-        private static readonly Brush _menuDividerBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)));
+        private static readonly Brush _backdropBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(172, 10, 14, 24));
+        private static readonly Brush _pillBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _pillBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(72, 255, 255, 255));
+        private static readonly Brush _pillHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(78, 255, 255, 255));
+        private static readonly Brush _subtleTextBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(188, 235, 235, 245));
+        private static readonly Brush _mutedTextBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(148, 225, 225, 240));
+        private static readonly Brush _cardBodyBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(28, 255, 255, 255));
+        private static readonly Brush _cardTitleBarBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(22, 255, 255, 255));
+        private static readonly Brush _cardHoverBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(235, 130, 198, 255));
+        private static readonly Brush _miniWinBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(92, 255, 255, 255));
+        private static readonly Brush _miniWinRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(148, 255, 255, 255));
+        private static readonly Brush _spaceActiveBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(46, 160, 255));
+        private static readonly Brush _spaceIdleBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(88, 255, 255, 255));
+        private static readonly Brush _spaceHoverBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(190, 255, 255, 255));
+        private static readonly Brush _spaceDropBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(48, 209, 88));
+        private static readonly Brush _spaceDropBadgeBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(220, 48, 209, 88));
+        private static readonly Brush _closeSpaceBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(190, 24, 28, 38));
+        private static readonly Brush _closeSpaceRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(120, 255, 255, 255));
+        private static readonly Brush _closeRedBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 95, 87));
+        private static readonly Brush _closeRedHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 59, 48));
+        private static readonly Brush _closeRedRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(165, 178, 42, 36));
+        private static readonly Brush _tlRedBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 95, 87));
+        private static readonly Brush _tlYellowBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(254, 188, 46));
+        private static readonly Brush _tlGreenBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(40, 200, 64));
+        private static readonly Brush _menuDividerBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(42, 255, 255, 255));
 
-        private static readonly LinearGradientBrush _spaceTitleScrimBrush = CreateFrozenGradient(
+        private static readonly LinearGradientBrush _spaceTitleScrimBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
             new Point(0, 0), new Point(0, 1),
-            Color.FromArgb(10, 8, 12, 20), 0.0,
-            Color.FromArgb(80, 8, 12, 20), 0.45,
-            Color.FromArgb(215, 8, 10, 18), 1.0);
+            new GradientStop(Color.FromArgb(10, 8, 12, 20), 0.0),
+            new GradientStop(Color.FromArgb(80, 8, 12, 20), 0.45),
+            new GradientStop(Color.FromArgb(215, 8, 10, 18), 1.0));
 
-        private static readonly LinearGradientBrush _spaceFallbackDarkBrush = CreateFrozenGradient(
+        private static readonly LinearGradientBrush _spaceFallbackDarkBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
             new Point(0, 0), new Point(1, 1),
-            Color.FromRgb(24, 58, 128), 0.0,
-            Color.FromRgb(56, 36, 118), 0.55,
-            Color.FromRgb(16, 26, 58), 1.0);
+            new GradientStop(Color.FromRgb(24, 58, 128), 0.0),
+            new GradientStop(Color.FromRgb(56, 36, 118), 0.55),
+            new GradientStop(Color.FromRgb(16, 26, 58), 1.0));
 
-        private static readonly LinearGradientBrush _spaceFallbackLightBrush = CreateFrozenGradient(
+        private static readonly LinearGradientBrush _spaceFallbackLightBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
             new Point(0, 0), new Point(1, 1),
-            Color.FromRgb(72, 148, 232), 0.0,
-            Color.FromRgb(108, 112, 224), 0.55,
-            Color.FromRgb(42, 86, 168), 1.0);
+            new GradientStop(Color.FromRgb(72, 148, 232), 0.0),
+            new GradientStop(Color.FromRgb(108, 112, 224), 0.55),
+            new GradientStop(Color.FromRgb(42, 86, 168), 1.0));
 
         private static readonly DropShadowEffect _barShadow = LiquidGlassTheme.CreateSoftShadow(28.0, 8.0, 0.55);
         private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(22.0, 6.0, 0.48);
         private static readonly DropShadowEffect _popupShadow = LiquidGlassTheme.CreateSoftShadow(20.0, 6.0, 0.55);
-        private static readonly DropShadowEffect _activeSpaceGlow = CreateFrozenGlow(Color.FromRgb(10, 132, 255), 18.0, 0.85);
-        private static readonly DropShadowEffect _dropSpaceGlow = CreateFrozenGlow(Color.FromRgb(48, 209, 88), 22.0, 0.95);
+        private static readonly DropShadowEffect _activeSpaceGlow = LiquidGlassTheme.CreateFrozenGlow(Color.FromRgb(10, 132, 255), 18.0, 0.85);
+        private static readonly DropShadowEffect _dropSpaceGlow = LiquidGlassTheme.CreateFrozenGlow(Color.FromRgb(48, 209, 88), 22.0, 0.95);
 
         private static readonly Dictionary<string, ImageSource> _wallpaperThumbCache =
             new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
-
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static LinearGradientBrush CreateFrozenGradient(
-            Point start, Point end,
-            Color c0, double o0,
-            Color c1, double o1,
-            Color c2, double o2)
-        {
-            LinearGradientBrush g = new LinearGradientBrush();
-            g.StartPoint = start;
-            g.EndPoint = end;
-            g.GradientStops.Add(new GradientStop(c0, o0));
-            g.GradientStops.Add(new GradientStop(c1, o1));
-            g.GradientStops.Add(new GradientStop(c2, o2));
-            if (g.CanFreeze) g.Freeze();
-            return g;
-        }
-
-        private static DropShadowEffect CreateFrozenGlow(Color color, double blur, double opacity)
-        {
-            DropShadowEffect e = new DropShadowEffect
-            {
-                BlurRadius = blur,
-                ShadowDepth = 0.0,
-                Opacity = opacity,
-                Color = color
-            };
-            if (e.CanFreeze) e.Freeze();
-            return e;
-        }
 
         // =====================================================================
         // INSTANCE FIELDS

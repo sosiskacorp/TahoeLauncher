@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 namespace MacOSTahoe
 {
-    public class AboutSystemWindow : Window
+    public class AboutSystemWindow : Window, IThemeRefreshable
     {
         private static readonly Brush _emblemGlowBrush = CreateFrozenGlowBrush();
 
@@ -95,8 +95,7 @@ namespace MacOSTahoe
             b.GradientStops.Add(new GradientStop(Color.FromArgb(135, 10, 132, 255), 0.0));
             b.GradientStops.Add(new GradientStop(Color.FromArgb(65, 90, 200, 250), 0.45));
             b.GradientStops.Add(new GradientStop(Color.FromArgb(0, 10, 132, 255), 1.0));
-            if (b.CanFreeze) b.Freeze();
-            return b;
+            return LiquidGlassTheme.Freeze(b);
         }
 
         private void CloseAnimated(Action afterClose)

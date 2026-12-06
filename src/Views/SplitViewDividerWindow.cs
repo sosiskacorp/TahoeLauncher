@@ -11,41 +11,22 @@ using System.Windows.Media.Effects;
 
 namespace MacOSTahoe
 {
-    public class SplitViewDividerWindow : Window
+    public class SplitViewDividerWindow : Window, IThemeRefreshable
     {
         // =====================================================================
         // FROZEN SHARED BRUSHES & EFFECTS (0-allocation reuse, C# 5.0)
         // =====================================================================
-        private static readonly Brush _trackBorderNormal = FreezeBrush(new SolidColorBrush(Color.FromArgb(62, 255, 255, 255)));
-        private static readonly Brush _trackBorderHover = FreezeBrush(new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)));
-        private static readonly Brush _pillNormalBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(205, 255, 255, 255)));
-        private static readonly Brush _pillHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(255, 255, 255, 255)));
-        private static readonly Brush _menuDividerBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)));
-        private static readonly Brush _dangerBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 69, 58)));
+        private static readonly Brush _trackBorderNormal = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _trackBorderHover = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(148, 255, 255, 255));
+        private static readonly Brush _pillNormalBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(205, 255, 255, 255));
+        private static readonly Brush _pillHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(255, 255, 255, 255));
+        private static readonly Brush _menuDividerBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(42, 255, 255, 255));
+        private static readonly Brush _dangerBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 69, 58));
 
         private static readonly DropShadowEffect _pillNormalEffect = LiquidGlassTheme.CreateSoftShadow(8.0, 0.0, 0.45);
-        private static readonly DropShadowEffect _pillGlowEffect = CreateFrozenGlow(Color.FromRgb(255, 255, 255), 12.0, 0.88);
-        private static readonly DropShadowEffect _pillDragGlowEffect = CreateFrozenGlow(Color.FromRgb(10, 132, 255), 14.0, 0.92);
+        private static readonly DropShadowEffect _pillGlowEffect = LiquidGlassTheme.CreateFrozenGlow(Color.FromRgb(255, 255, 255), 12.0, 0.88);
+        private static readonly DropShadowEffect _pillDragGlowEffect = LiquidGlassTheme.CreateFrozenGlow(Color.FromRgb(10, 132, 255), 14.0, 0.92);
         private static readonly DropShadowEffect _popupShadow = LiquidGlassTheme.CreateSoftShadow(20.0, 6.0, 0.55);
-
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static DropShadowEffect CreateFrozenGlow(Color color, double blur, double opacity)
-        {
-            DropShadowEffect e = new DropShadowEffect
-            {
-                BlurRadius = blur,
-                ShadowDepth = 0.0,
-                Opacity = opacity,
-                Color = color
-            };
-            if (e.CanFreeze) e.Freeze();
-            return e;
-        }
 
         // =====================================================================
         // INSTANCE FIELDS

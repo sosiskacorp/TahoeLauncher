@@ -18,20 +18,20 @@ using WpfPath = System.Windows.Shapes.Path;
 
 namespace MacOSTahoe
 {
-    public class DesktopStacksWindow : Window
+    public class DesktopStacksWindow : Window, IThemeRefreshable
     {
         // =====================================================================
         // FROZEN SHARED BRUSHES & EFFECTS (C# 5.0)
         // =====================================================================
 
-        private static readonly Brush _titlePillDark = CreateFrozenBrush(Color.FromArgb(148, 16, 20, 32));
-        private static readonly Brush _titlePillLight = CreateFrozenBrush(Color.FromArgb(198, 246, 249, 255));
-        private static readonly Brush _titlePillRimDark = CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
-        private static readonly Brush _titlePillRimLight = CreateFrozenBrush(Color.FromArgb(72, 140, 155, 180));
-        private static readonly Brush _badgeBorderBrush = CreateFrozenBrush(Color.FromArgb(115, 255, 255, 255));
-        private static readonly Brush _overlayDimBrush = CreateFrozenBrush(Color.FromArgb(92, 8, 10, 18));
-        private static readonly Brush _dangerHoverBrush = CreateFrozenBrush(Color.FromRgb(255, 69, 58));
-        private static readonly Brush _dangerIconBrush = CreateFrozenBrush(Color.FromRgb(255, 112, 102));
+        private static readonly Brush _titlePillDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(148, 16, 20, 32));
+        private static readonly Brush _titlePillLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(198, 246, 249, 255));
+        private static readonly Brush _titlePillRimDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _titlePillRimLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(72, 140, 155, 180));
+        private static readonly Brush _badgeBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(115, 255, 255, 255));
+        private static readonly Brush _overlayDimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(92, 8, 10, 18));
+        private static readonly Brush _dangerHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 69, 58));
+        private static readonly Brush _dangerIconBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 112, 102));
 
         private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(18.0, 5.0, 0.45);
         private static readonly DropShadowEffect _badgeShadow = LiquidGlassTheme.CreateSoftShadow(8.0, 2.0, 0.38);
@@ -179,13 +179,6 @@ namespace MacOSTahoe
                 CloseContextMenu();
                 DesktopOrganizer.StopDesktopWatchers();
             };
-        }
-
-        private static Brush CreateFrozenBrush(Color color)
-        {
-            SolidColorBrush b = new SolidColorBrush(color);
-            if (b.CanFreeze) b.Freeze();
-            return b;
         }
 
         private void OnDesktopWatcherChanged()
@@ -1680,7 +1673,7 @@ namespace MacOSTahoe
 
             if (resolved == null)
             {
-                resolved = TryExtractShellIconForPath(entry.FullPath);
+                resolved = ShellIconHelper.ExtractShellIcon(entry.FullPath, NativeMethods.SHIL_EXTRALARGE);
             }
 
             if (resolved == null && ShellController.Instance != null)
@@ -1719,56 +1712,6 @@ namespace MacOSTahoe
             {
                 return null;
             }
-        }
-
-        private static ImageSource TryExtractShellIconForPath(string fullPath)
-        {
-            if (string.IsNullOrEmpty(fullPath)) return null;
-            NativeMethods.IImageList imgList = null;
-            IntPtr hIcon = IntPtr.Zero;
-            try
-            {
-                NativeMethods.SHFILEINFO shfi = new NativeMethods.SHFILEINFO();
-                IntPtr res = NativeMethods.SHGetFileInfo(
-                    fullPath,
-                    0,
-                    ref shfi,
-                    (uint)Marshal.SizeOf(typeof(NativeMethods.SHFILEINFO)),
-                    NativeMethods.SHGFI_SYSICONINDEX);
-
-                if (shfi.hIcon != IntPtr.Zero)
-                {
-                    try { NativeMethods.DestroyIcon(shfi.hIcon); } catch { }
-                }
-
-                if (res != IntPtr.Zero && shfi.iIcon >= 0)
-                {
-                    Guid iid = NativeMethods.IID_IImageList;
-                    int hr = NativeMethods.SHGetImageList(NativeMethods.SHIL_EXTRALARGE, ref iid, out imgList);
-                    if (hr == 0 && imgList != null)
-                    {
-                        hr = imgList.GetIcon(shfi.iIcon, NativeMethods.ILD_TRANSPARENT, out hIcon);
-                        if (hr == 0 && hIcon != IntPtr.Zero)
-                        {
-                            BitmapSource bmp = Imaging.CreateBitmapSourceFromHIcon(
-                                hIcon,
-                                Int32Rect.Empty,
-                                BitmapSizeOptions.FromEmptyOptions());
-                            if (bmp != null && bmp.CanFreeze) bmp.Freeze();
-                            return bmp;
-                        }
-                    }
-                }
-            }
-            catch { }
-            finally
-            {
-                if (hIcon != IntPtr.Zero)
-                {
-                    try { NativeMethods.DestroyIcon(hIcon); } catch { }
-                }
-            }
-            return null;
         }
     }
 }

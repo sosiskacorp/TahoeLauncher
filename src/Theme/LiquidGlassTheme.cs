@@ -290,13 +290,29 @@ namespace MacOSTahoe
             return (byte)Math.Round(val);
         }
 
-        private static Brush FreezeBrush(Brush b)
+        public static Brush Freeze(Brush b)
         {
             if (b != null && b.CanFreeze) b.Freeze();
             return b;
         }
 
-        private static LinearGradientBrush CreateFrozenLinearBrush(Point start, Point end, params GradientStop[] stops)
+        public static Brush CreateFrozenBrush(Color c)
+        {
+            SolidColorBrush b = new SolidColorBrush(c);
+            if (b.CanFreeze) b.Freeze();
+            return b;
+        }
+
+        public static LinearGradientBrush CreateFrozenLinearBrush(Color top, Color bottom)
+        {
+            return CreateFrozenLinearBrush(
+                new Point(0, 0),
+                new Point(0, 1),
+                new GradientStop(top, 0.0),
+                new GradientStop(bottom, 1.0));
+        }
+
+        public static LinearGradientBrush CreateFrozenLinearBrush(Point start, Point end, params GradientStop[] stops)
         {
             LinearGradientBrush b = new LinearGradientBrush();
             b.StartPoint = start;
@@ -310,6 +326,22 @@ namespace MacOSTahoe
             }
             if (b.CanFreeze) b.Freeze();
             return b;
+        }
+
+        public static DropShadowEffect CreateFrozenGlow(Color color, double blur, double opacity, double depth = 0.0)
+        {
+            DropShadowEffect eff = new DropShadowEffect();
+            eff.Color = color;
+            eff.BlurRadius = blur;
+            eff.ShadowDepth = depth;
+            eff.Opacity = opacity;
+            if (eff.CanFreeze) eff.Freeze();
+            return eff;
+        }
+
+        private static Brush FreezeBrush(Brush b)
+        {
+            return Freeze(b);
         }
 
         private static DropShadowEffect CreateFrozenShadow(double blur, double depth, double opacity)

@@ -13,7 +13,7 @@ using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
-    public class LaunchpadWindow : Window
+    public class LaunchpadWindow : Window, IThemeRefreshable
     {
         private const int ColumnsPerPage = 8;
         private const int RowsPerPage = 4;
@@ -29,50 +29,38 @@ namespace MacOSTahoe
         }
 
         // Frozen shared brushes & effects (dark-frosted surface -> white/light text in all modes)
-        private static readonly Brush _backdropBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(202, 10, 12, 20)));
+        private static readonly Brush _backdropBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(202, 10, 12, 20));
         private static readonly Brush _searchBorderDefault = CreateDarkSpecularBorder();
-        private static readonly Brush _searchBorderFocused = FreezeBrush(new SolidColorBrush(Color.FromArgb(205, 90, 178, 255)));
-        private static readonly Brush _headerBtnBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)));
-        private static readonly Brush _headerBtnHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(88, 10, 132, 255)));
-        private static readonly Brush _headerBtnBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)));
-        private static readonly Brush _pillInactiveBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)));
-        private static readonly Brush _pillHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)));
-        private static readonly Brush _pillInactiveBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)));
-        private static readonly Brush _pillActiveBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(175, 255, 255, 255)));
-        private static readonly Brush _tileHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)));
-        private static readonly Brush _tileHoverBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(105, 255, 255, 255)));
-        private static readonly Brush _tileSelectedBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(50, 10, 132, 255)));
-        private static readonly Brush _tileSelectedBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(180, 110, 192, 255)));
-        private static readonly Brush _favBadgeBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(232, 255, 195, 10)));
-        private static readonly Brush _favStarGold = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 214, 10)));
-        private static readonly Brush _dotInactiveBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(92, 255, 255, 255)));
-        private static readonly Brush _dotHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(170, 255, 255, 255)));
-        private static readonly Brush _arrowEnabledBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)));
-        private static readonly Brush _arrowHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(84, 255, 255, 255)));
-        private static readonly Brush _arrowDisabledBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(16, 255, 255, 255)));
-        private static readonly Brush _clearBtnBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(54, 255, 255, 255)));
-        private static readonly Brush _clearBtnHoverBg = FreezeBrush(new SolidColorBrush(Color.FromArgb(96, 255, 255, 255)));
-        private static readonly Brush _lightMutedText = FreezeBrush(new SolidColorBrush(Color.FromArgb(150, 235, 235, 245)));
-        private static readonly Brush _subtleWhiteIcon = FreezeBrush(new SolidColorBrush(Color.FromArgb(215, 245, 247, 255)));
-        private static readonly Brush _disabledWhiteIcon = FreezeBrush(new SolidColorBrush(Color.FromArgb(85, 255, 255, 255)));
-        private static readonly Brush _menuSeparatorBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)));
+        private static readonly Brush _searchBorderFocused = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(205, 90, 178, 255));
+        private static readonly Brush _headerBtnBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _headerBtnHoverBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(88, 10, 132, 255));
+        private static readonly Brush _headerBtnBorder = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(72, 255, 255, 255));
+        private static readonly Brush _pillInactiveBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(36, 255, 255, 255));
+        private static readonly Brush _pillHoverBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(64, 255, 255, 255));
+        private static readonly Brush _pillInactiveBorder = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _pillActiveBorder = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(175, 255, 255, 255));
+        private static readonly Brush _tileHoverBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(36, 255, 255, 255));
+        private static readonly Brush _tileHoverBorder = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(105, 255, 255, 255));
+        private static readonly Brush _tileSelectedBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(50, 10, 132, 255));
+        private static readonly Brush _tileSelectedBorder = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(180, 110, 192, 255));
+        private static readonly Brush _favBadgeBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(232, 255, 195, 10));
+        private static readonly Brush _favStarGold = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 214, 10));
+        private static readonly Brush _dotInactiveBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(92, 255, 255, 255));
+        private static readonly Brush _dotHoverBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(170, 255, 255, 255));
+        private static readonly Brush _arrowEnabledBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _arrowHoverBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(84, 255, 255, 255));
+        private static readonly Brush _arrowDisabledBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(16, 255, 255, 255));
+        private static readonly Brush _clearBtnBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(54, 255, 255, 255));
+        private static readonly Brush _clearBtnHoverBg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(96, 255, 255, 255));
+        private static readonly Brush _lightMutedText = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(150, 235, 235, 245));
+        private static readonly Brush _subtleWhiteIcon = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(215, 245, 247, 255));
+        private static readonly Brush _disabledWhiteIcon = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(85, 255, 255, 255));
+        private static readonly Brush _menuSeparatorBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(42, 255, 255, 255));
 
         private static readonly DropShadowEffect _searchShadow = LiquidGlassTheme.CreateSoftShadow(18.0, 4.0, 0.35);
         private static readonly DropShadowEffect _tileIconShadow = LiquidGlassTheme.CreateSoftShadow(14.0, 5.0, 0.48);
-        private static readonly DropShadowEffect _tileGlowShadow = FreezeShadow(new DropShadowEffect
-        {
-            BlurRadius = 20.0,
-            ShadowDepth = 0.0,
-            Opacity = 0.42,
-            Color = Color.FromRgb(115, 190, 255)
-        });
-        private static readonly DropShadowEffect _dotGlowShadow = FreezeShadow(new DropShadowEffect
-        {
-            BlurRadius = 10.0,
-            ShadowDepth = 0.0,
-            Opacity = 0.92,
-            Color = Colors.White
-        });
+        private static readonly DropShadowEffect _tileGlowShadow = LiquidGlassTheme.CreateFrozenGlow(Color.FromRgb(115, 190, 255), 20.0, 0.42);
+        private static readonly DropShadowEffect _dotGlowShadow = LiquidGlassTheme.CreateFrozenGlow(Colors.White, 10.0, 0.92);
         private static readonly DropShadowEffect _menuShadow = LiquidGlassTheme.CreateSoftShadow(22.0, 6.0, 0.58);
 
         private Grid _root;
@@ -150,28 +138,13 @@ namespace MacOSTahoe
             PreviewMouseWheel += OnPreviewMouseWheel;
         }
 
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
-        }
-
         private static Brush CreateDarkSpecularBorder()
         {
-            LinearGradientBrush b = new LinearGradientBrush();
-            b.StartPoint = new Point(0, 0);
-            b.EndPoint = new Point(0.25, 1);
-            b.GradientStops.Add(new GradientStop(Color.FromArgb(148, 255, 255, 255), 0.0));
-            b.GradientStops.Add(new GradientStop(Color.FromArgb(58, 220, 232, 255), 0.35));
-            b.GradientStops.Add(new GradientStop(Color.FromArgb(30, 255, 255, 255), 1.0));
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static DropShadowEffect FreezeShadow(DropShadowEffect e)
-        {
-            if (e != null && e.CanFreeze) e.Freeze();
-            return e;
+            return LiquidGlassTheme.CreateFrozenLinearBrush(
+                new Point(0, 0), new Point(0.25, 1),
+                new GradientStop(Color.FromArgb(148, 255, 255, 255), 0.0),
+                new GradientStop(Color.FromArgb(58, 220, 232, 255), 0.35),
+                new GradientStop(Color.FromArgb(30, 255, 255, 255), 1.0));
         }
 
         private void BuildUI()

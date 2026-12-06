@@ -14,21 +14,23 @@ using IOPath = System.IO.Path;
 
 namespace MacOSTahoe
 {
-    public class LauncherSettingsWindow : Window
+    public class LauncherSettingsWindow : Window, IThemeRefreshable
     {
-        private static readonly Brush _badgeBlueBrush = CreateFrozenLinearBrush(Color.FromRgb(56, 168, 255), Color.FromRgb(10, 132, 255));
-        private static readonly Brush _badgePurpleBrush = CreateFrozenLinearBrush(Color.FromRgb(210, 114, 255), Color.FromRgb(175, 82, 222));
-        private static readonly Brush _badgeGreenBrush = CreateFrozenLinearBrush(Color.FromRgb(64, 224, 108), Color.FromRgb(40, 205, 65));
-        private static readonly Brush _badgeOrangeBrush = CreateFrozenLinearBrush(Color.FromRgb(255, 179, 64), Color.FromRgb(255, 149, 0));
-        private static readonly Brush _badgeGrayBrush = CreateFrozenLinearBrush(Color.FromRgb(162, 162, 170), Color.FromRgb(120, 120, 128));
+        private static readonly Brush _badgeBlueBrush = LiquidGlassTheme.CreateFrozenLinearBrush(new Point(0, 0), new Point(0, 1), new GradientStop(Color.FromRgb(56, 168, 255), 0.0), new GradientStop(Color.FromRgb(10, 132, 255), 1.0));
+        private static readonly Brush _badgePurpleBrush = LiquidGlassTheme.CreateFrozenLinearBrush(new Point(0, 0), new Point(0, 1), new GradientStop(Color.FromRgb(210, 114, 255), 0.0), new GradientStop(Color.FromRgb(175, 82, 222), 1.0));
+        private static readonly Brush _badgeGreenBrush = LiquidGlassTheme.CreateFrozenLinearBrush(new Point(0, 0), new Point(0, 1), new GradientStop(Color.FromRgb(64, 224, 108), 0.0), new GradientStop(Color.FromRgb(40, 205, 65), 1.0));
+        private static readonly Brush _badgeOrangeBrush = LiquidGlassTheme.CreateFrozenLinearBrush(new Point(0, 0), new Point(0, 1), new GradientStop(Color.FromRgb(255, 179, 64), 0.0), new GradientStop(Color.FromRgb(255, 149, 0), 1.0));
+        private static readonly Brush _badgeGrayBrush = LiquidGlassTheme.CreateFrozenLinearBrush(new Point(0, 0), new Point(0, 1), new GradientStop(Color.FromRgb(162, 162, 170), 0.0), new GradientStop(Color.FromRgb(120, 120, 128), 1.0));
 
-        private static readonly Brush _sidebarBgDark = CreateFrozenBrush(Color.FromArgb(52, 0, 0, 0));
-        private static readonly Brush _sidebarBgLight = CreateFrozenBrush(Color.FromArgb(24, 18, 28, 48));
+        private static readonly Brush _sidebarBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 0, 0, 0));
+        private static readonly Brush _sidebarBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(24, 18, 28, 48));
 
-        private static readonly Brush _dangerFillSoft = CreateFrozenBrush(Color.FromArgb(32, 255, 69, 58));
-        private static readonly Brush _dangerRimSoft = CreateFrozenBrush(Color.FromArgb(95, 255, 69, 58));
-        private static readonly Brush _wpOverlayScrim = CreateFrozenLinearGradientVertical(
-            Color.FromArgb(0, 12, 14, 20), Color.FromArgb(208, 12, 14, 20));
+        private static readonly Brush _dangerFillSoft = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(32, 255, 69, 58));
+        private static readonly Brush _dangerRimSoft = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(95, 255, 69, 58));
+        private static readonly Brush _wpOverlayScrim = LiquidGlassTheme.CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            new GradientStop(Color.FromArgb(0, 12, 14, 20), 0.0),
+            new GradientStop(Color.FromArgb(208, 12, 14, 20), 1.0));
 
         private static readonly Dictionary<string, BitmapImage> _wallpaperThumbCache =
             new Dictionary<string, BitmapImage>(StringComparer.OrdinalIgnoreCase);
@@ -103,35 +105,6 @@ namespace MacOSTahoe
                     HideAnimated();
                 }
             };
-        }
-
-        private static Brush CreateFrozenBrush(Color color)
-        {
-            SolidColorBrush b = new SolidColorBrush(color);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static Brush CreateFrozenLinearBrush(Color c1, Color c2)
-        {
-            LinearGradientBrush b = new LinearGradientBrush();
-            b.StartPoint = new Point(0, 0);
-            b.EndPoint = new Point(0, 1);
-            b.GradientStops.Add(new GradientStop(c1, 0.0));
-            b.GradientStops.Add(new GradientStop(c2, 1.0));
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static Brush CreateFrozenLinearGradientVertical(Color top, Color bottom)
-        {
-            LinearGradientBrush b = new LinearGradientBrush();
-            b.StartPoint = new Point(0, 0);
-            b.EndPoint = new Point(0, 1);
-            b.GradientStops.Add(new GradientStop(top, 0.0));
-            b.GradientStops.Add(new GradientStop(bottom, 1.0));
-            if (b.CanFreeze) b.Freeze();
-            return b;
         }
 
         public void HideAnimated()

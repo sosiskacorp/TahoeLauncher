@@ -19,26 +19,26 @@ using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
-    public class AppSwitcherWindow : Window
+    public class AppSwitcherWindow : Window, IThemeRefreshable
     {
         private const double CapsuleRadius = 24.0;
 
-        private static readonly Brush _selectionPillDarkBg = CreateFrozenLinearBrush(
+        private static readonly Brush _selectionPillDarkBg = LiquidGlassTheme.CreateFrozenLinearBrush(
             new Point(0, 0), new Point(0, 1),
             new GradientStop(Color.FromArgb(64, 255, 255, 255), 0.0),
             new GradientStop(Color.FromArgb(36, 235, 244, 255), 1.0));
-        private static readonly Brush _selectionPillDarkBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)));
+        private static readonly Brush _selectionPillDarkBorder = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(148, 255, 255, 255));
 
-        private static readonly Brush _selectionPillLightBg = CreateFrozenLinearBrush(
+        private static readonly Brush _selectionPillLightBg = LiquidGlassTheme.CreateFrozenLinearBrush(
             new Point(0, 0), new Point(0, 1),
             new GradientStop(Color.FromArgb(36, 18, 26, 44), 0.0),
             new GradientStop(Color.FromArgb(20, 18, 26, 44), 1.0));
-        private static readonly Brush _selectionPillLightBorder = FreezeBrush(new SolidColorBrush(Color.FromArgb(92, 10, 132, 255)));
+        private static readonly Brush _selectionPillLightBorder = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(92, 10, 132, 255));
 
-        private static readonly Brush _hintsBgDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)));
-        private static readonly Brush _hintsBgLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(22, 18, 26, 44)));
+        private static readonly Brush _hintsBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(34, 255, 255, 255));
+        private static readonly Brush _hintsBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(22, 18, 26, 44));
 
-        private static readonly Brush _badgeRimBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(165, 255, 255, 255)));
+        private static readonly Brush _badgeRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(165, 255, 255, 255));
         private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(36.0, 10.0, 0.46);
         private static readonly DropShadowEffect _iconShadow = LiquidGlassTheme.CreateSoftShadow(10.0, 3.0, 0.34);
         private static readonly DropShadowEffect _badgeShadow = LiquidGlassTheme.CreateSoftShadow(6.0, 2.0, 0.36);
@@ -75,28 +75,6 @@ namespace MacOSTahoe
         /// to swallow the matching Tab key-up so the target app never sees a stray Tab.</summary>
         private static volatile int _lastClosedTick = 0;
         private static volatile bool _hasClosedOnce = false;
-
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static LinearGradientBrush CreateFrozenLinearBrush(Point start, Point end, params GradientStop[] stops)
-        {
-            LinearGradientBrush b = new LinearGradientBrush();
-            b.StartPoint = start;
-            b.EndPoint = end;
-            if (stops != null)
-            {
-                for (int i = 0; i < stops.Length; i++)
-                {
-                    b.GradientStops.Add(stops[i]);
-                }
-            }
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
 
         public static bool UsedWithin(int milliseconds)
         {
@@ -367,14 +345,14 @@ namespace MacOSTahoe
                     return;
                 }
 
-                List<OpenWindowEntry> raw = ShellController.Instance.GetOpenAppsForSwitcher();
+                List<OpenWindowEntry> allWins = ShellController.Instance.GetOpenApplicationWindows();
+                List<OpenWindowEntry> raw = ShellController.Instance.GetOpenAppsForSwitcher(allWins);
                 if (raw.Count == 0)
                 {
                     Active = false;
                     return;
                 }
 
-                List<OpenWindowEntry> allWins = ShellController.Instance.GetOpenApplicationWindows();
                 Dictionary<string, int> titleCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < allWins.Count; i++)
                 {
@@ -534,9 +512,7 @@ namespace MacOSTahoe
             else if (fg != IntPtr.Zero && NativeMethods.IsWindow(fg))
             {
                 NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
-                StringBuilder cls = new StringBuilder(96);
-                NativeMethods.GetClassName(fg, cls, cls.Capacity);
-                fgPid = ShellController.ResolveHostedAppPid(fg, fgPid, cls.ToString());
+                fgPid = ShellController.ResolveHostedAppPid(fg, fgPid, NativeMethods.GetClassNameSafe(fg));
             }
             else
             {

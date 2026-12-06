@@ -13,29 +13,29 @@ using WpfPath = System.Windows.Shapes.Path;
 
 namespace MacOSTahoe
 {
-    public class ControlCenterWindow : Window
+    public class ControlCenterWindow : Window, IThemeRefreshable
     {
-        private static readonly Brush _dotInactiveDark = FreezeBrush(Color.FromArgb(52, 255, 255, 255));
-        private static readonly Brush _dotInactiveLight = FreezeBrush(Color.FromArgb(30, 18, 24, 38));
-        private static readonly Brush _coverBgDark = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
-        private static readonly Brush _coverBgLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
-        private static readonly Brush _mediaChipHoverDark = FreezeBrush(Color.FromArgb(72, 255, 255, 255));
-        private static readonly Brush _mediaChipHoverLight = FreezeBrush(Color.FromArgb(44, 18, 24, 38));
-        private static readonly Brush _pillSliderTrackDark = FreezeBrush(Color.FromArgb(52, 255, 255, 255));
-        private static readonly Brush _pillSliderTrackLight = FreezeBrush(Color.FromArgb(46, 16, 22, 38));
-        private static readonly Brush _pillSliderRimDark = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
-        private static readonly Brush _pillSliderRimLight = FreezeBrush(Color.FromArgb(52, 20, 26, 42));
-        private static readonly Brush _focusCircleActiveBrush = FreezeLinearBrush(Color.FromRgb(162, 125, 255), Color.FromRgb(94, 92, 230));
-        private static readonly Brush _focusTileActiveDark = FreezeBrush(Color.FromArgb(56, 114, 92, 238));
-        private static readonly Brush _focusTileActiveLight = FreezeBrush(Color.FromArgb(46, 110, 88, 232));
-        private static readonly Brush _focusTileHoverDark = FreezeBrush(Color.FromArgb(78, 130, 108, 250));
-        private static readonly Brush _focusTileHoverLight = FreezeBrush(Color.FromArgb(66, 110, 88, 232));
-        private static readonly Brush _focusBorderActiveDark = FreezeBrush(Color.FromArgb(148, 165, 145, 255));
-        private static readonly Brush _focusBorderActiveLight = FreezeBrush(Color.FromArgb(148, 110, 86, 224));
-        private static readonly Brush _focusBadgeBgDark = FreezeBrush(Color.FromArgb(205, 114, 92, 238));
-        private static readonly Brush _focusBadgeBgLight = FreezeBrush(Color.FromArgb(225, 102, 78, 222));
-        private static readonly Brush _nightShiftActiveBrush = FreezeLinearBrush(Color.FromRgb(255, 184, 72), Color.FromRgb(255, 138, 0));
-        private static readonly Brush _nightShiftHoverBrush = FreezeLinearBrush(Color.FromRgb(255, 198, 96), Color.FromRgb(255, 152, 20));
+        private static readonly Brush _dotInactiveDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _dotInactiveLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(30, 18, 24, 38));
+        private static readonly Brush _coverBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _coverBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(26, 18, 24, 38));
+        private static readonly Brush _mediaChipHoverDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(72, 255, 255, 255));
+        private static readonly Brush _mediaChipHoverLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 18, 24, 38));
+        private static readonly Brush _pillSliderTrackDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _pillSliderTrackLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 16, 22, 38));
+        private static readonly Brush _pillSliderRimDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _pillSliderRimLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 20, 26, 42));
+        private static readonly Brush _focusCircleActiveBrush = LiquidGlassTheme.CreateFrozenLinearBrush(new Point(0, 0), new Point(1, 1), new GradientStop(Color.FromRgb(162, 125, 255), 0.0), new GradientStop(Color.FromRgb(94, 92, 230), 1.0));
+        private static readonly Brush _focusTileActiveDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(56, 114, 92, 238));
+        private static readonly Brush _focusTileActiveLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 110, 88, 232));
+        private static readonly Brush _focusTileHoverDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(78, 130, 108, 250));
+        private static readonly Brush _focusTileHoverLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(66, 110, 88, 232));
+        private static readonly Brush _focusBorderActiveDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(148, 165, 145, 255));
+        private static readonly Brush _focusBorderActiveLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(148, 110, 86, 224));
+        private static readonly Brush _focusBadgeBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(205, 114, 92, 238));
+        private static readonly Brush _focusBadgeBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(225, 102, 78, 222));
+        private static readonly Brush _nightShiftActiveBrush = LiquidGlassTheme.CreateFrozenLinearBrush(new Point(0, 0), new Point(1, 1), new GradientStop(Color.FromRgb(255, 184, 72), 0.0), new GradientStop(Color.FromRgb(255, 138, 0), 1.0));
+        private static readonly Brush _nightShiftHoverBrush = LiquidGlassTheme.CreateFrozenLinearBrush(new Point(0, 0), new Point(1, 1), new GradientStop(Color.FromRgb(255, 198, 96), 0.0), new GradientStop(Color.FromRgb(255, 152, 20), 1.0));
 
         private Border _card;
         private Grid _cardInner;
@@ -150,20 +150,6 @@ namespace MacOSTahoe
         private bool _ccLastCustomAccent = false;
         private bool _ccLastGlowDark = true;
         private Brush _ccAccentBrush = null;
-
-        private static Brush FreezeBrush(Color c)
-        {
-            SolidColorBrush b = new SolidColorBrush(c);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static Brush FreezeLinearBrush(Color c1, Color c2)
-        {
-            LinearGradientBrush b = new LinearGradientBrush(c1, c2, new Point(0, 0), new Point(1, 1));
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
 
         public ControlCenterWindow()
         {

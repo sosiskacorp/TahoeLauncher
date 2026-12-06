@@ -36,10 +36,10 @@ namespace MacOSTahoe
         public bool IsMinimized = false;
     }
 
-    public class BackgroundTasksWindow : Window
+    public class BackgroundTasksWindow : Window, IThemeRefreshable
     {
-        private static readonly Brush _killSoftFill = CreateFrozenBrush(Color.FromArgb(34, 255, 69, 58));
-        private static readonly Brush _killSoftRim = CreateFrozenBrush(Color.FromArgb(75, 255, 69, 58));
+        private static readonly Brush _killSoftFill = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(34, 255, 69, 58));
+        private static readonly Brush _killSoftRim = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(75, 255, 69, 58));
 
         private Border _card;
         private Border _topSheen;
@@ -114,13 +114,6 @@ namespace MacOSTahoe
                 NativeMethods.MakeToolWindow(this, false);
                 // Do NOT call EnableBlur here: in transparent WPF windows DWM produces a pitch-black rectangular border
             };
-        }
-
-        private static Brush CreateFrozenBrush(Color color)
-        {
-            SolidColorBrush b = new SolidColorBrush(color);
-            if (b.CanFreeze) b.Freeze();
-            return b;
         }
 
         private void BuildUI()
@@ -856,9 +849,7 @@ namespace MacOSTahoe
                 IntPtr fg = NativeMethods.GetForegroundWindow();
                 if (fg != IntPtr.Zero)
                 {
-                    StringBuilder sbCls = new StringBuilder(96);
-                    NativeMethods.GetClassName(fg, sbCls, sbCls.Capacity);
-                    string cls = sbCls.ToString();
+                    string cls = NativeMethods.GetClassNameSafe(fg);
                     if (cls == "#32768" ||
                         cls == "Xaml_WindowedPopupClass" ||
                         cls == "TopLevelWindowForOverflowXamlIsland" ||
@@ -1887,9 +1878,7 @@ namespace MacOSTahoe
                 NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
                 if (pid == 0) return true;
 
-                StringBuilder cls = new StringBuilder(96);
-                NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
-                string clsName = cls.ToString();
+                string clsName = NativeMethods.GetClassNameSafe(hWnd);
                 if (clsName == "CEF-OSC-WIDGET") return true;
 
                 uint hostedPid = ShellController.ResolveHostedAppPid(hWnd, pid, clsName);
@@ -1945,9 +1934,7 @@ namespace MacOSTahoe
             NativeMethods.GetWindowThreadProcessId(target, out pid);
             if (pid != 0)
             {
-                StringBuilder cls = new StringBuilder(96);
-                NativeMethods.GetClassName(target, cls, cls.Capacity);
-                pid = ShellController.ResolveHostedAppPid(target, pid, cls.ToString());
+                pid = ShellController.ResolveHostedAppPid(target, pid, NativeMethods.GetClassNameSafe(target));
                 if (!activated && !NativeMethods.IsCurrentProcessElevated() &&
                     pid != 0 && NativeMethods.IsProcessElevated(pid))
                 {
@@ -2040,9 +2027,7 @@ namespace MacOSTahoe
                 NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
                 if (pid == 0 || !pidSet.Contains(pid)) return true;
 
-                StringBuilder cls = new StringBuilder(96);
-                NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
-                string clsName = cls.ToString();
+                string clsName = NativeMethods.GetClassNameSafe(hWnd);
                 if (clsName.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase) ||
                     clsName == "IME" || clsName == "MSCTFIME UI" ||
                     clsName.IndexOf("GDI+", StringComparison.OrdinalIgnoreCase) >= 0 ||

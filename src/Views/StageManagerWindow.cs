@@ -13,37 +13,31 @@ using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
-    public class StageManagerWindow : Window
+    public class StageManagerWindow : Window, IThemeRefreshable
     {
         // =====================================================================
         // FROZEN SHARED BRUSHES & EFFECTS (0-allocation reuse, C# 5.0)
         // =====================================================================
-        private static readonly Brush _pillBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)));
-        private static readonly Brush _pillBorderBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(68, 255, 255, 255)));
-        private static readonly Brush _headerTextBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(205, 240, 242, 252)));
-        private static readonly Brush _mutedTextBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(165, 232, 234, 245)));
-        private static readonly Brush _emptyCardBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(32, 255, 255, 255)));
-        private static readonly Brush _backCard1Bg = FreezeBrush(new SolidColorBrush(Color.FromArgb(95, 24, 28, 42)));
-        private static readonly Brush _backCard1Rim = FreezeBrush(new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)));
-        private static readonly Brush _backCard2Bg = FreezeBrush(new SolidColorBrush(Color.FromArgb(65, 18, 22, 34)));
-        private static readonly Brush _backCard2Rim = FreezeBrush(new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)));
-        private static readonly Brush _overlayBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(215, 14, 16, 26)));
-        private static readonly Brush _cardActionBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(132, 24, 28, 44)));
-        private static readonly Brush _cardActionRimBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)));
-        private static readonly Brush _cardHoverBorderBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(230, 120, 192, 255)));
-        private static readonly Brush _tlRedBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 95, 87)));
-        private static readonly Brush _tlYellowBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(254, 188, 46)));
-        private static readonly Brush _tlGreenBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(40, 200, 64)));
-        private static readonly Brush _dangerHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(255, 69, 58)));
+        private static readonly Brush _pillBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _pillBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(68, 255, 255, 255));
+        private static readonly Brush _headerTextBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(205, 240, 242, 252));
+        private static readonly Brush _mutedTextBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(165, 232, 234, 245));
+        private static readonly Brush _emptyCardBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(32, 255, 255, 255));
+        private static readonly Brush _backCard1Bg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(95, 24, 28, 42));
+        private static readonly Brush _backCard1Rim = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(60, 255, 255, 255));
+        private static readonly Brush _backCard2Bg = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(65, 18, 22, 34));
+        private static readonly Brush _backCard2Rim = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _overlayBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(215, 14, 16, 26));
+        private static readonly Brush _cardActionBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(132, 24, 28, 44));
+        private static readonly Brush _cardActionRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(72, 255, 255, 255));
+        private static readonly Brush _cardHoverBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(230, 120, 192, 255));
+        private static readonly Brush _tlRedBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 95, 87));
+        private static readonly Brush _tlYellowBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(254, 188, 46));
+        private static readonly Brush _tlGreenBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(40, 200, 64));
+        private static readonly Brush _dangerHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 69, 58));
 
         private static readonly DropShadowEffect _shelfShadow = LiquidGlassTheme.CreateSoftShadow(26.0, 6.0, 0.55);
         private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(14.0, 4.0, 0.48);
-
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
-        }
 
         // =====================================================================
         // INSTANCE FIELDS

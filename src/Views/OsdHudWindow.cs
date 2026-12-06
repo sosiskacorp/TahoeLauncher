@@ -7,15 +7,15 @@ using System.Windows.Threading;
 
 namespace MacOSTahoe
 {
-    public class OsdHudWindow : Window
+    public class OsdHudWindow : Window, IThemeRefreshable
     {
         private const double CapsuleRadius = 22.0;
         private const double LevelTrackWidth = 176.0;
         private const double LevelTrackHeight = 6.0;
 
-        private static readonly Brush _trackBrushDark = CreateFrozenBrush(Color.FromArgb(54, 255, 255, 255));
-        private static readonly Brush _trackBrushLight = CreateFrozenBrush(Color.FromArgb(42, 20, 26, 40));
-        private static readonly Brush _fillBrushDark = CreateFrozenBrush(Color.FromArgb(244, 255, 255, 255));
+        private static readonly Brush _trackBrushDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(54, 255, 255, 255));
+        private static readonly Brush _trackBrushLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(42, 20, 26, 40));
+        private static readonly Brush _fillBrushDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(244, 255, 255, 255));
 
         private Grid _outerRoot;
         private Border _capsuleBorder;
@@ -56,13 +56,6 @@ namespace MacOSTahoe
             _holdTimer = new DispatcherTimer();
             _holdTimer.Interval = TimeSpan.FromMilliseconds(1250);
             _holdTimer.Tick += OnHoldTimerTick;
-        }
-
-        private static Brush CreateFrozenBrush(Color color)
-        {
-            SolidColorBrush b = new SolidColorBrush(color);
-            if (b.CanFreeze) b.Freeze();
-            return b;
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)

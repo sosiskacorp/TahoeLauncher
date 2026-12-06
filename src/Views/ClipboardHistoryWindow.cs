@@ -33,7 +33,7 @@ namespace MacOSTahoe
         internal string ImageFingerprint;
     }
 
-    public class ClipboardHistoryWindow : Window
+    public class ClipboardHistoryWindow : Window, IThemeRefreshable
     {
         private sealed class CardVisual
         {
@@ -53,14 +53,14 @@ namespace MacOSTahoe
         private const int MaxThumbDimension = 160;
         private const int MaxTextCaptureChars = 262144;
 
-        private static readonly Brush _searchWellDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(44, 0, 0, 0)));
-        private static readonly Brush _searchWellLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(148, 255, 255, 255)));
-        private static readonly Brush _cardIdleDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)));
-        private static readonly Brush _cardIdleLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(135, 255, 255, 255)));
-        private static readonly Brush _selectedSubtitleBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(224, 245, 248, 255)));
-        private static readonly Brush _selectedSubSurfaceBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(52, 255, 255, 255)));
-        private static readonly Brush _pinActiveBgBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(215, 10, 132, 255)));
-        private static readonly Brush _dangerHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromArgb(190, 255, 69, 58)));
+        private static readonly Brush _searchWellDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 0, 0, 0));
+        private static readonly Brush _searchWellLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(148, 255, 255, 255));
+        private static readonly Brush _cardIdleDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(30, 255, 255, 255));
+        private static readonly Brush _cardIdleLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(135, 255, 255, 255));
+        private static readonly Brush _selectedSubtitleBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(224, 245, 248, 255));
+        private static readonly Brush _selectedSubSurfaceBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _pinActiveBgBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(215, 10, 132, 255));
+        private static readonly Brush _dangerHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(190, 255, 69, 58));
         private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(30.0, 9.0, 0.56);
 
         private readonly List<ClipboardHistoryItem> _items = new List<ClipboardHistoryItem>();
@@ -144,12 +144,6 @@ namespace MacOSTahoe
             };
 
             PreviewKeyDown += OnWindowPreviewKeyDown;
-        }
-
-        private static Brush FreezeBrush(Brush b)
-        {
-            if (b != null && b.CanFreeze) b.Freeze();
-            return b;
         }
 
         private void BuildUI()

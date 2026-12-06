@@ -8,14 +8,14 @@ using System.Windows.Media;
 
 namespace MacOSTahoe
 {
-    public class NetworkMenuWindow : Window
+    public class NetworkMenuWindow : Window, IThemeRefreshable
     {
-        private static readonly Brush _dotInactiveDark = FreezeBrush(Color.FromArgb(50, 255, 255, 255));
-        private static readonly Brush _dotInactiveLight = FreezeBrush(Color.FromArgb(28, 18, 24, 38));
-        private static readonly Brush _noRadioBgDark = FreezeBrush(Color.FromArgb(40, 255, 255, 255));
-        private static readonly Brush _noRadioBgLight = FreezeBrush(Color.FromArgb(24, 18, 24, 38));
-        private static readonly Brush _toggleRimDark = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
-        private static readonly Brush _toggleRimLight = FreezeBrush(Color.FromArgb(52, 20, 26, 42));
+        private static readonly Brush _dotInactiveDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(50, 255, 255, 255));
+        private static readonly Brush _dotInactiveLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(28, 18, 24, 38));
+        private static readonly Brush _noRadioBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(40, 255, 255, 255));
+        private static readonly Brush _noRadioBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(24, 18, 24, 38));
+        private static readonly Brush _toggleRimDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _toggleRimLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 20, 26, 42));
 
         private sealed class DetailRowRefs
         {
@@ -67,13 +67,6 @@ namespace MacOSTahoe
         private DetailRowRefs _signalRow;
 
         private readonly List<ActionRowRefs> _actionRows = new List<ActionRowRefs>();
-
-        private static Brush FreezeBrush(Color c)
-        {
-            SolidColorBrush b = new SolidColorBrush(c);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
 
         public NetworkMenuWindow()
         {

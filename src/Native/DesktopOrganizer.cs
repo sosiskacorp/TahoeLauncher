@@ -273,7 +273,7 @@ namespace MacOSTahoe
 
         private static string ClassifyShortcut(string lnkPath)
         {
-            string target = TryResolveShortcutTarget(lnkPath);
+            string target = ShellLinkHelper.ResolveShortcutTarget(lnkPath);
             if (string.IsNullOrEmpty(target))
             {
                 return "Приложения";
@@ -305,35 +305,6 @@ namespace MacOSTahoe
             if (_archiveExts.Contains(ext)) return "Архивы";
             if (_mediaExts.Contains(ext)) return "Медиа";
             return "Прочее";
-        }
-
-        private static string TryResolveShortcutTarget(string lnkPath)
-        {
-            if (string.IsNullOrEmpty(lnkPath) || !File.Exists(lnkPath)) return "";
-            NativeMethods.ShellLink link = null;
-            try
-            {
-                link = new NativeMethods.ShellLink();
-                IPersistFile pf = link as IPersistFile;
-                if (pf == null) return "";
-                pf.Load(lnkPath, 0);
-                NativeMethods.IShellLinkW sl = link as NativeMethods.IShellLinkW;
-                if (sl == null) return "";
-                StringBuilder sb = new StringBuilder(520);
-                sl.GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
-                return sb.ToString();
-            }
-            catch
-            {
-                return "";
-            }
-            finally
-            {
-                if (link != null)
-                {
-                    try { Marshal.ReleaseComObject(link); } catch { }
-                }
-            }
         }
 
         private static int GetKindRank(string category)

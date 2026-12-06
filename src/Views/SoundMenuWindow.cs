@@ -10,18 +10,18 @@ using System.Windows.Media.Imaging;
 
 namespace MacOSTahoe
 {
-    public class SoundMenuWindow : Window
+    public class SoundMenuWindow : Window, IThemeRefreshable
     {
-        private static readonly Brush _pillInactiveDark = FreezeBrush(Color.FromArgb(46, 255, 255, 255));
-        private static readonly Brush _pillInactiveLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
-        private static readonly Brush _pillHoverDark = FreezeBrush(Color.FromArgb(72, 255, 255, 255));
-        private static readonly Brush _pillHoverLight = FreezeBrush(Color.FromArgb(42, 18, 24, 38));
-        private static readonly Brush _coverBgDark = FreezeBrush(Color.FromArgb(44, 255, 255, 255));
-        private static readonly Brush _coverBgLight = FreezeBrush(Color.FromArgb(26, 18, 24, 38));
-        private static readonly Brush _pillSliderTrackDark = FreezeBrush(Color.FromArgb(52, 255, 255, 255));
-        private static readonly Brush _pillSliderTrackLight = FreezeBrush(Color.FromArgb(46, 16, 22, 38));
-        private static readonly Brush _pillSliderRimDark = FreezeBrush(Color.FromArgb(62, 255, 255, 255));
-        private static readonly Brush _pillSliderRimLight = FreezeBrush(Color.FromArgb(52, 20, 26, 42));
+        private static readonly Brush _pillInactiveDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _pillInactiveLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(26, 18, 24, 38));
+        private static readonly Brush _pillHoverDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(72, 255, 255, 255));
+        private static readonly Brush _pillHoverLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(42, 18, 24, 38));
+        private static readonly Brush _coverBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _coverBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(26, 18, 24, 38));
+        private static readonly Brush _pillSliderTrackDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 255, 255, 255));
+        private static readonly Brush _pillSliderTrackLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 16, 22, 38));
+        private static readonly Brush _pillSliderRimDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _pillSliderRimLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(52, 20, 26, 42));
 
         private Border _card;
         private Grid _cardInner;
@@ -61,13 +61,6 @@ namespace MacOSTahoe
         private Border _soundSettingsBtn;
         private Border _soundSettingsIconHost;
         private TextBlock _soundSettingsText;
-
-        private static Brush FreezeBrush(Color c)
-        {
-            SolidColorBrush b = new SolidColorBrush(c);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
 
         public SoundMenuWindow()
         {

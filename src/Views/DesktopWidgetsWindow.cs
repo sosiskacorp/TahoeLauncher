@@ -14,25 +14,28 @@ using IOPath = System.IO.Path;
 
 namespace MacOSTahoe
 {
-    public class DesktopWidgetsWindow : Window
+    public class DesktopWidgetsWindow : Window, IThemeRefreshable
     {
-        private static readonly Brush _ramAccentBrush = CreateFrozenLinearBrush(
-            Color.FromRgb(48, 162, 255), Color.FromRgb(10, 132, 255));
-        private static readonly Brush _diskAccentBrush = CreateFrozenLinearBrush(
-            Color.FromRgb(64, 224, 108), Color.FromRgb(48, 209, 88));
-        private static readonly Brush _appsAccentBrush = CreateFrozenLinearBrush(
-            Color.FromRgb(212, 118, 255), Color.FromRgb(191, 90, 242));
+        private static readonly Brush _ramAccentBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(1, 0),
+            new GradientStop(Color.FromRgb(48, 162, 255), 0.0), new GradientStop(Color.FromRgb(10, 132, 255), 1.0));
+        private static readonly Brush _diskAccentBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(1, 0),
+            new GradientStop(Color.FromRgb(64, 224, 108), 0.0), new GradientStop(Color.FromRgb(48, 209, 88), 1.0));
+        private static readonly Brush _appsAccentBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(1, 0),
+            new GradientStop(Color.FromRgb(212, 118, 255), 0.0), new GradientStop(Color.FromRgb(191, 90, 242), 1.0));
 
-        private static readonly Brush _ramIconBrush = CreateFrozenBrush(Color.FromRgb(10, 132, 255));
-        private static readonly Brush _diskIconBrush = CreateFrozenBrush(Color.FromRgb(48, 209, 88));
-        private static readonly Brush _appsIconBrush = CreateFrozenBrush(Color.FromRgb(191, 90, 242));
-        private static readonly Brush _goldBrush = CreateFrozenBrush(Color.FromRgb(255, 204, 0));
+        private static readonly Brush _ramIconBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(10, 132, 255));
+        private static readonly Brush _diskIconBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(48, 209, 88));
+        private static readonly Brush _appsIconBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(191, 90, 242));
+        private static readonly Brush _goldBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 204, 0));
 
-        private static readonly Brush _trackBrushDark = CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
-        private static readonly Brush _trackBrushLight = CreateFrozenBrush(Color.FromArgb(34, 20, 26, 40));
+        private static readonly Brush _trackBrushDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
+        private static readonly Brush _trackBrushLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(34, 20, 26, 40));
 
-        private static readonly Brush _noteWellDark = CreateFrozenBrush(Color.FromArgb(36, 0, 0, 0));
-        private static readonly Brush _noteWellLight = CreateFrozenBrush(Color.FromArgb(145, 255, 255, 255));
+        private static readonly Brush _noteWellDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(36, 0, 0, 0));
+        private static readonly Brush _noteWellLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(145, 255, 255, 255));
 
         private static readonly CultureInfo _ruCulture = new CultureInfo("ru-RU");
 
@@ -121,24 +124,6 @@ namespace MacOSTahoe
             _timer.Tick += OnTick;
             _timer.Start();
             RefreshTelemetry();
-        }
-
-        private static Brush CreateFrozenBrush(Color color)
-        {
-            SolidColorBrush b = new SolidColorBrush(color);
-            if (b.CanFreeze) b.Freeze();
-            return b;
-        }
-
-        private static Brush CreateFrozenLinearBrush(Color c1, Color c2)
-        {
-            LinearGradientBrush b = new LinearGradientBrush();
-            b.StartPoint = new Point(0, 0);
-            b.EndPoint = new Point(1, 0);
-            b.GradientStops.Add(new GradientStop(c1, 0.0));
-            b.GradientStops.Add(new GradientStop(c2, 1.0));
-            if (b.CanFreeze) b.Freeze();
-            return b;
         }
 
         public void UpdateDimensionsForScreen()

@@ -225,6 +225,21 @@ namespace MacOSTahoe
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
+        public static string GetClassNameSafe(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(128);
+                int len = GetClassName(hWnd, sb, sb.Capacity);
+                return len > 0 ? sb.ToString(0, len) : "";
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
         [DllImport("user32.dll")]
         public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
@@ -508,9 +523,7 @@ namespace MacOSTahoe
                 gti.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
                 if (!GetGUIThreadInfo(tid, ref gti)) return "";
                 if (gti.hwndFocus == IntPtr.Zero) return "";
-                StringBuilder sb = new StringBuilder(128);
-                int len = GetClassName(gti.hwndFocus, sb, sb.Capacity);
-                return len > 0 ? sb.ToString() : "";
+                return GetClassNameSafe(gti.hwndFocus);
             }
             catch
             {
@@ -1303,9 +1316,7 @@ namespace MacOSTahoe
             if (hWnd == IntPtr.Zero) return false;
             try
             {
-                StringBuilder sb = new StringBuilder(64);
-                GetClassName(hWnd, sb, sb.Capacity);
-                string cls = sb.ToString();
+                string cls = GetClassNameSafe(hWnd);
                 return cls == "Progman" || cls == "WorkerW" ||
                        cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd";
             }
