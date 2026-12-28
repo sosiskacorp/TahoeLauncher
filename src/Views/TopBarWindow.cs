@@ -183,6 +183,7 @@ namespace MacOSTahoe
             // on before the bar exists (which left the shell with no chrome at all).
 
             _suspendedForFullscreen = (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden);
+            ReloadHotkeys();
 
             Loaded += delegate
             {

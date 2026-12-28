@@ -69,6 +69,123 @@ namespace MacOSTahoe
         }
 
         /// <summary>Runs on the dedicated hook thread; returns true to swallow the key.</summary>
+        private sealed class HotkeyRule
+        {
+            public string ActionId;
+            public int VkCode;
+            public bool Ctrl;
+            public bool Alt;
+            public bool Shift;
+            public bool Win;
+        }
+
+        private volatile HotkeyRule[] _compiledHotkeys = new HotkeyRule[0];
+        private volatile bool _hotkeysInitialized = false;
+        public static volatile bool SuppressCustomHotkeys = false;
+
+        public void ReloadHotkeys()
+        {
+            Dictionary<string, HotkeyBinding> map = (ShellController.Instance != null &&
+                                                     ShellController.Instance.Config != null &&
+                                                     ShellController.Instance.Config.Hotkeys != null)
+                ? ShellController.Instance.Config.Hotkeys
+                : LauncherConfig.CreateDefaultHotkeys();
+
+            List<HotkeyRule> rules = new List<HotkeyRule>();
+            foreach (KeyValuePair<string, HotkeyBinding> kvp in map)
+            {
+                HotkeyBinding hb = kvp.Value;
+                if (hb == null || !hb.Enabled || hb.VkCode <= 0) continue;
+                // Hard safety guard: never allow intercepting Win+Space (OS input language switch).
+                if (hb.VkCode == 0x20 && hb.Win) continue;
+                rules.Add(new HotkeyRule
+                {
+                    ActionId = kvp.Key,
+                    VkCode = hb.VkCode,
+                    Ctrl = hb.Ctrl,
+                    Alt = hb.Alt,
+                    Shift = hb.Shift,
+                    Win = hb.Win
+                });
+            }
+            _compiledHotkeys = rules.ToArray();
+            _hotkeysInitialized = true;
+        }
+
+        public static string GetHotkeyDisplayString(string actionId)
+        {
+            if (string.IsNullOrEmpty(actionId)) return "";
+            if (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.Hotkeys != null)
+            {
+                HotkeyBinding hb;
+                if (ShellController.Instance.Config.Hotkeys.TryGetValue(actionId, out hb) && hb != null)
+                {
+                    return hb.Enabled ? hb.ToDisplayString() : "";
+                }
+            }
+            return "";
+        }
+
+        private bool TryDispatchCustomHotkey(int vkCode, int msg, int flags)
+        {
+            if (SuppressCustomHotkeys) return false;
+            HotkeyRule[] rules = _compiledHotkeys;
+            if (rules == null || rules.Length == 0) return false;
+
+            bool isWinDown = IsPhysicalWinDown();
+            if (vkCode == 0x20 && isWinDown) return false; // Win+Space is strictly reserved for Windows
+
+            bool altFlag = (msg == 0x0104) || ((flags & 0x20) != 0);
+            bool isAltDown = altFlag || IsPhysicalAltDown();
+            bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) ||
+                              ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) ||
+                              ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
+            bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) ||
+                               ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) ||
+                               ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+
+            for (int i = 0; i < rules.Length; i++)
+            {
+                HotkeyRule r = rules[i];
+                if (r.VkCode != vkCode) continue;
+                if (r.Ctrl != isCtrlDown || r.Alt != isAltDown || r.Shift != isShiftDown || r.Win != isWinDown) continue;
+                if (string.Equals(r.ActionId, "MissionControl", StringComparison.OrdinalIgnoreCase) &&
+                    ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden)
+                {
+                    continue;
+                }
+
+                if (r.Win) _otherKeyWhileWin = true;
+                string actId = r.ActionId;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    ShellController sc = ShellController.Instance;
+                    if (sc == null) return;
+                    if (string.Equals(actId, "Spotlight", StringComparison.OrdinalIgnoreCase))
+                    {
+                        NativeMethods.ClearKeyboardModifiers();
+                        sc.ToggleSpotlight();
+                    }
+                    else if (string.Equals(actId, "MissionControl", StringComparison.OrdinalIgnoreCase)) sc.ToggleWindowSwitcher();
+                    else if (string.Equals(actId, "AppExpose", StringComparison.OrdinalIgnoreCase)) sc.ToggleAppExpose();
+                    else if (string.Equals(actId, "LauncherSettings", StringComparison.OrdinalIgnoreCase)) sc.ShowLauncherSettings();
+                    else if (string.Equals(actId, "ClipboardHistory", StringComparison.OrdinalIgnoreCase)) sc.ToggleClipboardHistory();
+                    else if (string.Equals(actId, "DesktopStacks", StringComparison.OrdinalIgnoreCase)) sc.ToggleDesktopStacks();
+                    else if (string.Equals(actId, "SortDesktop", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string sortMode = (sc.Config != null && !string.IsNullOrEmpty(sc.Config.DesktopSortMode)) ? sc.Config.DesktopSortMode : "Kind";
+                        sc.SortDesktop(sortMode);
+                    }
+                    else if (string.Equals(actId, "BackgroundTasks", StringComparison.OrdinalIgnoreCase)) sc.ToggleBackgroundTasks();
+                    else if (string.Equals(actId, "DockAutoHide", StringComparison.OrdinalIgnoreCase)) sc.ToggleDockAutoHide();
+                    else if (string.Equals(actId, "ControlCenter", StringComparison.OrdinalIgnoreCase)) sc.ToggleControlCenter();
+                    else if (string.Equals(actId, "FocusMode", StringComparison.OrdinalIgnoreCase)) sc.ToggleFocusMode();
+                }));
+                return true;
+            }
+            return false;
+        }
+
         private bool KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode >= 0 && ShellController.Instance != null)
@@ -177,20 +294,30 @@ namespace MacOSTahoe
                                 }
                             }
 
+                            // Customizable hotkeys (lock-free compiled snapshot)
+                            if (!AppSwitcherWindow.Active && TryDispatchCustomHotkey(vkCode, msg, flags))
+                            {
+                                return true;
+                            }
+
                             // Hotkey: Win + Shift + A -> Launcher Settings Hub
                             if (vkCode == 0x41) // 'A'
                             {
-                                bool isWinDown = IsPhysicalWinDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-
-                                if (isWinDown && isShiftDown)
+                                // Handled by customizable hotkeys when initialized
+                                if (!_hotkeysInitialized)
                                 {
-                                    _otherKeyWhileWin = true;
-                                    Dispatcher.BeginInvoke(new Action(delegate
+                                    bool isWinDown = IsPhysicalWinDown();
+                                    bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
+
+                                    if (isWinDown && isShiftDown)
                                     {
-                                        ShellController.Instance.ShowLauncherSettings();
-                                    }));
-                                    return true;
+                                        _otherKeyWhileWin = true;
+                                        Dispatcher.BeginInvoke(new Action(delegate
+                                        {
+                                            ShellController.Instance.ShowLauncherSettings();
+                                        }));
+                                        return true;
+                                    }
                                 }
                             }
 
@@ -212,7 +339,7 @@ namespace MacOSTahoe
                                     bool anyAlt = altFlag || IsPhysicalAltDown();
                                     bool anyShift = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
 
-                                    if (isAltDown && !isCtrlDown)
+                                    if (isAltDown && !isCtrlDown && !_hotkeysInitialized)
                                     {
                                         Dispatcher.BeginInvoke(new Action(delegate
                                         {
@@ -278,7 +405,7 @@ namespace MacOSTahoe
                             }
 
                             // Hotkey: Ctrl + Alt + V -> Clipboard History
-                            if (vkCode == 0x56) // 'V'
+                            if (!_hotkeysInitialized && vkCode == 0x56) // 'V'
                             {
                                 bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
                                 bool isAltDown = IsPhysicalAltDown();
@@ -295,7 +422,7 @@ namespace MacOSTahoe
                             }
 
                             // Hotkey: Ctrl + Alt + S -> Toggle Desktop Stacks
-                            if (vkCode == 0x53) // 'S'
+                            if (!_hotkeysInitialized && vkCode == 0x53) // 'S'
                             {
                                 bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
                                 bool isAltDown = IsPhysicalAltDown();
@@ -312,7 +439,7 @@ namespace MacOSTahoe
                             }
 
                             // Hotkey: Ctrl + Alt + O -> Sort Desktop Icons
-                            if (vkCode == 0x4F) // 'O'
+                            if (!_hotkeysInitialized && vkCode == 0x4F) // 'O'
                             {
                                 bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
                                 bool isAltDown = IsPhysicalAltDown();
@@ -332,7 +459,7 @@ namespace MacOSTahoe
                             }
 
                             // Hotkey: Win + B -> Background Tasks & System Tray
-                            if (vkCode == 0x42)
+                            if (!_hotkeysInitialized && vkCode == 0x42)
                             {
                                 bool isWinDown = IsPhysicalWinDown();
                                 if (isWinDown)
@@ -363,7 +490,7 @@ namespace MacOSTahoe
                                     }));
                                     return true;
                                 }
-                                if (isAltDown && isWinDown && !isCtrlDown)
+                                if (!_hotkeysInitialized && isAltDown && isWinDown && !isCtrlDown)
                                 {
                                     _otherKeyWhileWin = true;
                                     Dispatcher.BeginInvoke(new Action(delegate
@@ -392,7 +519,7 @@ namespace MacOSTahoe
                             }
 
                             // Hotkey: Unmodified F3 -> Mission Control (disabled inside fullscreen apps)
-                            if (vkCode == 0x72)
+                            if (!_hotkeysInitialized && vkCode == 0x72)
                             {
                                 bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
                                 bool isAltDown = IsPhysicalAltDown();
@@ -409,7 +536,7 @@ namespace MacOSTahoe
                             }
 
                             // Hotkey: Ctrl + Alt + Up -> Mission Control
-                            if (vkCode == 0x26)
+                            if (!_hotkeysInitialized && vkCode == 0x26)
                             {
                                 bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
                                 bool isAltDown = IsPhysicalAltDown();
@@ -426,7 +553,7 @@ namespace MacOSTahoe
                             }
 
                             // Hotkey: Ctrl + Alt + Down -> App Exposé
-                            if (vkCode == 0x28)
+                            if (!_hotkeysInitialized && vkCode == 0x28)
                             {
                                 bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
                                 bool isAltDown = IsPhysicalAltDown();

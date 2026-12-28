@@ -13,3 +13,6 @@ download_and_prep_icons.py
 .vs/
 bin/
 obj/
+dist/
+spotlight_frecency.json
+currency_rates.json

@@ -457,6 +457,46 @@ namespace MacOSTahoe
             {
                 if (ShellController.Instance != null) ShellController.Instance.SetAutostartEnabled(v);
             }));
+            sp.Children.Add(CreateToggleRow("Верхняя строка на доп. мониторах", "Отображать компактный Top Bar на подключённых вторых дисплеях", cfg.ShowSecondaryTopBars, delegate(bool v)
+            {
+                cfg.ShowSecondaryTopBars = v;
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SaveConfig();
+                    ShellController.Instance.SyncSecondaryTopBars();
+                }
+            }));
+            sp.Children.Add(CreateToggleRow("Dock следует за курсором", "Переносить Dock на монитор при удержании курсора у нижнего края", cfg.DockFollowsCursorMonitor, delegate(bool v)
+            {
+                cfg.DockFollowsCursorMonitor = v;
+                if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateToggleRow("Глобальное меню приложений (Win32)", "Показывать меню активного окна прямо в Top Bar (с откатом на меню Tahoe)", cfg.EnableGlobalAppMenu, delegate(bool v)
+            {
+                cfg.EnableGlobalAppMenu = v;
+                if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateToggleRow("Баннеры уведомлений Liquid Glass", "Показывать карточки уведомлений (скрываются в режиме «Фокус»)", cfg.EnableNotificationBanners, delegate(bool v)
+            {
+                cfg.EnableNotificationBanners = v;
+                if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+            }));
+            Border testNotifBtn = CreateSmallButton("bell", "Тест уведомления", delegate
+            {
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.ShowNotification(
+                        "Tahoe Liquid Glass",
+                        "Баннеры уведомлений работают корректно!",
+                        "Система",
+                        "bell",
+                        null,
+                        false);
+                }
+            }, false);
+            testNotifBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            testNotifBtn.Margin = new Thickness(0, 2, 0, 8);
+            sp.Children.Add(testNotifBtn);
 
             sp.Children.Add(CreateSectionHeader("Постановщик (Stage Manager)", "stage", _badgePurpleBrush));
             sp.Children.Add(CreateToggleRow("Включить Постановщик (Stage Manager)", "Упорядочивает открытые окна, удерживая активное по центру, а остальные слева", cfg.EnableStageManager, delegate(bool v)
@@ -1230,21 +1270,46 @@ namespace MacOSTahoe
         {
             ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0) };
             StackPanel sp = new StackPanel();
-            sp.Children.Add(CreateSectionHeader("Горячие клавиши Tahoe Launcher", "command", _badgeOrangeBrush));
+            sp.Children.Add(CreateSectionHeader("Горячие клавиши Tahoe Launcher (клик — переназначить)", "command", _badgeOrangeBrush));
+
+            string[,] customActions = new string[,]
+            {
+                { "Spotlight",        "Командная палитра, поиск, калькулятор и валюты" },
+                { "MissionControl",   "Открыть Mission Control (все окна и пространства)" },
+                { "AppExpose",        "App Exposé (окна, сгруппированные по приложениям)" },
+                { "LauncherSettings", "Открыть окно «Настройки лаунчера»" },
+                { "ClipboardHistory", "Открыть историю буфера обмена" },
+                { "DesktopStacks",    "Включить или выключить стопки рабочего стола" },
+                { "SortDesktop",      "Сортировать значки рабочего стола" },
+                { "BackgroundTasks",  "Фоновые задачи и системный трей" },
+                { "DockAutoHide",     "Переключить автоскрытие Dock" },
+                { "ControlCenter",    "Открыть Пункт управления" },
+                { "FocusMode",        "Переключить режим «Фокус: Не беспокоить»" }
+            };
+            for (int i = 0; i < customActions.GetLength(0); i++)
+            {
+                sp.Children.Add(CreateEditableHotkeyRow(customActions[i, 0], customActions[i, 1]));
+            }
+
+            Border resetHkBtn = CreateSmallButton("settings", "Сбросить хоткеи по умолчанию", delegate
+            {
+                if (ShellController.Instance != null && ShellController.Instance.Config != null)
+                {
+                    ShellController.Instance.Config.Hotkeys = LauncherConfig.CreateDefaultHotkeys();
+                    ShellController.Instance.SaveConfig();
+                    if (ShellController.Instance.TopBar != null) ShellController.Instance.TopBar.ReloadHotkeys();
+                }
+                SwitchTab(3);
+            }, false);
+            resetHkBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            resetHkBtn.Margin = new Thickness(0, 6, 0, 10);
+            sp.Children.Add(resetHkBtn);
 
             sp.Children.Add(CreateShortcutRow("Win (одиночное нажатие)", "Открыть / закрыть полноэкранное меню «Приложения»"));
-            sp.Children.Add(CreateShortcutRow("Alt + Пробел", "Командная палитра, поиск программ, калькулятор и терминал"));
-            sp.Children.Add(CreateShortcutRow("F3  /  Ctrl + Alt + ↑", "Открыть Mission Control (все окна и пространства)"));
-            sp.Children.Add(CreateShortcutRow("Ctrl + Alt + ↓", "App Exposé (окна, сгруппированные по приложениям)"));
             sp.Children.Add(CreateShortcutRow("Win + Ctrl + ← / →", "Переключение рабочих столов (Spaces) (или Ctrl + Alt + ←/→)"));
             sp.Children.Add(CreateShortcutRow("Win + Ctrl + D / F4", "Создать / закрыть рабочий стол (Space)"));
             sp.Children.Add(CreateShortcutRow("Alt + Tab  /  Alt + ~", "Переключение приложений (Cmd+Tab) и окон текущего приложения"));
-            sp.Children.Add(CreateShortcutRow("Win + Shift + A", "Открыть окно «Настройки лаунчера»"));
-            sp.Children.Add(CreateShortcutRow("Win + B  /  Win + Alt + D", "Фоновые задачи и трей / Автоскрытие Dock"));
-            sp.Children.Add(CreateShortcutRow("Space (Пробел)", "Быстрый просмотр (Quick Look) выделенного файла на Рабочем столе или в Проводнике"));
-            sp.Children.Add(CreateShortcutRow("Ctrl + Alt + V", "Открыть историю буфера обмена (текст, изображения, файлы)"));
-            sp.Children.Add(CreateShortcutRow("Ctrl + Alt + S", "Включить или выключить стопки рабочего стола (Stacks)"));
-            sp.Children.Add(CreateShortcutRow("Ctrl + Alt + O", "Сортировать значки рабочего стола по выбранному режиму"));
+            sp.Children.Add(CreateShortcutRow("Space (Пробел)", "Быстрый просмотр (Quick Look) на Рабочем столе или в Проводнике"));
             sp.Children.Add(CreateShortcutRow("ПКМ по иконке в Dock / Лаунчере", "Закрепить, открепить, запуск от Администратора, папка файла"));
 
             sp.Children.Add(CreateSectionHeader("Управление процессом и конфигурацией", "settings", _badgeGrayBrush));
@@ -1549,6 +1614,137 @@ namespace MacOSTahoe
             sp.Children.Add(pillSlider);
 
             row.Child = sp;
+            return row;
+        }
+
+        private FrameworkElement CreateEditableHotkeyRow(string actionId, string desc)
+        {
+            LauncherConfig cfg = (ShellController.Instance != null && ShellController.Instance.Config != null)
+                ? ShellController.Instance.Config
+                : new LauncherConfig();
+            if (cfg.Hotkeys == null) cfg.Hotkeys = LauncherConfig.CreateDefaultHotkeys();
+
+            HotkeyBinding hb;
+            if (!cfg.Hotkeys.TryGetValue(actionId, out hb) || hb == null)
+            {
+                hb = new HotkeyBinding(0, false, false, false, false, false);
+                cfg.Hotkeys[actionId] = hb;
+            }
+
+            Grid row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(175) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            bool recording = false;
+            TextBlock keyLbl = new TextBlock
+            {
+                Text = hb.ToDisplayString(),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Border pill = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 0, 10, 0),
+                Cursor = Cursors.Hand,
+                Focusable = true,
+                Child = keyLbl
+            };
+
+            KeyEventHandler keyHandler = null;
+            keyHandler = delegate(object s, KeyEventArgs e)
+            {
+                if (!recording) return;
+                Key k = (e.Key == Key.System) ? e.SystemKey : e.Key;
+                if (k == Key.LeftCtrl || k == Key.RightCtrl || k == Key.LeftAlt || k == Key.RightAlt ||
+                    k == Key.LeftShift || k == Key.RightShift || k == Key.LWin || k == Key.RWin)
+                {
+                    return;
+                }
+                e.Handled = true;
+                recording = false;
+                TopBarWindow.SuppressCustomHotkeys = false;
+                pill.PreviewKeyDown -= keyHandler;
+                pill.BorderBrush = LiquidGlassTheme.DividerBrush;
+
+                if (k == Key.Escape)
+                {
+                    keyLbl.Text = hb.ToDisplayString();
+                    return;
+                }
+                if (k == Key.Back || k == Key.Delete)
+                {
+                    hb.Enabled = false;
+                    keyLbl.Text = hb.ToDisplayString();
+                }
+                else
+                {
+                    int vk = KeyInterop.VirtualKeyFromKey(k);
+                    bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                    bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+                    bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                    bool win = (Keyboard.Modifiers & ModifierKeys.Windows) != 0;
+                    if (vk == 0x20 && win)
+                    {
+                        keyLbl.Text = hb.ToDisplayString();
+                        return;
+                    }
+                    hb.VkCode = vk;
+                    hb.Ctrl = ctrl;
+                    hb.Alt = alt;
+                    hb.Shift = shift;
+                    hb.Win = win;
+                    hb.Enabled = true;
+                    keyLbl.Text = hb.ToDisplayString();
+                }
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SaveConfig();
+                    if (ShellController.Instance.TopBar != null) ShellController.Instance.TopBar.ReloadHotkeys();
+                }
+            };
+
+            pill.LostKeyboardFocus += delegate
+            {
+                if (!recording) return;
+                recording = false;
+                TopBarWindow.SuppressCustomHotkeys = false;
+                pill.PreviewKeyDown -= keyHandler;
+                pill.BorderBrush = LiquidGlassTheme.DividerBrush;
+                keyLbl.Text = hb.ToDisplayString();
+            };
+
+            pill.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (recording) return;
+                recording = true;
+                TopBarWindow.SuppressCustomHotkeys = true;
+                keyLbl.Text = "Нажмите клавиши...";
+                pill.BorderBrush = LiquidGlassTheme.AccentBlueBrush;
+                pill.PreviewKeyDown += keyHandler;
+                Keyboard.Focus(pill);
+            };
+
+            TextBlock descLbl = new TextBlock
+            {
+                Text = desc,
+                FontSize = 12,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            Grid.SetColumn(pill, 0);
+            Grid.SetColumn(descLbl, 1);
+            row.Children.Add(pill);
+            row.Children.Add(descLbl);
             return row;
         }
 

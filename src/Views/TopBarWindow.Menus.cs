@@ -322,7 +322,7 @@ namespace MacOSTahoe
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
             list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
+            list.Add(CreateDropdownItem("Настройки лаунчера...", GetHotkeyDisplayString("LauncherSettings"), delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
             if (!NativeMethods.IsCurrentProcessElevated())
             {
                 list.Add(CreateDropdownItem("Перезапустить от администратора", "", delegate()
@@ -334,9 +334,9 @@ namespace MacOSTahoe
             list.Add(CreateDropdownItem("Параметры Windows...", "Win+I", delegate() { ShellController.RunProcess("explorer.exe", "ms-settings:"); }, "settings"));
             list.Add(CreateDropdownItem("Microsoft Store...", "", delegate() { ShellController.RunProcess("explorer.exe", "ms-windows-store:"); }, "apps"));
             list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Mission Control (все окна)", "F3", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
+            list.Add(CreateDropdownItem("Mission Control (все окна)", GetHotkeyDisplayString("MissionControl"), delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
             list.Add(CreateDropdownItem("Постановщик (Stage Manager)", "", delegate() { ShellController.Instance.ToggleStageManager(); }, "stage"));
-            list.Add(CreateDropdownItem("Фоновые задачи и трей...", "Win+B", delegate() { ShellController.Instance.ToggleBackgroundTasks(); }, "chevron-up"));
+            list.Add(CreateDropdownItem("Фоновые задачи и трей...", GetHotkeyDisplayString("BackgroundTasks"), delegate() { ShellController.Instance.ToggleBackgroundTasks(); }, "chevron-up"));
             list.Add(CreateDropdownItem("Диспетчер задач...", "Ctrl+Shift+Esc", delegate() { ShellController.RunProcess("taskmgr.exe", ""); }, "cpu"));
             list.Add(CreateDropdownItem("Закрыть активное окно", "Alt+F4", delegate()
             {
@@ -532,9 +532,9 @@ namespace MacOSTahoe
         private List<FrameworkElement> BuildWindowMenuItems()
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Mission Control (все окна)", "F3", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
+            list.Add(CreateDropdownItem("Mission Control (все окна)", GetHotkeyDisplayString("MissionControl"), delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
             list.Add(CreateDropdownItem("Постановщик (Stage Manager)", "", delegate() { ShellController.Instance.ToggleStageManager(); }, "stage"));
-            list.Add(CreateDropdownItem("Фоновые задачи и трей...", "Win+B", delegate() { ShellController.Instance.ToggleBackgroundTasks(); }, "chevron-up"));
+            list.Add(CreateDropdownItem("Фоновые задачи и трей...", GetHotkeyDisplayString("BackgroundTasks"), delegate() { ShellController.Instance.ToggleBackgroundTasks(); }, "chevron-up"));
             list.Add(CreateDropdownItem("Переключатель программ...", "Alt+Tab", delegate() { ShellController.Instance.ShowAppSwitcher(false); }, "windows"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("Макеты привязки (Win + Z)...", "Win+Z", delegate() { SnapHelper.TriggerSnapLayouts(); }, "windows"));
@@ -713,7 +713,7 @@ namespace MacOSTahoe
         {
             List<FrameworkElement> list = new List<FrameworkElement>();
             list.Add(CreateDropdownItem("Командная палитра и поиск...", "Alt+Пробел", delegate() { ShellController.Instance.ToggleSpotlight(); }, "search"));
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
+            list.Add(CreateDropdownItem("Настройки лаунчера...", GetHotkeyDisplayString("LauncherSettings"), delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
             list.Add(CreateDropdownSeparator());
             list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
             return list;

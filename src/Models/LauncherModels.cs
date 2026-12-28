@@ -98,6 +98,7 @@ namespace MacOSTahoe
         public bool DockFollowsCursorMonitor { get; set; }
         public bool EnableGlobalAppMenu { get; set; }
         public bool EnableNotificationBanners { get; set; }
+        public Dictionary<string, HotkeyBinding> Hotkeys { get; set; }
 
         public LauncherConfig()
         {
@@ -144,6 +145,77 @@ namespace MacOSTahoe
             DockFollowsCursorMonitor = true;
             EnableGlobalAppMenu = true;
             EnableNotificationBanners = true;
+            Hotkeys = CreateDefaultHotkeys();
+        }
+
+        public static Dictionary<string, HotkeyBinding> CreateDefaultHotkeys()
+        {
+            Dictionary<string, HotkeyBinding> map = new Dictionary<string, HotkeyBinding>(StringComparer.OrdinalIgnoreCase);
+            map["Spotlight"]        = new HotkeyBinding(0x20 /* Space */, false, true,  false, false, true);  // Alt+Space
+            map["MissionControl"]   = new HotkeyBinding(0x72 /* F3 */,    false, false, false, false, true);  // F3
+            map["AppExpose"]        = new HotkeyBinding(0x28 /* Down */,  true,  true,  false, false, true);  // Ctrl+Alt+Down
+            map["LauncherSettings"] = new HotkeyBinding(0x41 /* A */,     false, false, true,  true,  true);  // Win+Shift+A
+            map["ClipboardHistory"] = new HotkeyBinding(0x56 /* V */,     true,  true,  false, false, true);  // Ctrl+Alt+V
+            map["DesktopStacks"]    = new HotkeyBinding(0x53 /* S */,     true,  true,  false, false, true);  // Ctrl+Alt+S
+            map["SortDesktop"]      = new HotkeyBinding(0x4F /* O */,     true,  true,  false, false, true);  // Ctrl+Alt+O
+            map["BackgroundTasks"]  = new HotkeyBinding(0x42 /* B */,     false, false, false, true,  true);  // Win+B
+            map["DockAutoHide"]     = new HotkeyBinding(0x44 /* D */,     false, true,  false, true,  true);  // Win+Alt+D
+            map["ControlCenter"]    = new HotkeyBinding(0x43 /* C */,     true,  true,  false, false, false); // disabled by default
+            map["FocusMode"]        = new HotkeyBinding(0x46 /* F */,     true,  true,  false, false, false); // disabled by default
+            return map;
+        }
+    }
+
+    public class HotkeyBinding
+    {
+        public int VkCode { get; set; }
+        public bool Ctrl { get; set; }
+        public bool Alt { get; set; }
+        public bool Shift { get; set; }
+        public bool Win { get; set; }
+        public bool Enabled { get; set; }
+
+        public HotkeyBinding()
+        {
+            Enabled = true;
+        }
+
+        public HotkeyBinding(int vkCode, bool ctrl, bool alt, bool shift, bool win, bool enabled)
+        {
+            VkCode = vkCode;
+            Ctrl = ctrl;
+            Alt = alt;
+            Shift = shift;
+            Win = win;
+            Enabled = enabled;
+        }
+
+        public string ToDisplayString()
+        {
+            if (!Enabled || VkCode <= 0) return "Выкл";
+            List<string> parts = new List<string>();
+            if (Win) parts.Add("Win");
+            if (Ctrl) parts.Add("Ctrl");
+            if (Alt) parts.Add("Alt");
+            if (Shift) parts.Add("Shift");
+            parts.Add(FormatVkName(VkCode));
+            return string.Join(" + ", parts.ToArray());
+        }
+
+        public static string FormatVkName(int vk)
+        {
+            if (vk >= 0x41 && vk <= 0x5A) return ((char)vk).ToString();
+            if (vk >= 0x30 && vk <= 0x39) return ((char)vk).ToString();
+            if (vk >= 0x70 && vk <= 0x87) return "F" + (vk - 0x6F).ToString();
+            if (vk == 0x20) return "Пробел";
+            if (vk == 0x25) return "\u2190";
+            if (vk == 0x26) return "\u2191";
+            if (vk == 0x27) return "\u2192";
+            if (vk == 0x28) return "\u2193";
+            if (vk == 0xC0) return "~";
+            if (vk == 0x09) return "Tab";
+            if (vk == 0x0D) return "Enter";
+            return "0x" + vk.ToString("X2");
         }
     }
 

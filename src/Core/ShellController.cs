@@ -234,11 +234,18 @@ namespace MacOSTahoe
         {
             lock (_configLock)
             {
-                try
+                string backupPath = ConfigPath + ".bak";
+                string[] candidates = new string[] { ConfigPath, backupPath };
+                for (int ci = 0; ci < candidates.Length; ci++)
                 {
-                    if (File.Exists(ConfigPath))
+                    string candidate = candidates[ci];
+                    try
                     {
-                        string json = File.ReadAllText(ConfigPath, Encoding.UTF8);
+                        if (!File.Exists(candidate)) continue;
+                        FileInfo fi = new FileInfo(candidate);
+                        if (fi.Length == 0) continue;
+
+                        string json = File.ReadAllText(candidate, Encoding.UTF8);
                         JavaScriptSerializer ser = new JavaScriptSerializer();
                         LauncherConfig loaded = ser.Deserialize<LauncherConfig>(json);
                         if (loaded != null)
@@ -283,6 +290,26 @@ namespace MacOSTahoe
                             if (json.IndexOf("\"EnableNotificationBanners\"", StringComparison.Ordinal) < 0)
                                 loaded.EnableNotificationBanners = true;
 
+                            Dictionary<string, HotkeyBinding> defaultHotkeys = LauncherConfig.CreateDefaultHotkeys();
+                            if (loaded.Hotkeys == null)
+                            {
+                                loaded.Hotkeys = defaultHotkeys;
+                            }
+                            else
+                            {
+                                Dictionary<string, HotkeyBinding> norm = new Dictionary<string, HotkeyBinding>(StringComparer.OrdinalIgnoreCase);
+                                foreach (KeyValuePair<string, HotkeyBinding> kvp in loaded.Hotkeys)
+                                {
+                                    if (!string.IsNullOrEmpty(kvp.Key) && kvp.Value != null)
+                                        norm[kvp.Key] = kvp.Value;
+                                }
+                                foreach (KeyValuePair<string, HotkeyBinding> def in defaultHotkeys)
+                                {
+                                    if (!norm.ContainsKey(def.Key)) norm[def.Key] = def.Value;
+                                }
+                                loaded.Hotkeys = norm;
+                            }
+
                             if (json.IndexOf("\"NightShiftWarmth\"", StringComparison.Ordinal) < 0 ||
                                 double.IsNaN(loaded.NightShiftWarmth) ||
                                 double.IsInfinity(loaded.NightShiftWarmth))
@@ -326,8 +353,8 @@ namespace MacOSTahoe
                             return;
                         }
                     }
+                    catch { }
                 }
-                catch { }
 
                 Config = new LauncherConfig();
             }
@@ -337,15 +364,21 @@ namespace MacOSTahoe
         {
             lock (_configLock)
             {
-                string tmp = ConfigPath + ".tmp";
+                string tmp = ConfigPath + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+                string backup = ConfigPath + ".bak";
                 try
                 {
                     JavaScriptSerializer ser = new JavaScriptSerializer();
                     string json = FormatJson(ser.Serialize(Config));
-                    File.WriteAllText(tmp, json, Encoding.UTF8);
+                    byte[] bytes = new UTF8Encoding(false).GetBytes(json);
+                    using (FileStream fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                    {
+                        fs.Write(bytes, 0, bytes.Length);
+                        fs.Flush(true);
+                    }
                     if (File.Exists(ConfigPath))
                     {
-                        File.Replace(tmp, ConfigPath, null, true);
+                        File.Replace(tmp, ConfigPath, backup, true);
                     }
                     else
                     {

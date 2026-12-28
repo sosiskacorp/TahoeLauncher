@@ -2,6 +2,22 @@
 
 Все заметные изменения проекта документируются в этом файле в формате [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [v26.3.0] — 2026-12-28
+
+### Добавлено
+- **Живые миниатюры окон и DWM-превью**: `WindowThumbnailHelper` (`PrintWindow`) в **Mission Control** и **Stage Manager**, плюс неслоёный хост `DwmPreviewHostWindow` (`DwmRegisterThumbnail`) для живых превью в **Command + Tab** и при наведении на иконки в **Dock**.
+- **Полноценный Drag & Drop в Dock**: перетаскивание закреплённых иконок для сортировки, отрыв за пределы полки для открепления, перетаскивание файлов на Корзину, Рабочий стол/Загрузки (перемещение/копирование с `Ctrl`), на приложения (открытие) и закрепление `.exe`/`.lnk`/папок.
+- **Мультимониторность (`ScreenHelper`)**: открытие оверлеев на активном мониторе курсора, компактный `SecondaryTopBarWindow` на доп. дисплеях и автоматический перенос Dock на монитор курсора.
+- **Аппаратная яркость и батарея**: `BrightnessHelper` (WMI + DDC/CI `dxva2.dll` в фоновом потоке с откатом на `ScreenDimOverlay` по всему `VirtualScreen*`) и `PowerHelper` (индикатор заряда в Top Bar и Пункте управления с уведомлением при низком заряде).
+- **Глобальное меню приложений (`GlobalMenuHelper`)**: динамическое чтение классических Win32-меню активного окна (`GetMenu` / `WM_INITMENUPOPUP`) прямо в Top Bar.
+- **Баннеры уведомлений Liquid Glass (`NotificationBannerWindow`)**: интерактивные уведомления в правом верхнем углу с уважением к Focus Mode.
+- **Spotlight 2.0**: асинхронный поиск по **Windows Search Index (`OleDb`)**, **frecency-ранжирование** (`spotlight_frecency.json`), **fuzzy + Levenshtein + RU↔EN (`ё`/`Ё`)**, поиск открытых окон и закладок Chrome/Edge/Brave/Yandex, расширенные единицы и **конвертер валют** (ЦБ РФ + офлайн-кэш).
+- **Quick Look 2.0**: нативный рендер **PDF** через WinRT `Windows.Data.Pdf.PdfDocument`, **подсветка синтаксиса кода**, **Markdown-предпросмотр** (Просмотр/Исходник) и **интерактивное дерево `.zip`-архивов**.
+- **Кастомные хоткеи и надёжность конфигурации**: интерактивное переназначение горячих клавиш в `Win+Shift+A` (lock-free скомпилированный снимок в `WH_KEYBOARD_LL`), `SaveConfig` с `FileOptions.WriteThrough` + `Flush(true)` и автовосстановление из `config.json.bak`.
+- **Декомпозиция и автоматизация**: разделены на `partial`-модули `DockWindow`, `TopBarWindow`, `SpotlightWindow` и `BackgroundTasksWindow`; добавлены `tests/verify.ps1` и `scripts/package_release.ps1`.
+
+---
+
 ## [v26.2.1] — 2026-12-06
 
 ### Добавлено
