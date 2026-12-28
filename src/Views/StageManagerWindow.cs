@@ -262,64 +262,23 @@ namespace MacOSTahoe
 
         private void BuildUI()
         {
+            // Floating Stage Manager: transparent outer container so window stacks float over wallpaper
             _glassCard = new Border
             {
-                CornerRadius = new CornerRadius(20),
-                Background = LiquidGlassTheme.CreateGlassBrush(180, 222),
-                BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
-                BorderThickness = new Thickness(1),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Stretch,
-                Effect = _shelfShadow
+                VerticalAlignment = VerticalAlignment.Stretch
             };
 
             Grid shellGrid = new Grid();
-
-            // Specular inner top highlight rim
-            _topSheen = new Border
-            {
-                Height = 36,
-                CornerRadius = new CornerRadius(19, 19, 0, 0),
-                Background = LiquidGlassTheme.CreateTopSheenBrush(),
-                VerticalAlignment = VerticalAlignment.Top,
-                IsHitTestVisible = false
-            };
-            shellGrid.Children.Add(_topSheen);
+            _topSheen = new Border { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
 
             Grid rootGrid = new Grid { Margin = new Thickness(6, 10, 6, 10) };
-            rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // 1. Header: Frosted Pill Badge with SF Icon
-            Border headerBadge = new Border
-            {
-                CornerRadius = new CornerRadius(9),
-                Background = _pillBgBrush,
-                BorderBrush = _pillBorderBrush,
-                BorderThickness = new Thickness(0.8),
-                Padding = new Thickness(8, 4, 8, 4),
-                Margin = new Thickness(2, 0, 2, 8),
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            StackPanel headerRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            UIElement stageIcon = LiquidGlassTheme.CreateSfIcon("stage", 11, _headerTextBrush);
-            FrameworkElement stageIconFe = stageIcon as FrameworkElement;
-            if (stageIconFe != null) stageIconFe.Margin = new Thickness(0, 0, 5, 0);
-            headerRow.Children.Add(stageIcon);
-            headerRow.Children.Add(new TextBlock
-            {
-                Text = "ПОСТАНОВЩИК",
-                FontSize = 9.2,
-                FontWeight = FontWeights.Bold,
-                Foreground = _headerTextBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            headerBadge.Child = headerRow;
-            Grid.SetRow(headerBadge, 0);
-            rootGrid.Children.Add(headerBadge);
-
-            // 2. Middle: Scrollable Stack of Stage Groups
+            // 1. Middle: Scrollable Stack of Floating Stage Groups
             ScrollViewer sv = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
@@ -332,18 +291,19 @@ namespace MacOSTahoe
                 HorizontalAlignment = HorizontalAlignment.Center
             };
             sv.Content = _shelfStack;
-            Grid.SetRow(sv, 1);
+            Grid.SetRow(sv, 0);
             rootGrid.Children.Add(sv);
 
-            // 3. Footer: Desktop Access Pill Button
+            // 2. Footer: Minimal subtle floating Desktop Access Pill Button
             _desktopBtn = new Border
             {
                 CornerRadius = new CornerRadius(11),
                 Background = _pillBgBrush,
                 BorderBrush = _pillBorderBrush,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(7, 6, 7, 6),
-                Margin = new Thickness(3, 8, 3, 0),
+                BorderThickness = new Thickness(0.8),
+                Padding = new Thickness(7, 5, 7, 5),
+                Margin = new Thickness(4, 10, 4, 0),
+                Opacity = 0.72,
                 Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 RenderTransformOrigin = new Point(0.5, 0.5)
@@ -359,7 +319,7 @@ namespace MacOSTahoe
             };
             _desktopBtnIconHost = new ContentControl
             {
-                Content = LiquidGlassTheme.CreateSfIcon("desktop", 12, Brushes.White),
+                Content = LiquidGlassTheme.CreateSfIcon("desktop", 11.5, Brushes.White),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 5, 0),
                 IsHitTestVisible = false
@@ -369,7 +329,7 @@ namespace MacOSTahoe
             _desktopBtnText = new TextBlock
             {
                 Text = "Рабочий стол",
-                FontSize = 10.2,
+                FontSize = 10.0,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
                 VerticalAlignment = VerticalAlignment.Center
@@ -381,11 +341,13 @@ namespace MacOSTahoe
             {
                 _desktopBtn.Background = LiquidGlassTheme.CreateAccentGradientBrush();
                 _desktopBtn.BorderBrush = _cardHoverBorderBrush;
+                AnimationHelper.AnimateOpacity(_desktopBtn, 1.0, 110);
                 AnimationHelper.AnimateScale(deskScale, 1.03, 120);
             };
             _desktopBtn.MouseLeave += delegate
             {
                 UpdateDesktopBtnState(true);
+                AnimationHelper.AnimateOpacity(_desktopBtn, 0.72, 140);
                 AnimationHelper.AnimateScale(deskScale, 1.0, 120);
             };
             _desktopBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
@@ -397,7 +359,7 @@ namespace MacOSTahoe
                 }
                 UpdateDesktopBtnState(true);
             };
-            Grid.SetRow(_desktopBtn, 2);
+            Grid.SetRow(_desktopBtn, 1);
             rootGrid.Children.Add(_desktopBtn);
 
             shellGrid.Children.Add(rootGrid);
@@ -497,14 +459,6 @@ namespace MacOSTahoe
 
         public void ApplyThemeVisuals()
         {
-            if (_glassCard != null)
-            {
-                _glassCard.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
-            }
-            if (_topSheen != null)
-            {
-                _topSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
-            }
             _lastRenderedSignature = "";
             UpdateDesktopBtnState(true);
             if (IsVisible && ShellController.Instance != null &&
@@ -657,21 +611,21 @@ namespace MacOSTahoe
 
             int windowCount = group.Windows.Count;
 
-            // 1. 3D Stack offset deck cards for multi-window groups
+            // 1. Cascading rear deck cards for multi-window groups
             if (windowCount > 2)
             {
                 Border backCard2 = new Border
                 {
-                    Width = 118,
-                    Height = 76,
-                    CornerRadius = new CornerRadius(12),
+                    Width = 112,
+                    Height = 70,
+                    CornerRadius = new CornerRadius(10),
                     Background = _backCard2Bg,
                     BorderBrush = _backCard2Rim,
-                    BorderThickness = new Thickness(1),
+                    BorderThickness = new Thickness(0.8),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(8, 0, 0, 8),
-                    Opacity = 0.58
+                    Margin = new Thickness(12, 0, 0, 8),
+                    Opacity = 0.56
                 };
                 containerGrid.Children.Add(backCard2);
             }
@@ -679,27 +633,27 @@ namespace MacOSTahoe
             {
                 Border backCard1 = new Border
                 {
-                    Width = 122,
-                    Height = 80,
-                    CornerRadius = new CornerRadius(13),
+                    Width = 116,
+                    Height = 74,
+                    CornerRadius = new CornerRadius(10),
                     Background = _backCard1Bg,
                     BorderBrush = _backCard1Rim,
-                    BorderThickness = new Thickness(1),
+                    BorderThickness = new Thickness(0.9),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(4, 0, 0, 4),
-                    Opacity = 0.80
+                    Margin = new Thickness(6, 0, 0, 4),
+                    Opacity = 0.78
                 };
                 containerGrid.Children.Add(backCard1);
             }
 
-            // 2. Front Main Card
+            // 2. Frameless Front Floating Thumbnail Card
             Border frontCard = new Border
             {
-                Width = 126,
-                Height = 84,
-                CornerRadius = new CornerRadius(15),
-                Background = LiquidGlassTheme.CreateGlassBrush(188, 228),
+                Width = 122,
+                Height = 78,
+                CornerRadius = new CornerRadius(10),
+                Background = _emptyCardBgBrush,
                 BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
                 BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -708,74 +662,15 @@ namespace MacOSTahoe
             };
 
             Grid frontOuterGrid = new Grid();
-            Border cardSheen = new Border
-            {
-                Height = 20,
-                CornerRadius = new CornerRadius(14, 14, 0, 0),
-                Background = LiquidGlassTheme.CreateTopSheenBrush(),
-                VerticalAlignment = VerticalAlignment.Top,
-                IsHitTestVisible = false
-            };
-            frontOuterGrid.Children.Add(cardSheen);
-
-            Grid cardLayout = new Grid { Margin = new Thickness(7) };
-            cardLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(16) });
-            cardLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            cardLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            // Window Header (Traffic Lights + Window Count Pill)
-            Grid topRow = new Grid();
-            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            StackPanel trafficLights = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            trafficLights.Children.Add(new Ellipse { Width = 5, Height = 5, Fill = _tlRedBrush, Margin = new Thickness(0, 0, 3, 0) });
-            trafficLights.Children.Add(new Ellipse { Width = 5, Height = 5, Fill = _tlYellowBrush, Margin = new Thickness(0, 0, 3, 0) });
-            trafficLights.Children.Add(new Ellipse { Width = 5, Height = 5, Fill = _tlGreenBrush });
-            Grid.SetColumn(trafficLights, 0);
-            topRow.Children.Add(trafficLights);
-
-            if (windowCount > 1)
-            {
-                Border badge = new Border
-                {
-                    CornerRadius = new CornerRadius(7),
-                    Background = LiquidGlassTheme.CreateAccentGradientBrush(),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                StackPanel badgeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                UIElement badgeIcon = LiquidGlassTheme.CreateSfIcon("windows", 8, Brushes.White);
-                FrameworkElement badgeIconFe = badgeIcon as FrameworkElement;
-                if (badgeIconFe != null) badgeIconFe.Margin = new Thickness(0, 0, 3, 0);
-                badgeRow.Children.Add(badgeIcon);
-                badgeRow.Children.Add(new TextBlock
-                {
-                    Text = windowCount.ToString(),
-                    FontSize = 9,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = Brushes.White,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                badge.Child = badgeRow;
-                Grid.SetColumn(badge, 2);
-                topRow.Children.Add(badge);
-            }
-            Grid.SetRow(topRow, 0);
-            cardLayout.Children.Add(topRow);
-
-            // Center: Live window snapshot with small app-icon badge (fallback: centered app icon)
             ImageSource appIconSrc = group.Icon != null ? group.Icon : (ShellController.Instance != null ? ShellController.Instance.DefaultAppIcon : null);
             BitmapSource stageSnap = (group.Windows != null && group.Windows.Count > 0)
-                ? WindowThumbnailHelper.CaptureWindowSnapshot(group.Windows[0].Hwnd, 118, 50)
+                ? WindowThumbnailHelper.CaptureWindowSnapshot(group.Windows[0].Hwnd, 122, 78)
                 : null;
             if (stageSnap != null)
             {
-                Grid snapCell = new Grid { Margin = new Thickness(0, 1, 0, 1) };
                 Border snapFrame = new Border
                 {
-                    CornerRadius = new CornerRadius(6),
+                    CornerRadius = new CornerRadius(9),
                     ClipToBounds = true,
                     Background = Brushes.Black,
                     Child = new Image
@@ -785,28 +680,11 @@ namespace MacOSTahoe
                     }
                 };
                 RenderOptions.SetBitmapScalingMode(snapFrame, BitmapScalingMode.HighQuality);
-                snapCell.Children.Add(snapFrame);
-                if (appIconSrc != null)
-                {
-                    Image miniBadge = new Image
-                    {
-                        Width = 18,
-                        Height = 18,
-                        Source = appIconSrc,
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        VerticalAlignment = VerticalAlignment.Bottom,
-                        Margin = new Thickness(0, 0, 2, 2),
-                        Effect = _cardShadow
-                    };
-                    RenderOptions.SetBitmapScalingMode(miniBadge, BitmapScalingMode.HighQuality);
-                    snapCell.Children.Add(miniBadge);
-                }
-                Grid.SetRow(snapCell, 1);
-                cardLayout.Children.Add(snapCell);
+                frontOuterGrid.Children.Add(snapFrame);
             }
             else
             {
-                Image iconImg = new Image
+                Image fallbackImg = new Image
                 {
                     Width = 34,
                     Height = 34,
@@ -814,30 +692,35 @@ namespace MacOSTahoe
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
-                Grid.SetRow(iconImg, 1);
-                cardLayout.Children.Add(iconImg);
+                RenderOptions.SetBitmapScalingMode(fallbackImg, BitmapScalingMode.HighQuality);
+                frontOuterGrid.Children.Add(fallbackImg);
             }
 
-            // Bottom: Title
-            TextBlock titleTxt = new TextBlock
+            if (windowCount > 1)
             {
-                Text = group.Title,
-                FontSize = 10.5,
-                FontWeight = FontWeights.Medium,
-                Foreground = Brushes.White,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextAlignment = TextAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 0)
-            };
-            Grid.SetRow(titleTxt, 2);
-            cardLayout.Children.Add(titleTxt);
+                Border badge = new Border
+                {
+                    CornerRadius = new CornerRadius(7),
+                    Background = LiquidGlassTheme.CreateAccentGradientBrush(),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 4, 4, 0)
+                };
+                badge.Child = new TextBlock
+                {
+                    Text = windowCount.ToString(),
+                    FontSize = 9,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = Brushes.White
+                };
+                frontOuterGrid.Children.Add(badge);
+            }
 
             // Hover Action Overlay
             Border hoverOverlay = new Border
             {
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(9),
                 Background = _overlayBgBrush,
                 Visibility = Visibility.Collapsed,
                 Opacity = 0.0,
@@ -898,17 +781,33 @@ namespace MacOSTahoe
             overlayStack.Children.Add(closeBtn);
 
             hoverOverlay.Child = overlayStack;
-
-            frontOuterGrid.Children.Add(cardLayout);
             frontOuterGrid.Children.Add(hoverOverlay);
             frontCard.Child = frontOuterGrid;
-
             containerGrid.Children.Add(frontCard);
+
+            // Side/bottom-left overlapping 28x28 app icon
+            if (appIconSrc != null)
+            {
+                Image overlapIcon = new Image
+                {
+                    Width = 28,
+                    Height = 28,
+                    Source = appIconSrc,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(2, 0, 0, 0),
+                    Effect = _cardShadow,
+                    IsHitTestVisible = false
+                };
+                RenderOptions.SetBitmapScalingMode(overlapIcon, BitmapScalingMode.HighQuality);
+                containerGrid.Children.Add(overlapIcon);
+            }
 
             Border wrapper = new Border
             {
                 Child = containerGrid,
-                Margin = new Thickness(0, 2, 0, 2)
+                Margin = new Thickness(0, 4, 0, 4),
+                ToolTip = group.Title
             };
 
             // Hover Scale + Lift Animation

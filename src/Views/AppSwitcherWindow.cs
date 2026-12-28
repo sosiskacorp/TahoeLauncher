@@ -35,9 +35,6 @@ namespace MacOSTahoe
             new GradientStop(Color.FromArgb(20, 18, 26, 44), 1.0));
         private static readonly Brush _selectionPillLightBorder = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(92, 10, 132, 255));
 
-        private static readonly Brush _hintsBgDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(34, 255, 255, 255));
-        private static readonly Brush _hintsBgLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(22, 18, 26, 44));
-
         private static readonly Brush _badgeRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(165, 255, 255, 255));
         private static readonly DropShadowEffect _cardShadow = LiquidGlassTheme.CreateSoftShadow(36.0, 10.0, 0.46);
         private static readonly DropShadowEffect _iconShadow = LiquidGlassTheme.CreateSoftShadow(10.0, 3.0, 0.34);
@@ -48,8 +45,6 @@ namespace MacOSTahoe
         private Border _glassCard;
         private Grid _capsuleInner;
         private Border _sheenOverlay;
-        private Border _hintsBar;
-        private TextBlock _hintsText;
         private ScaleTransform _scaleTransform;
 
         private bool _isClosing = false;
@@ -226,37 +221,14 @@ namespace MacOSTahoe
                 FontWeight = FontWeights.SemiBold,
                 Foreground = LiquidGlassTheme.PrimaryTextBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 9, 0, 0),
+                Margin = new Thickness(0, 9, 0, 2),
                 TextAlignment = TextAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = Math.Max(300, SystemParameters.PrimaryScreenWidth - 180)
             };
             root.Children.Add(_appNameText);
 
-            _hintsBar = new Border
-            {
-                CornerRadius = new CornerRadius(10),
-                BorderBrush = LiquidGlassTheme.DividerBrush,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 4, 12, 4),
-                Margin = new Thickness(0, 8, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                IsHitTestVisible = false
-            };
-
-            _hintsText = new TextBlock
-            {
-                Text = "Tab / → вперед · ← назад · Q закрыть · H скрыть · Enter открыть · Esc отмена",
-                FontSize = 11.0,
-                FontWeight = FontWeights.Medium,
-                Foreground = LiquidGlassTheme.SecondaryTextBrush,
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-                MaxWidth = Math.Max(300, SystemParameters.PrimaryScreenWidth - 160)
-            };
-            _hintsBar.Child = _hintsText;
-            root.Children.Add(_hintsBar);
-
+            _capsuleInner.Children.Add(LiquidGlassTheme.CreateInnerRimOverlay(new CornerRadius(CapsuleRadius)));
             _capsuleInner.Children.Add(root);
             _glassCard.Child = _capsuleInner;
             Content = _glassCard;
@@ -269,8 +241,8 @@ namespace MacOSTahoe
             bool dark = LiquidGlassTheme.IsDarkMode;
             if (_glassCard != null)
             {
-                _glassCard.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-                _glassCard.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+                _glassCard.Background = WallpaperVibrancyHelper.CreateBackdropBrushForElement(_glassCard, dark, 0.94);
+                _glassCard.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             }
             if (_sheenOverlay != null)
             {
@@ -279,15 +251,6 @@ namespace MacOSTahoe
             if (_appNameText != null)
             {
                 _appNameText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
-            }
-            if (_hintsBar != null)
-            {
-                _hintsBar.Background = dark ? _hintsBgDark : _hintsBgLight;
-                _hintsBar.BorderBrush = LiquidGlassTheme.DividerBrush;
-            }
-            if (_hintsText != null)
-            {
-                _hintsText.Foreground = LiquidGlassTheme.SecondaryTextBrush;
             }
 
             Brush pillBg = dark ? _selectionPillDarkBg : _selectionPillLightBg;
