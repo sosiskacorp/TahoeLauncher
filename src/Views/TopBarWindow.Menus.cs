@@ -121,11 +121,11 @@ namespace MacOSTahoe
             Border outer = new Border();
             outer.Margin = new Thickness(10, 4, 10, 14);
             outer.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-            outer.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            outer.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             outer.BorderThickness = new Thickness(1);
-            outer.CornerRadius = new CornerRadius(12);
-            outer.MinWidth = 248;
-            outer.Effect = LiquidGlassTheme.CreateSoftShadow(22.0, 6.0, 0.55);
+            outer.CornerRadius = new CornerRadius(10);
+            outer.MinWidth = 236;
+            outer.Effect = LiquidGlassTheme.CreateSoftShadow(20.0, 6.0, 0.50);
 
             Grid outerInner = new Grid();
             outerInner.SizeChanged += delegate
@@ -134,15 +134,17 @@ namespace MacOSTahoe
                 double h = outerInner.ActualHeight;
                 if (w > 0.0 && h > 0.0)
                 {
-                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 11.0, 11.0);
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 9.0, 9.0);
                     if (clip.CanFreeze) clip.Freeze();
                     outerInner.Clip = clip;
                 }
             };
 
+            outerInner.Children.Add(LiquidGlassTheme.CreateInnerRimOverlay(new CornerRadius(10)));
+
             Border menuSheen = new Border
             {
-                Height = 24.0,
+                Height = 20.0,
                 VerticalAlignment = VerticalAlignment.Top,
                 Background = LiquidGlassTheme.CreateTopSheenBrush(),
                 IsHitTestVisible = false
@@ -195,18 +197,20 @@ namespace MacOSTahoe
                 _lastMenuClosedAt = DateTime.UtcNow;
                 if (ReferenceEquals(_activeMenuButton, anchorBtn) && anchorBtn != null)
                 {
-                    anchorBtn.Background = anchorBtn.IsMouseOver ? _barHoverBrush : Brushes.Transparent;
+                    anchorBtn.Background = anchorBtn.IsMouseOver ? (_currentUseDarkFg ? _barHoverLightBrush : _barHoverBrush) : Brushes.Transparent;
                 }
                 if (ReferenceEquals(_activeMenuPopup, popup))
                 {
                     _activeMenuPopup = null;
                     _activeMenuButton = null;
                 }
+                UpdateTopBarBackdrop(false);
             };
 
             _activeMenuPopup = popup;
             _activeMenuButton = anchorBtn;
-            if (anchorBtn != null) anchorBtn.Background = _barActivePillBrush;
+            if (anchorBtn != null) anchorBtn.Background = _currentUseDarkFg ? _barActivePillLightBrush : _barActivePillBrush;
+            UpdateTopBarBackdrop(false);
             popup.IsOpen = true;
         }
 
@@ -233,12 +237,13 @@ namespace MacOSTahoe
         private FrameworkElement CreateDropdownItem(string label, string shortcut, Action action, string sfIcon)
         {
             Border itemBorder = new Border();
-            itemBorder.CornerRadius = new CornerRadius(6);
-            itemBorder.Padding = new Thickness(8, 5, 10, 5);
+            itemBorder.CornerRadius = new CornerRadius(5);
+            itemBorder.MinHeight = 23.0;
+            itemBorder.Padding = new Thickness(7, 2.5, 9, 2.5);
             itemBorder.Background = Brushes.Transparent;
 
             Grid g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -249,7 +254,7 @@ namespace MacOSTahoe
             UIElement iconElem = null;
             if (!string.IsNullOrEmpty(sfIcon))
             {
-                iconElem = LiquidGlassTheme.CreateSfIcon(sfIcon, 13.5, normalIconBrush);
+                iconElem = LiquidGlassTheme.CreateSfIcon(sfIcon, 13.0, normalIconBrush);
                 FrameworkElement iconFe = iconElem as FrameworkElement;
                 if (iconFe != null)
                 {
@@ -263,7 +268,7 @@ namespace MacOSTahoe
             TextBlock lbl = new TextBlock
             {
                 Text = label,
-                FontSize = 13,
+                FontSize = 12.8,
                 Foreground = normalTextBrush,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -271,11 +276,13 @@ namespace MacOSTahoe
             g.Children.Add(lbl);
 
             TextBlock sc = null;
-            if (!string.IsNullOrEmpty(shortcut))
+            bool useCompact = ShellController.Instance == null || ShellController.Instance.Config == null || ShellController.Instance.Config.UseCompactKeySymbols;
+            string formattedShortcut = LiquidGlassTheme.FormatShortcutHint(shortcut, useCompact);
+            if (!string.IsNullOrEmpty(formattedShortcut))
             {
                 sc = new TextBlock
                 {
-                    Text = shortcut,
+                    Text = formattedShortcut,
                     FontSize = 11.5,
                     Foreground = normalShortcutBrush,
                     Margin = new Thickness(18, 0, 0, 0),
@@ -314,7 +321,7 @@ namespace MacOSTahoe
             Border sep = new Border();
             sep.Height = 1;
             sep.Background = LiquidGlassTheme.DividerBrush;
-            sep.Margin = new Thickness(8, 4, 8, 4);
+            sep.Margin = new Thickness(10, 4, 10, 4);
             return sep;
         }
 

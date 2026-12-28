@@ -35,7 +35,7 @@ namespace MacOSTahoe
         {
             NativeMethods.HideNativeTaskbars();
             NativeMethods.MakeToolWindow(this, true);
-            NativeMethods.EnableBlur(this, 0x9916161E);
+            UpdateTopBarBackdrop(true);
             RegisterAppBar();
             if (!_suspendedForFullscreen &&
                 (ShellController.Instance == null || !ShellController.Instance.IsFullscreenUiHidden))

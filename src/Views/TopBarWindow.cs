@@ -32,6 +32,19 @@ namespace MacOSTahoe
     {
         private TextBlock _activeAppText;
         private TextBlock _clockText;
+        private Border _barBorder;
+        private Border _topSheen;
+        private WpfPath _sysLogoPath;
+        private Border _sysMemBtn;
+        private Border _langBadge;
+        private Border _bgTasksIconHost;
+        private Border _searchIconHost;
+        private Canvas _ccIconCanvas;
+        private Border _batteryBody;
+        private Border _batteryCap;
+        private TextBlock _focusText;
+        private int _lastBackdropState = -1; // -1 unset, 0..3 packed (frosted<<1 | dark)
+        private bool _currentUseDarkFg = false;
         private Border _networkBtn;
         private Border _networkIconHost;
         private NetworkKind _lastNetworkKind = NetworkKind.Disconnected;
@@ -89,21 +102,47 @@ namespace MacOSTahoe
             public Func<List<FrameworkElement>> Builder;
         }
 
-        private static readonly Brush _barBottomRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255));
+        private static readonly Brush _barBottomRimBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _barBottomRimLightBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(30, 0, 0, 0));
         private static readonly Brush _barTopSheenBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
             new Point(0, 0), new Point(0, 1),
-            new GradientStop(Color.FromArgb(26, 255, 255, 255), 0.0),
+            new GradientStop(Color.FromArgb(24, 255, 255, 255), 0.0),
             new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0));
+        private static readonly Brush _barTopSheenLightBrush = LiquidGlassTheme.CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            new GradientStop(Color.FromArgb(62, 255, 255, 255), 0.0),
+            new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0));
+        private static readonly Brush _barFrostedDarkTint = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(48, 22, 24, 32));
+        private static readonly Brush _barFrostedLightTint = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(72, 245, 247, 252));
+        private static readonly Brush _barDesktopDarkScrim = LiquidGlassTheme.CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            new GradientStop(Color.FromArgb(52, 0, 0, 0), 0.0),
+            new GradientStop(Color.FromArgb(0, 0, 0, 0), 1.0));
+        private static readonly Brush _barDesktopLightScrim = LiquidGlassTheme.CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            new GradientStop(Color.FromArgb(118, 244, 246, 252), 0.0),
+            new GradientStop(Color.FromArgb(48, 244, 246, 252), 1.0));
         private static readonly Brush _barHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 255, 255, 255));
+        private static readonly Brush _barHoverLightBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(26, 0, 0, 0));
         private static readonly Brush _barActivePillBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(68, 255, 255, 255));
+        private static readonly Brush _barActivePillLightBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(42, 0, 0, 0));
         private static readonly Brush _statusPillBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(30, 255, 255, 255));
+        private static readonly Brush _statusPillLightBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(20, 0, 0, 0));
         private static readonly Brush _statusPillHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(56, 255, 255, 255));
+        private static readonly Brush _statusPillHoverLightBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(36, 0, 0, 0));
         private static readonly Brush _statusPillBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 255, 255, 255));
-        private static readonly Brush _barTextSoftBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(240, 255, 255, 255));
+        private static readonly Brush _statusPillBorderLightBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(28, 0, 0, 0));
+        private static readonly Brush _barTextSoftBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(242, 255, 255, 255));
+        private static readonly Brush _barTextDarkPrimaryBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(24, 26, 32));
+        private static readonly Brush _barTextDarkSoftBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(215, 24, 26, 32));
         private static readonly Brush _barTextSecondaryBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(222, 245, 245, 247));
-        private static readonly Brush _langBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(140, 255, 255, 255));
+        private static readonly Brush _barTextDarkSecondaryBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(190, 24, 26, 32));
+        private static readonly Brush _langBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(145, 255, 255, 255));
+        private static readonly Brush _langBorderLightBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(128, 24, 26, 32));
         private static readonly Brush _dimmedWhiteBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(120, 255, 255, 255));
+        private static readonly Brush _dimmedDarkBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(110, 24, 26, 32));
         private static readonly Brush _menuShortcutHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(228, 255, 255, 255));
+        private static readonly DropShadowEffect _barTextDesktopShadow = LiquidGlassTheme.CreateSoftShadow(6.0, 1.0, 0.42);
         private static readonly Brush _focusPillBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(95, 118, 92, 238));
         private static readonly Brush _focusPillHoverBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(140, 130, 108, 250));
         private static readonly Brush _focusPillBorderBrush = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(135, 180, 162, 255));
@@ -265,20 +304,20 @@ namespace MacOSTahoe
         {
             _leftMenuEntries.Clear();
 
-            Border barBorder = new Border();
-            barBorder.Background = LiquidGlassTheme.CreateGlassBrush(184, 206);
-            barBorder.BorderBrush = _barBottomRimBrush;
-            barBorder.BorderThickness = new Thickness(0, 0, 0, 1);
+            _barBorder = new Border();
+            _barBorder.Background = _barFrostedDarkTint;
+            _barBorder.BorderBrush = _barBottomRimBrush;
+            _barBorder.BorderThickness = new Thickness(0, 0, 0, 1);
 
             Grid barShell = new Grid();
-            Border topSheen = new Border
+            _topSheen = new Border
             {
                 Height = 10,
                 VerticalAlignment = VerticalAlignment.Top,
                 Background = _barTopSheenBrush,
                 IsHitTestVisible = false
             };
-            barShell.Children.Add(topSheen);
+            barShell.Children.Add(_topSheen);
 
             Grid rootGrid = new Grid();
             rootGrid.Margin = new Thickness(8, 0, 10, 0);
@@ -292,6 +331,7 @@ namespace MacOSTahoe
 
             Border sysMenuBtn = CreateLeftMenuButton(CreateAppleLogoPath(), BuildSystemMenuItems);
             sysMenuBtn.Padding = new Thickness(9, 3, 9, 3);
+            sysMenuBtn.ToolTip = "Системное меню";
             leftStack.Children.Add(sysMenuBtn);
 
             _activeAppText = new TextBlock();
@@ -376,8 +416,8 @@ namespace MacOSTahoe
                 Visibility = Visibility.Collapsed,
                 Child = npInner
             };
-            _nowPlayingBtn.MouseEnter += delegate { _nowPlayingBtn.Background = _statusPillHoverBrush; };
-            _nowPlayingBtn.MouseLeave += delegate { _nowPlayingBtn.Background = _statusPillBrush; };
+            _nowPlayingBtn.MouseEnter += delegate { _nowPlayingBtn.Background = _currentUseDarkFg ? _statusPillHoverLightBrush : _statusPillHoverBrush; };
+            _nowPlayingBtn.MouseLeave += delegate { _nowPlayingBtn.Background = _currentUseDarkFg ? _statusPillLightBrush : _statusPillBrush; };
             _nowPlayingBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
@@ -408,12 +448,14 @@ namespace MacOSTahoe
             _cpuMemText.FontWeight = FontWeights.Medium;
             _cpuMemText.Foreground = _barTextSecondaryBrush;
             _cpuMemText.VerticalAlignment = VerticalAlignment.Center;
-            Border sysBtn = CreateBarButton(_cpuMemText, delegate(object s, MouseButtonEventArgs e)
+            _sysMemBtn = CreateBarButton(_cpuMemText, delegate(object s, MouseButtonEventArgs e)
             {
                 ShellController.RunProcess("taskmgr.exe", "");
             });
-            sysBtn.ToolTip = "Открыть Диспетчер задач";
-            rightStack.Children.Add(sysBtn);
+            _sysMemBtn.ToolTip = "Открыть Диспетчер задач";
+            bool showMem = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBarMemory;
+            _sysMemBtn.Visibility = showMem ? Visibility.Visible : Visibility.Collapsed;
+            rightStack.Children.Add(_sysMemBtn);
 
             // Compact Space indicator pill (e.g., "1/2")
             StackPanel spaceInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -441,8 +483,8 @@ namespace MacOSTahoe
                 ToolTip = "Пространства (клик — Mission Control, колёсико — переключение)",
                 Child = spaceInner
             };
-            _spaceBtn.MouseEnter += delegate { _spaceBtn.Background = _statusPillHoverBrush; };
-            _spaceBtn.MouseLeave += delegate { _spaceBtn.Background = _statusPillBrush; };
+            _spaceBtn.MouseEnter += delegate { _spaceBtn.Background = _currentUseDarkFg ? _statusPillHoverLightBrush : _statusPillHoverBrush; };
+            _spaceBtn.MouseLeave += delegate { _spaceBtn.Background = _currentUseDarkFg ? _statusPillLightBrush : _statusPillBrush; };
             _spaceBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
@@ -470,20 +512,20 @@ namespace MacOSTahoe
             };
             rightStack.Children.Add(_spaceBtn);
 
-            Border langBadge = new Border();
-            langBadge.BorderBrush = _langBorderBrush;
-            langBadge.BorderThickness = new Thickness(1);
-            langBadge.CornerRadius = new CornerRadius(3.5);
-            langBadge.Padding = new Thickness(4, 0.5, 4, 0.5);
-            langBadge.VerticalAlignment = VerticalAlignment.Center;
+            _langBadge = new Border();
+            _langBadge.BorderBrush = _langBorderBrush;
+            _langBadge.BorderThickness = new Thickness(1);
+            _langBadge.CornerRadius = new CornerRadius(3.5);
+            _langBadge.Padding = new Thickness(4, 0.5, 4, 0.5);
+            _langBadge.VerticalAlignment = VerticalAlignment.Center;
             _langText = new TextBlock();
             _langText.Text = "RU";
             _langText.FontSize = 10.5;
             _langText.FontWeight = FontWeights.Bold;
             _langText.Foreground = Brushes.White;
-            langBadge.Child = _langText;
+            _langBadge.Child = _langText;
 
-            Border langBtn = CreateBarButton(langBadge, delegate(object s, MouseButtonEventArgs e)
+            Border langBtn = CreateBarButton(_langBadge, delegate(object s, MouseButtonEventArgs e)
             {
                 SwitchKeyboardLayout();
             });
@@ -518,20 +560,30 @@ namespace MacOSTahoe
             UpdateSoundIcon();
             rightStack.Children.Add(_soundBtn);
 
-            Border bgTasksBtn = CreateBarButton(LiquidGlassTheme.CreateSfIcon("chevron-up", 14.0, Brushes.White),
+            _bgTasksIconHost = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = LiquidGlassTheme.CreateSfIcon("chevron-up", 14.0, Brushes.White)
+            };
+            Border bgTasksBtn = CreateBarButton(_bgTasksIconHost,
                 delegate(object s, MouseButtonEventArgs e)
                 {
                     if (ShellController.Instance != null) ShellController.Instance.ToggleBackgroundTasks();
                 });
-            bgTasksBtn.ToolTip = "Фоновые задачи и трей (Win+B)";
+            bgTasksBtn.ToolTip = "Фоновые задачи и трей";
             rightStack.Children.Add(bgTasksBtn);
 
-            Border searchBtn = CreateBarButton(LiquidGlassTheme.CreateSfIcon("search", 14.0, Brushes.White),
+            _searchIconHost = new Border
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = LiquidGlassTheme.CreateSfIcon("search", 14.0, Brushes.White)
+            };
+            Border searchBtn = CreateBarButton(_searchIconHost,
                 delegate(object s, MouseButtonEventArgs e)
                 {
                     if (ShellController.Instance != null) ShellController.Instance.ToggleSpotlight();
                 });
-            searchBtn.ToolTip = "Быстрый поиск (Alt+Пробел)";
+            searchBtn.ToolTip = "Поиск";
             rightStack.Children.Add(searchBtn);
 
             _focusIconHost = new Border
@@ -545,7 +597,7 @@ namespace MacOSTahoe
                 VerticalAlignment = VerticalAlignment.Center
             };
             focusInner.Children.Add(_focusIconHost);
-            focusInner.Children.Add(new TextBlock
+            _focusText = new TextBlock
             {
                 Text = "Фокус",
                 FontSize = 11.0,
@@ -553,7 +605,8 @@ namespace MacOSTahoe
                 Foreground = Brushes.White,
                 Margin = new Thickness(4, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            focusInner.Children.Add(_focusText);
             _focusIndicator = new Border
             {
                 CornerRadius = new CornerRadius(6),
@@ -586,7 +639,7 @@ namespace MacOSTahoe
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid batteryGlyph = new Grid { Width = 22, Height = 11, VerticalAlignment = VerticalAlignment.Center };
-            Border batteryBody = new Border
+            _batteryBody = new Border
             {
                 Width = 20,
                 Height = 11,
@@ -603,9 +656,9 @@ namespace MacOSTahoe
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Width = 14
             };
-            batteryBody.Child = _batteryFill;
-            batteryGlyph.Children.Add(batteryBody);
-            Border batteryCap = new Border
+            _batteryBody.Child = _batteryFill;
+            batteryGlyph.Children.Add(_batteryBody);
+            _batteryCap = new Border
             {
                 Width = 1.6,
                 Height = 4.5,
@@ -614,7 +667,7 @@ namespace MacOSTahoe
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            batteryGlyph.Children.Add(batteryCap);
+            batteryGlyph.Children.Add(_batteryCap);
             _batteryBolt = new TextBlock
             {
                 Text = "\u26A1",
@@ -668,24 +721,25 @@ namespace MacOSTahoe
             rootGrid.Children.Add(rightStack);
 
             barShell.Children.Add(rootGrid);
-            barBorder.Child = barShell;
-            Content = barBorder;
+            _barBorder.Child = barShell;
+            Content = _barBorder;
 
             UpdateSpaceIndicator();
             UpdateNowPlayingPill();
             UpdateFocusIndicator();
+            ApplyThemeVisuals();
         }
 
         private UIElement CreateAppleLogoPath()
         {
-            WpfPath p = new WpfPath();
-            p.Data = _appleLogoGeom;
-            p.Fill = Brushes.White;
-            p.Stretch = Stretch.Uniform;
-            p.Width = 13;
-            p.Height = 15;
-            p.VerticalAlignment = VerticalAlignment.Center;
-            return p;
+            _sysLogoPath = new WpfPath();
+            _sysLogoPath.Data = _appleLogoGeom;
+            _sysLogoPath.Fill = Brushes.White;
+            _sysLogoPath.Stretch = Stretch.Uniform;
+            _sysLogoPath.Width = 13;
+            _sysLogoPath.Height = 15;
+            _sysLogoPath.VerticalAlignment = VerticalAlignment.Center;
+            return _sysLogoPath;
         }
 
         private UIElement CreateControlCenterIcon()
@@ -713,6 +767,7 @@ namespace MacOSTahoe
             c.Children.Add(e1);
             c.Children.Add(r2);
             c.Children.Add(e2);
+            _ccIconCanvas = c;
             return c;
         }
 
@@ -740,7 +795,7 @@ namespace MacOSTahoe
             tb.Text = text;
             tb.FontSize = 13;
             tb.FontWeight = FontWeights.Medium;
-            tb.Foreground = _barTextSoftBrush;
+            tb.Foreground = _currentUseDarkFg ? _barTextDarkSoftBrush : _barTextSoftBrush;
             tb.VerticalAlignment = VerticalAlignment.Center;
             return CreateLeftMenuButton(tb, menuBuilder);
         }
@@ -759,18 +814,18 @@ namespace MacOSTahoe
             {
                 if (ReferenceEquals(_activeMenuButton, b) && _activeMenuPopup != null && _activeMenuPopup.IsOpen)
                 {
-                    b.Background = _barActivePillBrush;
+                    b.Background = _currentUseDarkFg ? _barActivePillLightBrush : _barActivePillBrush;
                 }
                 else
                 {
-                    b.Background = _barHoverBrush;
+                    b.Background = _currentUseDarkFg ? _barHoverLightBrush : _barHoverBrush;
                 }
             };
             b.MouseLeave += delegate(object s, MouseEventArgs e)
             {
                 if (ReferenceEquals(_activeMenuButton, b) && _activeMenuPopup != null && _activeMenuPopup.IsOpen)
                 {
-                    b.Background = _barActivePillBrush;
+                    b.Background = _currentUseDarkFg ? _barActivePillLightBrush : _barActivePillBrush;
                 }
                 else
                 {
@@ -894,22 +949,24 @@ namespace MacOSTahoe
         {
             NetworkStatusInfo info = NetworkHelper.CachedStatus;
             if (info == null) return;
-            if (info.Kind != _lastNetworkKind || _networkIconHost.Child == null)
+            Brush primaryFg = _currentUseDarkFg ? _barTextDarkPrimaryBrush : Brushes.White;
+            Brush dimmedFg = _currentUseDarkFg ? _dimmedDarkBrush : _dimmedWhiteBrush;
+            if (info.Kind != _lastNetworkKind || (_networkIconHost != null && _networkIconHost.Child == null))
             {
                 _lastNetworkKind = info.Kind;
                 if (_networkIconHost != null)
                 {
                     if (info.Kind == NetworkKind.Ethernet)
                     {
-                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("ethernet", 15.0, Brushes.White);
+                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("ethernet", 15.0, primaryFg);
                     }
                     else if (info.Kind == NetworkKind.WiFi)
                     {
-                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("wifi", 15.0, Brushes.White);
+                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("wifi", 15.0, primaryFg);
                     }
                     else
                     {
-                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("wifi", 15.0, _dimmedWhiteBrush);
+                        _networkIconHost.Child = LiquidGlassTheme.CreateSfIcon("wifi", 15.0, dimmedFg);
                     }
                 }
             }
@@ -931,10 +988,12 @@ namespace MacOSTahoe
                 else if (vol <= 35) iconState = "volume-low";
                 else iconState = "volume";
 
+                Brush primaryFg = _currentUseDarkFg ? _barTextDarkPrimaryBrush : Brushes.White;
+                Brush dimmedFg = _currentUseDarkFg ? _dimmedDarkBrush : _dimmedWhiteBrush;
                 if (!string.Equals(iconState, _lastSoundIconState, StringComparison.Ordinal) || _soundIconHost.Child == null)
                 {
                     _lastSoundIconState = iconState;
-                    _soundIconHost.Child = LiquidGlassTheme.CreateSfIcon(iconState, 15.0, (iconState == "volume-mute") ? _dimmedWhiteBrush : Brushes.White);
+                    _soundIconHost.Child = LiquidGlassTheme.CreateSfIcon(iconState, 15.0, (iconState == "volume-mute") ? dimmedFg : primaryFg);
                 }
                 if (_soundBtn != null)
                 {
@@ -944,6 +1003,151 @@ namespace MacOSTahoe
                 }
             }
             catch { }
+        }
+
+        private bool IsForegroundTouchingTopBar()
+        {
+            try
+            {
+                IntPtr fg = NativeMethods.GetForegroundWindow();
+                if (fg == IntPtr.Zero || NativeMethods.IsDesktopWindow(fg)) return false;
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(fg, out pid);
+                if (pid == _selfPid && _selfPid != 0) return false;
+                string cls = NativeMethods.GetClassNameSafe(fg);
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" || cls == "CEF-OSC-WIDGET")
+                {
+                    return false;
+                }
+                if (NativeMethods.IsZoomed(fg)) return true;
+                NativeMethods.RECT rc;
+                if (NativeMethods.GetWindowRect(fg, out rc))
+                {
+                    return rc.Top <= 42 && (rc.Right - rc.Left) > 300 && (rc.Bottom - rc.Top) > 200;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private void UpdateTopBarBackdrop(bool force)
+        {
+            bool dark = LiquidGlassTheme.IsDarkMode;
+            bool transparentPref = (ShellController.Instance == null || ShellController.Instance.Config == null)
+                ? true
+                : ShellController.Instance.Config.TransparentDesktopTopBar;
+            bool frosted = !transparentPref || HasOpenMenu || IsForegroundTouchingTopBar();
+            int stateKey = (frosted ? 2 : 0) | (dark ? 1 : 0);
+
+            if (!force && stateKey == _lastBackdropState) return;
+            _lastBackdropState = stateKey;
+
+            bool useDarkFg = !dark;
+            _currentUseDarkFg = useDarkFg;
+
+            if (_barBorder != null)
+            {
+                if (frosted)
+                {
+                    NativeMethods.EnableAcrylicBlur(this, dark ? 0xB81C1E26u : 0xCCEFF1F5u);
+                    _barBorder.Background = dark ? _barFrostedDarkTint : _barFrostedLightTint;
+                    _barBorder.BorderBrush = dark ? _barBottomRimBrush : _barBottomRimLightBrush;
+                    _barBorder.BorderThickness = new Thickness(0, 0, 0, 1);
+                }
+                else
+                {
+                    NativeMethods.DisableBlur(this);
+                    _barBorder.Background = dark ? _barDesktopDarkScrim : _barDesktopLightScrim;
+                    _barBorder.BorderBrush = Brushes.Transparent;
+                    _barBorder.BorderThickness = new Thickness(0);
+                }
+            }
+
+            if (_topSheen != null)
+            {
+                _topSheen.Background = dark ? _barTopSheenBrush : _barTopSheenLightBrush;
+                _topSheen.Visibility = frosted ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            Brush primaryFg = useDarkFg ? _barTextDarkPrimaryBrush : Brushes.White;
+            Brush softFg = useDarkFg ? _barTextDarkSoftBrush : _barTextSoftBrush;
+            Brush secFg = useDarkFg ? _barTextDarkSecondaryBrush : _barTextSecondaryBrush;
+            Brush borderFg = useDarkFg ? _langBorderLightBrush : _langBorderBrush;
+            Effect textShadow = (!frosted && dark) ? _barTextDesktopShadow : null;
+
+            if (_sysLogoPath != null)
+            {
+                _sysLogoPath.Fill = primaryFg;
+                _sysLogoPath.Effect = textShadow;
+            }
+            if (_activeAppText != null)
+            {
+                _activeAppText.Foreground = primaryFg;
+                _activeAppText.Effect = textShadow;
+            }
+            if (_clockText != null)
+            {
+                _clockText.Foreground = primaryFg;
+                _clockText.Effect = textShadow;
+            }
+            if (_cpuMemText != null)
+            {
+                _cpuMemText.Foreground = secFg;
+                _cpuMemText.Effect = textShadow;
+            }
+            if (_langText != null) _langText.Foreground = primaryFg;
+            if (_langBadge != null) _langBadge.BorderBrush = borderFg;
+            if (_spaceText != null) _spaceText.Foreground = primaryFg;
+            if (_spaceBtn != null)
+            {
+                _spaceBtn.Background = useDarkFg ? _statusPillLightBrush : _statusPillBrush;
+                _spaceBtn.BorderBrush = useDarkFg ? _statusPillBorderLightBrush : _statusPillBorderBrush;
+            }
+            if (_nowPlayingBtn != null)
+            {
+                _nowPlayingBtn.Background = useDarkFg ? _statusPillLightBrush : _statusPillBrush;
+                _nowPlayingBtn.BorderBrush = useDarkFg ? _statusPillBorderLightBrush : _statusPillBorderBrush;
+            }
+            if (_nowPlayingTitle != null) _nowPlayingTitle.Foreground = softFg;
+            if (_batteryText != null) _batteryText.Foreground = primaryFg;
+            if (_batteryBody != null) _batteryBody.BorderBrush = borderFg;
+            if (_batteryCap != null) _batteryCap.Background = borderFg;
+            if (_batteryBolt != null) _batteryBolt.Foreground = primaryFg;
+            if (_bgTasksIconHost != null) _bgTasksIconHost.Child = LiquidGlassTheme.CreateSfIcon("chevron-up", 14.0, primaryFg);
+            if (_searchIconHost != null) _searchIconHost.Child = LiquidGlassTheme.CreateSfIcon("search", 14.0, primaryFg);
+
+            if (_ccIconCanvas != null)
+            {
+                for (int i = 0; i < _ccIconCanvas.Children.Count; i++)
+                {
+                    Rectangle r = _ccIconCanvas.Children[i] as Rectangle;
+                    if (r != null) r.Stroke = primaryFg;
+                    Ellipse el = _ccIconCanvas.Children[i] as Ellipse;
+                    if (el != null) el.Fill = primaryFg;
+                }
+            }
+
+            if (_appMenusStack != null)
+            {
+                for (int i = 0; i < _appMenusStack.Children.Count; i++)
+                {
+                    Border mb = _appMenusStack.Children[i] as Border;
+                    if (mb != null)
+                    {
+                        TextBlock tb = mb.Child as TextBlock;
+                        if (tb != null)
+                        {
+                            tb.Foreground = softFg;
+                            tb.Effect = textShadow;
+                        }
+                    }
+                }
+            }
+
+            _lastNetworkKind = (NetworkKind)(-1);
+            _lastSoundIconState = "";
+            UpdateNetworkIcon();
+            UpdateSoundIcon();
         }
 
         public void UpdateFocusIndicator()
@@ -957,9 +1161,15 @@ namespace MacOSTahoe
 
         public void ApplyThemeVisuals()
         {
-            UpdateFocusIndicator();
+            if (_sysMemBtn != null)
+            {
+                bool showMem = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBarMemory;
+                _sysMemBtn.Visibility = showMem ? Visibility.Visible : Visibility.Collapsed;
+            }
             UpdateSpaceIndicator();
+            UpdateFocusIndicator();
             UpdateNowPlayingPill();
+            UpdateTopBarBackdrop(true);
         }
 
         public void UpdateSpaceIndicator()
@@ -968,6 +1178,9 @@ namespace MacOSTahoe
             try
             {
                 if (ShellController.Instance == null || ShellController.Instance.Config == null) return;
+                bool showPill = ShellController.Instance.Config.ShowTopBarSpacePill;
+                _spaceBtn.Visibility = showPill ? Visibility.Visible : Visibility.Collapsed;
+                if (!showPill) return;
                 List<string> spaces = ShellController.Instance.Config.Spaces;
                 int total = (spaces != null && spaces.Count > 0) ? spaces.Count : 1;
                 int cur = ShellController.Instance.Config.CurrentSpaceIndex;
@@ -1078,6 +1291,7 @@ namespace MacOSTahoe
             }
             UpdateSpaceIndicator();
             UpdateFocusIndicator();
+            UpdateTopBarBackdrop(false);
 
             if (!_suspendedForFullscreen && ShellController.Instance != null && ShellController.Instance.Config != null)
             {
@@ -1167,7 +1381,7 @@ namespace MacOSTahoe
                 else if (p.IsBatterySaver)
                     _batteryFill.Background = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 214, 10));
                 else
-                    _batteryFill.Background = Brushes.White;
+                    _batteryFill.Background = _currentUseDarkFg ? _barTextDarkPrimaryBrush : Brushes.White;
             }
             if (_batteryBolt != null)
             {

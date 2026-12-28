@@ -160,14 +160,21 @@ namespace MacOSTahoe
         public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
+            NativeMethods.EnableAcrylicBlur(this, dark ? 0xB81C1E26u : 0xCCEFF1F5u);
             _rootBorder.Background = LiquidGlassTheme.CreateFrozenBrush(
-                dark ? Color.FromArgb(148, 18, 20, 30) : Color.FromArgb(165, 244, 247, 255));
-            Brush fg = dark ? LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(228, 255, 255, 255))
-                            : LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(228, 20, 24, 38));
+                dark ? Color.FromArgb(48, 22, 24, 32) : Color.FromArgb(72, 245, 247, 252));
+            Brush fg = dark ? LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(240, 255, 255, 255))
+                            : LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(24, 26, 32));
             _appText.Foreground = fg;
             _spaceText.Foreground = fg;
             _clockText.Foreground = fg;
-            _rootBorder.BorderBrush = dark ? _barBottomRimBrush : LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(44, 20, 24, 38));
+            _rootBorder.BorderBrush = dark ? _barBottomRimBrush : LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(30, 0, 0, 0));
+            _spacePill.Background = LiquidGlassTheme.CreateFrozenBrush(dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(20, 0, 0, 0));
+            if (_spacePill != null)
+            {
+                bool showPill = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBarSpacePill;
+                _spacePill.Visibility = showPill ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         private void OnPollTick(object sender, EventArgs e)
@@ -202,6 +209,11 @@ namespace MacOSTahoe
                 {
                     _spaceText.Text = spaceLabel;
                 }
+            }
+            if (_spacePill != null)
+            {
+                bool showPill = sc != null && sc.Config != null && sc.Config.ShowTopBarSpacePill;
+                _spacePill.Visibility = showPill ? Visibility.Visible : Visibility.Collapsed;
             }
             _clockText.Text = DateTime.Now.ToString("ddd, d MMM HH:mm", RuCulture);
         }
