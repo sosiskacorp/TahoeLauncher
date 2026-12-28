@@ -321,7 +321,7 @@ namespace MacOSTahoe
                 if (_hoverPollTimer != null) _hoverPollTimer.Stop();
                 CloseDockContextMenu();
                 HideTooltipImmediately();
-                DisposeDockHoverPreview();
+                HideDockHoverPreview();
                 StopRendering();
             }
             catch { }
@@ -352,6 +352,36 @@ namespace MacOSTahoe
             }
         }
 
+        private ScreenInfo _activeMonitor;
+        private IntPtr _pendingSwitchMonitor = IntPtr.Zero;
+        private DateTime _pendingSwitchStartUtc = DateTime.MinValue;
+
+        public void UpdateDimensionsForMonitor(ScreenInfo mon)
+        {
+            if (mon == null) mon = ScreenHelper.GetPrimaryMonitor();
+            _activeMonitor = mon;
+            try
+            {
+                Width = Math.Min(1800, mon.BoundsDip.Width);
+                Height = 180;
+                Left = mon.BoundsDip.Left + (mon.BoundsDip.Width - Width) / 2.0;
+                Top = mon.BoundsDip.Bottom - Height;
+                if (!IsBlockedByFullscreen() && IsVisible)
+                {
+                    EnsureRenderingActive();
+                }
+            }
+            catch { }
+        }
+
+        private bool IsWindowOnActiveDockMonitor(IntPtr hwnd)
+        {
+            if (_activeMonitor == null || _activeMonitor.HMonitor == IntPtr.Zero)
+                return NativeMethods.IsOnPrimaryMonitor(hwnd);
+            IntPtr hMon = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            return hMon == _activeMonitor.HMonitor;
+        }
+
         private void UpdateMaximizedStateImmediate()
         {
             try
@@ -375,7 +405,7 @@ namespace MacOSTahoe
                 {
                     return;
                 }
-                _activeWindowIsMaximized = NativeMethods.IsOnPrimaryMonitor(fg) &&
+                _activeWindowIsMaximized = IsWindowOnActiveDockMonitor(fg) &&
                     (NativeMethods.IsZoomed(fg) || NativeMethods.CoversMonitorWorkArea(fg) || NativeMethods.CoversWholeMonitor(fg));
             }
             catch { }
@@ -393,7 +423,7 @@ namespace MacOSTahoe
                 _lastFgFullscreenCandidate = true;
                 CloseDockContextMenu();
                 HideTooltipImmediately();
-                DisposeDockHoverPreview();
+                HideDockHoverPreview();
                 StopRendering();
                 _currentSlideY = _targetSlideY;
                 if (IsVisible || Visibility == Visibility.Visible)
@@ -489,7 +519,7 @@ namespace MacOSTahoe
                 _edgeHits = 0;
                 CloseDockContextMenu();
                 HideTooltipImmediately();
-                DisposeDockHoverPreview();
+                HideDockHoverPreview();
                 StopRendering();
                 if (IsVisible || Visibility == Visibility.Visible)
                 {
@@ -547,10 +577,10 @@ namespace MacOSTahoe
                 }
                 else if (fgNowPid != 0 && fgNowPid != _selfPid && !ShellController.IsShellOverlayProcess(fgNowPid))
                 {
-                    bool onPrimary = NativeMethods.IsOnPrimaryMonitor(fgNow);
-                    bool isZoomed = onPrimary && NativeMethods.IsZoomed(fgNow);
-                    bool coversWhole = onPrimary && NativeMethods.CoversWholeMonitor(fgNow);
-                    bool coversWork = onPrimary && (coversWhole || NativeMethods.CoversMonitorWorkArea(fgNow));
+                    bool onDockMon = IsWindowOnActiveDockMonitor(fgNow);
+                    bool isZoomed = onDockMon && NativeMethods.IsZoomed(fgNow);
+                    bool coversWhole = onDockMon && NativeMethods.CoversWholeMonitor(fgNow);
+                    bool coversWork = onDockMon && (coversWhole || NativeMethods.CoversMonitorWorkArea(fgNow));
                     bool fsCandidate = coversWhole || (coversWork && !isZoomed);
 
                     if (fsCandidate && (!_lastFgFullscreenCandidate || fgNow != _lastPollFgHwnd))
@@ -589,6 +619,40 @@ namespace MacOSTahoe
             NativeMethods.POINT pt;
             if (!NativeMethods.GetCursorPos(out pt)) return;
 
+            if (_activeMonitor == null) _activeMonitor = ScreenHelper.GetPrimaryMonitor();
+
+            // Multi-monitor Dock follow: dwell at bottom 4px of another monitor for >= 250ms
+            if (ShellController.Instance != null && ShellController.Instance.Config != null &&
+                ShellController.Instance.Config.DockFollowsCursorMonitor && !_isReorderingDockItem && !_isExternalDragOver)
+            {
+                ScreenInfo cursorMon = ScreenHelper.GetMonitorFromPoint(pt.X, pt.Y);
+                if (cursorMon != null && cursorMon.HMonitor != _activeMonitor.HMonitor &&
+                    pt.Y >= cursorMon.BoundsPx.Bottom - 4)
+                {
+                    if (_pendingSwitchMonitor != cursorMon.HMonitor)
+                    {
+                        _pendingSwitchMonitor = cursorMon.HMonitor;
+                        _pendingSwitchStartUtc = DateTime.UtcNow;
+                    }
+                    else if ((DateTime.UtcNow - _pendingSwitchStartUtc).TotalMilliseconds >= 250.0)
+                    {
+                        _pendingSwitchMonitor = IntPtr.Zero;
+                        HideDockHoverPreview();
+                        UpdateDimensionsForMonitor(cursorMon);
+                        _dockRevealedByMouse = true;
+                        _targetSlideY = 0.0;
+                        _currentSlideY = 0.0;
+                        if (_dockSlideTransform != null) _dockSlideTransform.Y = 0.0;
+                        EnsureRenderingActive();
+                        return;
+                    }
+                }
+                else
+                {
+                    _pendingSwitchMonitor = IntPtr.Zero;
+                }
+            }
+
             PresentationSource src = PresentationSource.FromVisual(this);
             double dpiX = 1.0;
             double dpiY = 1.0;
@@ -600,8 +664,9 @@ namespace MacOSTahoe
 
             double cursorX = pt.X / dpiX;
             double cursorY = pt.Y / dpiY;
-            double screenW = SystemParameters.PrimaryScreenWidth;
-            double screenH = SystemParameters.PrimaryScreenHeight;
+            double monLeft = _activeMonitor.BoundsDip.Left;
+            double screenW = _activeMonitor.BoundsDip.Width;
+            double monBottom = _activeMonitor.BoundsDip.Bottom;
 
             double rowWidth = 0.0;
             List<DockAppItem> items = ShellController.Instance.DockItems;
@@ -612,10 +677,10 @@ namespace MacOSTahoe
                     rowWidth += items[i].IsSeparator ? 15.0 : (BaseIconSize + ItemMarginX * 2.0);
                 }
             }
-            double rowLeft = (screenW - rowWidth) / 2.0;
+            double rowLeft = monLeft + (screenW - rowWidth) / 2.0;
             bool withinRow = (cursorX >= rowLeft - 45.0) && (cursorX <= rowLeft + rowWidth + 45.0);
 
-            bool atBottomEdge = cursorY >= screenH - 8.0;
+            bool atBottomEdge = cursorY >= monBottom - 8.0 && cursorY <= monBottom + 4.0;
             if (atBottomEdge && withinRow)
             {
                 if (_edgeHits < 3) _edgeHits++;
@@ -640,7 +705,7 @@ namespace MacOSTahoe
                 // Requiring two polls at the edge keeps a fast pass over the bottom of the
                 // screen from flashing the dock up.
                 _edgeHits = 0;
-                if (_dockRevealedByMouse && !(withinRow && cursorY >= screenH - (BaseIconSize + 70.0)))
+                if (_dockRevealedByMouse && !(withinRow && cursorY >= monBottom - (BaseIconSize + 70.0)))
                 {
                     _dockRevealedByMouse = false;
                     EnsureRenderingActive();

@@ -94,6 +94,10 @@ namespace MacOSTahoe
         public bool NightShiftEnabled { get; set; }
         public double NightShiftWarmth { get; set; }
         public bool FocusModeEnabled { get; set; }
+        public bool ShowSecondaryTopBars { get; set; }
+        public bool DockFollowsCursorMonitor { get; set; }
+        public bool EnableGlobalAppMenu { get; set; }
+        public bool EnableNotificationBanners { get; set; }
 
         public LauncherConfig()
         {
@@ -136,6 +140,10 @@ namespace MacOSTahoe
             NightShiftEnabled = false;
             NightShiftWarmth = 0.45;
             FocusModeEnabled = false;
+            ShowSecondaryTopBars = true;
+            DockFollowsCursorMonitor = true;
+            EnableGlobalAppMenu = true;
+            EnableNotificationBanners = true;
         }
     }
 

@@ -439,8 +439,9 @@ namespace MacOSTahoe
                 Show();
                 Activate();
                 UpdateLayout();
-                Left = (SystemParameters.PrimaryScreenWidth - ActualWidth) / 2.0;
-                Top = (SystemParameters.PrimaryScreenHeight - ActualHeight) / 2.0;
+                ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+                Left = mon.BoundsDip.Left + (mon.BoundsDip.Width - ActualWidth) / 2.0;
+                Top = mon.BoundsDip.Top + (mon.BoundsDip.Height - ActualHeight) / 2.0;
                 AnimationHelper.SpringPopIn(_glassCard, _scaleTransform, 0.90, 200, null);
 
                 if (_holdAltToCommit) StartAltWatchdog();
@@ -829,8 +830,9 @@ namespace MacOSTahoe
             RebuildVisuals();
             HighlightSelection(false);
             UpdateLayout();
-            Left = (SystemParameters.PrimaryScreenWidth - ActualWidth) / 2.0;
-            Top = (SystemParameters.PrimaryScreenHeight - ActualHeight) / 2.0;
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            Left = mon.BoundsDip.Left + (mon.BoundsDip.Width - ActualWidth) / 2.0;
+            Top = mon.BoundsDip.Top + (mon.BoundsDip.Height - ActualHeight) / 2.0;
         }
 
         public void HideSelectedApp()

@@ -545,7 +545,7 @@ namespace MacOSTahoe
 
         private void UpdateDesiredHeight()
         {
-            double screenH = SystemParameters.PrimaryScreenHeight;
+            double screenH = ScreenHelper.GetActiveMonitor().BoundsDip.Height;
             int rows;
             if (_entries.Count == 0)
             {
@@ -565,8 +565,13 @@ namespace MacOSTahoe
 
         private void PositionAboveAnchor(Rect anchorScreenRect)
         {
-            double screenW = SystemParameters.PrimaryScreenWidth;
-            double screenH = SystemParameters.PrimaryScreenHeight;
+            ScreenInfo mon = ScreenHelper.GetMonitorFromDipRect(anchorScreenRect);
+            double monLeft = mon.BoundsDip.Left;
+            double monTop = mon.BoundsDip.Top;
+            double monRight = mon.BoundsDip.Right;
+            double monBottom = mon.BoundsDip.Bottom;
+            double screenW = mon.BoundsDip.Width;
+            double screenH = mon.BoundsDip.Height;
             double margin = 12.0;
 
             double dpiScale = NativeMethods.GetDpiScale(this);
@@ -576,7 +581,7 @@ namespace MacOSTahoe
             }
 
             Rect anchorDip = anchorScreenRect;
-            if (!anchorDip.IsEmpty && (anchorDip.Right > screenW + 4.0 || anchorDip.Bottom > screenH + 4.0))
+            if (!anchorDip.IsEmpty && (anchorDip.Right > monRight + 40.0 || anchorDip.Bottom > monBottom + 40.0))
             {
                 anchorDip = new Rect(
                     anchorDip.X / dpiScale,
@@ -594,15 +599,15 @@ namespace MacOSTahoe
             }
             else
             {
-                targetLeft = (screenW - Width) / 2.0;
-                targetTop = screenH - Height - 96.0;
+                targetLeft = monLeft + (screenW - Width) / 2.0;
+                targetTop = monBottom - Height - 96.0;
             }
 
-            if (targetLeft < margin) targetLeft = margin;
-            if (targetLeft + Width > screenW - margin) targetLeft = Math.Max(margin, screenW - Width - margin);
+            if (targetLeft < monLeft + margin) targetLeft = monLeft + margin;
+            if (targetLeft + Width > monRight - margin) targetLeft = Math.Max(monLeft + margin, monRight - Width - margin);
 
-            if (targetTop < 38.0) targetTop = 38.0;
-            if (targetTop + Height > screenH - margin) targetTop = Math.Max(38.0, screenH - Height - margin);
+            if (targetTop < monTop + 38.0) targetTop = monTop + 38.0;
+            if (targetTop + Height > monBottom - margin) targetTop = Math.Max(monTop + 38.0, monBottom - Height - margin);
 
             Left = targetLeft;
             Top = targetTop;

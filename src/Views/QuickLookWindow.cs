@@ -607,10 +607,9 @@ namespace MacOSTahoe
 
         private void CenterOnPrimaryScreen()
         {
-            double screenW = SystemParameters.PrimaryScreenWidth;
-            double screenH = SystemParameters.PrimaryScreenHeight;
-            Left = Math.Max(12.0, (screenW - Width) / 2.0);
-            Top = Math.Max(36.0, (screenH - Height) / 2.0);
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            Left = mon.BoundsDip.Left + Math.Max(12.0, (mon.BoundsDip.Width - Width) / 2.0);
+            Top = mon.BoundsDip.Top + Math.Max(36.0, (mon.BoundsDip.Height - Height) / 2.0);
         }
 
         private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)

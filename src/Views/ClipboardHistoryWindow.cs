@@ -853,9 +853,10 @@ namespace MacOSTahoe
             _animGeneration++;
             _isClosing = false;
 
-            Height = Math.Min(560, Math.Max(360, SystemParameters.WorkArea.Height - 48));
-            Left = Math.Max(12.0, (SystemParameters.PrimaryScreenWidth - Width) / 2.0);
-            Top = Math.Max(36.0, (SystemParameters.PrimaryScreenHeight - Height) / 2.0);
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            Height = Math.Min(560, Math.Max(360, mon.WorkAreaDip.Height - 48));
+            Left = mon.BoundsDip.Left + Math.Max(12.0, (mon.BoundsDip.Width - Width) / 2.0);
+            Top = mon.BoundsDip.Top + Math.Max(36.0, (mon.BoundsDip.Height - Height) / 2.0);
 
             if (_searchBox != null)
             {

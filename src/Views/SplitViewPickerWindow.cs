@@ -275,8 +275,9 @@ namespace MacOSTahoe
                     : "Выберите окно для левой половины экрана";
             }
 
-            double screenW = SystemParameters.PrimaryScreenWidth;
-            double screenH = SystemParameters.PrimaryScreenHeight;
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            double screenW = mon.BoundsDip.Width;
+            double screenH = mon.BoundsDip.Height;
             double topBarH = (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowTopBar) ? 32.0 : 0.0;
             double dockH = (ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowDock && !ShellController.Instance.Config.DockAutoHide) ? 76.0 : 0.0;
             double usableH = Math.Max(240.0, screenH - topBarH - dockH);
@@ -284,15 +285,15 @@ namespace MacOSTahoe
 
             if (firstIsLeft)
             {
-                Left = halfW;
-                Top = topBarH;
+                Left = mon.BoundsDip.Left + halfW;
+                Top = mon.BoundsDip.Top + topBarH;
                 Width = halfW;
                 Height = usableH;
             }
             else
             {
-                Left = 0;
-                Top = topBarH;
+                Left = mon.BoundsDip.Left;
+                Top = mon.BoundsDip.Top + topBarH;
                 Width = halfW;
                 Height = usableH;
             }

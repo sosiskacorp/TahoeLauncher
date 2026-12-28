@@ -211,8 +211,10 @@ namespace MacOSTahoe
             double cursorScreenX = pt.X / dpiX;
             double cursorScreenY = pt.Y / dpiY;
 
-            double screenW = SystemParameters.PrimaryScreenWidth;
-            double screenH = SystemParameters.PrimaryScreenHeight;
+            if (_activeMonitor == null) _activeMonitor = ScreenHelper.GetPrimaryMonitor();
+            double monLeft = _activeMonitor.BoundsDip.Left;
+            double screenW = _activeMonitor.BoundsDip.Width;
+            double screenH = _activeMonitor.BoundsDip.Bottom;
 
             double baseSize = BaseIconSize;
             double maxZoom = MaxIconZoom;
@@ -223,7 +225,7 @@ namespace MacOSTahoe
             {
                 unmagnifiedRowWidth += items[i].IsSeparator ? 15.0 : (baseSize + ItemMarginX * 2.0);
             }
-            double rowStartLeft = (screenW - unmagnifiedRowWidth) / 2.0;
+            double rowStartLeft = monLeft + (screenW - unmagnifiedRowWidth) / 2.0;
 
             bool cursorWithinHorizontalBounds = (cursorScreenX >= rowStartLeft - 45.0) &&
                                                 (cursorScreenX <= rowStartLeft + unmagnifiedRowWidth + 45.0);

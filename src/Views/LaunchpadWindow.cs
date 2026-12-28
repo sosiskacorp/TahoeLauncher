@@ -110,8 +110,11 @@ namespace MacOSTahoe
             ShowInTaskbar = false;
             Left = 0;
             Top = 0;
-            Width = SystemParameters.PrimaryScreenWidth;
-            Height = SystemParameters.PrimaryScreenHeight;
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            Left = mon.BoundsDip.Left;
+            Top = mon.BoundsDip.Top;
+            Width = mon.BoundsDip.Width;
+            Height = mon.BoundsDip.Height;
             Background = _backdropBrush;
             FontFamily = LiquidGlassTheme.UiFont;
 
@@ -1186,8 +1189,11 @@ namespace MacOSTahoe
 
             Left = 0;
             Top = 0;
-            Width = SystemParameters.PrimaryScreenWidth;
-            Height = SystemParameters.PrimaryScreenHeight;
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            Left = mon.BoundsDip.Left;
+            Top = mon.BoundsDip.Top;
+            Width = mon.BoundsDip.Width;
+            Height = mon.BoundsDip.Height;
             _scaleTransform.CenterX = Width / 2.0;
             _scaleTransform.CenterY = Height / 2.0;
 

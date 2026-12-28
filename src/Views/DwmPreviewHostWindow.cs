@@ -307,9 +307,10 @@ namespace MacOSTahoe
             Width = totalW;
             Height = totalH;
 
-            double monLeft = 0.0;
-            double monTop = 0.0;
-            double monRight = SystemParameters.PrimaryScreenWidth;
+            ScreenInfo mon = ScreenHelper.GetMonitorFromDipRect(anchorDipRect);
+            double monLeft = mon.BoundsDip.Left;
+            double monTop = mon.BoundsDip.Top;
+            double monRight = mon.BoundsDip.Right;
             double anchorCenterX = anchorDipRect.Left + anchorDipRect.Width / 2.0;
             double targetLeft = anchorCenterX - totalW / 2.0;
             double targetTop = anchorDipRect.Top - totalH - 10.0;

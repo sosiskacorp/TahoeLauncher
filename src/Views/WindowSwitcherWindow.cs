@@ -497,6 +497,12 @@ namespace MacOSTahoe
 
         public void ShowAnimated()
         {
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            Left = mon.BoundsDip.Left;
+            Top = mon.BoundsDip.Top;
+            Width = mon.BoundsDip.Width;
+            Height = mon.BoundsDip.Height;
+
             _isClosing = false;
             _isDragging = false;
             _draggedWindow = null;

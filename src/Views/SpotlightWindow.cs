@@ -106,9 +106,10 @@ namespace MacOSTahoe
             SizeToContent = SizeToContent.Height;
             Topmost = true;
             ShowInTaskbar = false;
-            Width = Math.Min(780.0, SystemParameters.PrimaryScreenWidth - 36.0);
-            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2.0;
-            Top = SystemParameters.PrimaryScreenHeight * 0.18;
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            Width = Math.Min(780.0, mon.BoundsDip.Width - 36.0);
+            Left = mon.BoundsDip.Left + (mon.BoundsDip.Width - Width) / 2.0;
+            Top = mon.BoundsDip.Top + mon.BoundsDip.Height * 0.18;
             Background = Brushes.Transparent;
             FontFamily = LiquidGlassTheme.UiFont;
 
@@ -359,9 +360,10 @@ namespace MacOSTahoe
             _animGeneration++;
             _isClosing = false;
 
-            Width = Math.Min(780.0, SystemParameters.PrimaryScreenWidth - 36.0);
-            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2.0;
-            Top = SystemParameters.PrimaryScreenHeight * 0.18;
+            ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+            Width = Math.Min(780.0, mon.BoundsDip.Width - 36.0);
+            Left = mon.BoundsDip.Left + (mon.BoundsDip.Width - Width) / 2.0;
+            Top = mon.BoundsDip.Top + mon.BoundsDip.Height * 0.18;
 
             ApplyThemeVisuals();
 

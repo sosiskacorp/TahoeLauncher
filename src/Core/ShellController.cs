@@ -64,6 +64,7 @@ namespace MacOSTahoe
         public ClipboardHistoryWindow ClipboardHistory;
         public DockFolderPopup DockFolderPopup;
         public Window NightShiftOverlay;
+        public readonly List<SecondaryTopBarWindow> SecondaryTopBars = new List<SecondaryTopBarWindow>();
         public List<StageGroup> CurrentStageGroups = new List<StageGroup>();
         public StageGroup ActiveStageGroup = null;
         public List<List<IntPtr>> MergedStageWindows = new List<List<IntPtr>>();
@@ -272,6 +273,14 @@ namespace MacOSTahoe
                                 loaded.EnableQuickLookSpace = true;
                             if (json.IndexOf("\"EnableClipboardHistory\"", StringComparison.Ordinal) < 0)
                                 loaded.EnableClipboardHistory = true;
+                            if (json.IndexOf("\"ShowSecondaryTopBars\"", StringComparison.Ordinal) < 0)
+                                loaded.ShowSecondaryTopBars = true;
+                            if (json.IndexOf("\"DockFollowsCursorMonitor\"", StringComparison.Ordinal) < 0)
+                                loaded.DockFollowsCursorMonitor = true;
+                            if (json.IndexOf("\"EnableGlobalAppMenu\"", StringComparison.Ordinal) < 0)
+                                loaded.EnableGlobalAppMenu = true;
+                            if (json.IndexOf("\"EnableNotificationBanners\"", StringComparison.Ordinal) < 0)
+                                loaded.EnableNotificationBanners = true;
 
                             if (json.IndexOf("\"NightShiftWarmth\"", StringComparison.Ordinal) < 0 ||
                                 double.IsNaN(loaded.NightShiftWarmth) ||
@@ -840,6 +849,7 @@ namespace MacOSTahoe
                     try
                     {
                         if (TopBar != null) TopBar.UpdateDimensionsForScreen();
+                        SyncSecondaryTopBars();
                         if (Dock != null) Dock.UpdateDimensionsForScreen();
                         if (DesktopWidgets != null) DesktopWidgets.UpdateDimensionsForScreen();
                         if (DesktopStacks != null) DesktopStacks.UpdateDimensionsForScreen();
@@ -1108,6 +1118,7 @@ namespace MacOSTahoe
                 }
             }
             ApplyNightShiftOverlay();
+            SyncSecondaryTopBars();
             if (Config.HideWindowsTaskbar && !TaskbarTemporarilyShown)
                 NativeMethods.HideNativeTaskbars();
             else if (!Config.HideWindowsTaskbar)
@@ -1225,6 +1236,7 @@ namespace MacOSTahoe
                     NightShiftOverlay.Close();
                     NightShiftOverlay = null;
                 }
+                CloseSecondaryTopBars();
                 NativeMethods.SetDesktopIconsVisible(true);
                 if (TopBar != null) TopBar.UnregisterAndRestoreWorkArea();
                 if (restoreNativeShell) NativeMethods.RestoreAllNativeShell();
@@ -1648,6 +1660,10 @@ namespace MacOSTahoe
             {
                 RefreshThemeTarget(simpleTargets[i]);
             }
+            for (int i = 0; i < SecondaryTopBars.Count; i++)
+            {
+                RefreshThemeTarget(SecondaryTopBars[i]);
+            }
 
             if (ControlCenter != null)
             {
@@ -1870,10 +1886,10 @@ namespace MacOSTahoe
                 ScreenDimOverlay.Topmost = true;
                 ScreenDimOverlay.ShowInTaskbar = false;
                 ScreenDimOverlay.IsHitTestVisible = false;
-                ScreenDimOverlay.Left = 0;
-                ScreenDimOverlay.Top = 0;
-                ScreenDimOverlay.Width = SystemParameters.PrimaryScreenWidth;
-                ScreenDimOverlay.Height = SystemParameters.PrimaryScreenHeight;
+                ScreenDimOverlay.Left = SystemParameters.VirtualScreenLeft;
+                ScreenDimOverlay.Top = SystemParameters.VirtualScreenTop;
+                ScreenDimOverlay.Width = SystemParameters.VirtualScreenWidth;
+                ScreenDimOverlay.Height = SystemParameters.VirtualScreenHeight;
                 ScreenDimOverlay.SourceInitialized += delegate(object s, EventArgs e)
                 {
                     WindowInteropHelper h = new WindowInteropHelper(ScreenDimOverlay);
@@ -1884,6 +1900,80 @@ namespace MacOSTahoe
             }
             ScreenDimOverlay.Opacity = dimOpacity;
             if (!ScreenDimOverlay.IsVisible) ScreenDimOverlay.Show();
+        }
+
+        public void SyncSecondaryTopBars()
+        {
+            try
+            {
+                bool want = Config != null && Config.ShowTopBar && Config.ShowSecondaryTopBars;
+                if (!want)
+                {
+                    CloseSecondaryTopBars();
+                    return;
+                }
+                List<ScreenInfo> secondaries = ScreenHelper.GetSecondaryMonitors();
+                if (secondaries.Count == 0)
+                {
+                    CloseSecondaryTopBars();
+                    return;
+                }
+
+                // Remove bars for disconnected monitors
+                for (int i = SecondaryTopBars.Count - 1; i >= 0; i--)
+                {
+                    SecondaryTopBarWindow bar = SecondaryTopBars[i];
+                    bool found = false;
+                    for (int j = 0; j < secondaries.Count; j++)
+                    {
+                        if (secondaries[j].HMonitor == bar.MonitorHandle)
+                        {
+                            found = true;
+                            bar.UpdateBoundsForMonitor(secondaries[j]);
+                            break;
+                        }
+                    }
+                    if (!found)
+                    {
+                        try { bar.Close(); } catch { }
+                        SecondaryTopBars.RemoveAt(i);
+                    }
+                }
+
+                // Add bars for newly connected monitors
+                for (int j = 0; j < secondaries.Count; j++)
+                {
+                    ScreenInfo mon = secondaries[j];
+                    bool exists = false;
+                    for (int i = 0; i < SecondaryTopBars.Count; i++)
+                    {
+                        if (SecondaryTopBars[i].MonitorHandle == mon.HMonitor)
+                        {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists)
+                    {
+                        SecondaryTopBarWindow newBar = new SecondaryTopBarWindow(mon);
+                        SecondaryTopBars.Add(newBar);
+                        if (!ScreenHelper.IsMonitorCoveredByFullscreen(mon.HMonitor))
+                        {
+                            newBar.Show();
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void CloseSecondaryTopBars()
+        {
+            for (int i = SecondaryTopBars.Count - 1; i >= 0; i--)
+            {
+                try { SecondaryTopBars[i].Close(); } catch { }
+            }
+            SecondaryTopBars.Clear();
         }
 
         // =====================================================================

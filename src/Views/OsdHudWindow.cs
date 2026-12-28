@@ -284,8 +284,9 @@ namespace MacOSTahoe
                 if (w <= 0.0) w = 284.0;
                 if (h <= 0.0) h = 112.0;
 
-                double screenW = SystemParameters.PrimaryScreenWidth;
-                double screenH = SystemParameters.PrimaryScreenHeight;
+                ScreenInfo mon = ScreenHelper.GetActiveMonitor();
+                double screenW = mon.BoundsDip.Width;
+                double screenH = mon.BoundsDip.Height;
 
                 double dockBase = 50.0;
                 if (ShellController.Instance != null && ShellController.Instance.Config != null)
@@ -296,8 +297,8 @@ namespace MacOSTahoe
                 double capsuleBottomFromScreenBottom = dockBase + 46.0;
                 double bottomMargin = _capsuleBorder != null ? _capsuleBorder.Margin.Bottom : 34.0;
 
-                Left = Math.Round((screenW - w) / 2.0);
-                Top = Math.Round(screenH - h - (capsuleBottomFromScreenBottom - bottomMargin));
+                Left = Math.Round(mon.BoundsDip.Left + (screenW - w) / 2.0);
+                Top = Math.Round(mon.BoundsDip.Top + screenH - h - (capsuleBottomFromScreenBottom - bottomMargin));
             }
             catch { }
         }
