@@ -3,7 +3,7 @@
 # ==============================================================================
 $ErrorActionPreference = 'Stop'
 $rootDir = Split-Path -Parent $PSScriptRoot
-$version = 'v26.3.0'
+$version = 'v26.4.0'
 $distDir = Join-Path $rootDir 'dist'
 $stageDir = Join-Path $distDir "TahoeLauncher-$version-win-x64"
 $zipPath = Join-Path $distDir "TahoeLauncher-$version-win-x64.zip"

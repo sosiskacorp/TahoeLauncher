@@ -41,6 +41,8 @@ namespace MacOSTahoe
         private Border _sidebar;
         private TextBlock _sidebarTitle;
         private TextBlock _sidebarSubtitle;
+        private TextBox _sidebarSearchBox;
+        private string _sidebarFilterText = "";
         private StackPanel _navStack;
         private Border _contentHost;
 
@@ -236,12 +238,66 @@ namespace MacOSTahoe
 
             _sidebarSubtitle = new TextBlock
             {
-                Text = "Tahoe Liquid Glass v26.2",
+                Text = "Tahoe Liquid Glass v26.4",
                 FontSize = 11.5,
                 Foreground = LiquidGlassTheme.MutedTextBrush,
-                Margin = new Thickness(6, 0, 0, 18)
+                Margin = new Thickness(6, 0, 0, 12)
             };
             sideStack.Children.Add(_sidebarSubtitle);
+
+            // Real-time sidebar search filter box
+            Border searchWrap = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
+                BorderBrush = LiquidGlassTheme.DividerBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 4, 8, 4),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            Grid searchGrid = new Grid();
+            searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            searchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            UIElement sIcon = LiquidGlassTheme.CreateSfIcon("search", 12.0, LiquidGlassTheme.MutedTextBrush);
+            FrameworkElement sIconFe = sIcon as FrameworkElement;
+            if (sIconFe != null)
+            {
+                sIconFe.Margin = new Thickness(0, 0, 6, 0);
+                sIconFe.VerticalAlignment = VerticalAlignment.Center;
+            }
+            Grid.SetColumn(sIcon, 0);
+            searchGrid.Children.Add(sIcon);
+
+            TextBlock searchPlaceholder = new TextBlock
+            {
+                Text = "Поиск",
+                FontSize = 12.0,
+                Foreground = LiquidGlassTheme.MutedTextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            Grid.SetColumn(searchPlaceholder, 1);
+            searchGrid.Children.Add(searchPlaceholder);
+
+            _sidebarSearchBox = new TextBox
+            {
+                FontSize = 12.0,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                CaretBrush = LiquidGlassTheme.AccentBlueBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _sidebarSearchBox.TextChanged += delegate
+            {
+                _sidebarFilterText = (_sidebarSearchBox.Text ?? "").Trim();
+                searchPlaceholder.Visibility = string.IsNullOrEmpty(_sidebarFilterText) ? Visibility.Visible : Visibility.Collapsed;
+                RefreshSidebarFilter();
+            };
+            Grid.SetColumn(_sidebarSearchBox, 1);
+            searchGrid.Children.Add(_sidebarSearchBox);
+            searchWrap.Child = searchGrid;
+            sideStack.Children.Add(searchWrap);
 
             _navStack = new StackPanel();
             sideStack.Children.Add(_navStack);
@@ -279,8 +335,12 @@ namespace MacOSTahoe
             bool dark = LiquidGlassTheme.IsDarkMode;
             if (_outer != null)
             {
-                _outer.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-                _outer.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+                _outer.Background = WallpaperVibrancyHelper.CreateBackdropBrushForElement(_outer, dark, 0.94);
+                _outer.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
+            }
+            if (_sidebarSearchBox != null)
+            {
+                _sidebarSearchBox.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             }
             if (_topSheen != null)
             {
@@ -317,6 +377,35 @@ namespace MacOSTahoe
             };
             badge.Child = LiquidGlassTheme.CreateSfIcon(sfIconName, iconSize, Brushes.White);
             return badge;
+        }
+
+        private void RefreshSidebarFilter()
+        {
+            if (_navStack == null) return;
+            string q = (_sidebarFilterText ?? "").Trim().ToLowerInvariant();
+            string[] tabKeywords = new string[]
+            {
+                "оболочка вид тема верхняя панель озу стол виджеты обои прозрачн символы hud",
+                "dock панель значки размер зум автоскрытие форма сглажива",
+                "каталог программы избранное скрытые",
+                "хоткеи клавиши система автозапуск трей"
+            };
+            int firstVisible = -1;
+            for (int i = 0; i < _navStack.Children.Count && i < tabKeywords.Length; i++)
+            {
+                UIElement child = _navStack.Children[i];
+                bool match = string.IsNullOrEmpty(q) || tabKeywords[i].IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+                child.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
+                if (match && firstVisible < 0) firstVisible = i;
+            }
+            if (!string.IsNullOrEmpty(q) && firstVisible >= 0 && firstVisible != _activeTab)
+            {
+                _activeTab = firstVisible;
+                if (_activeTab == 0) _contentHost.Child = BuildAppearanceTab();
+                else if (_activeTab == 1) _contentHost.Child = BuildDockManagerTab();
+                else if (_activeTab == 2) _contentHost.Child = BuildCatalogTab();
+                else _contentHost.Child = BuildSystemTab();
+            }
         }
 
         public void SwitchTab(int tabIdx)
@@ -537,8 +626,8 @@ namespace MacOSTahoe
                 if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
             }));
 
-            sp.Children.Add(CreateSectionHeader("Рабочий стол и стопки (macOS Finder)", "desktop", _badgeGreenBrush));
-            sp.Children.Add(CreateToggleRow("Сортировать рабочий стол справа налево (как в macOS)", "Размещает значки колонками от правого края экрана влево", cfg.DesktopSortRightToLeft, delegate(bool v)
+            sp.Children.Add(CreateSectionHeader("Рабочий стол и стопки", "desktop", _badgeGreenBrush));
+            sp.Children.Add(CreateToggleRow("Сортировать значки справа налево", "Размещает значки колонками от правого края экрана влево", cfg.DesktopSortRightToLeft, delegate(bool v)
             {
                 cfg.DesktopSortRightToLeft = v;
                 if (ShellController.Instance != null)
@@ -618,7 +707,58 @@ namespace MacOSTahoe
             desktopActionsRow.Child = desktopActionsStack;
             sp.Children.Add(desktopActionsRow);
 
-            sp.Children.Add(CreateSectionHeader("Дополнительные функции macOS Tahoe", "star", _badgePurpleBrush));
+            sp.Children.Add(CreateSectionHeader("Дополнительные функции Tahoe", "star", _badgePurpleBrush));
+            sp.Children.Add(CreateToggleRow("Прозрачная верхняя панель на рабочем столе", "Кристально чистый вид над обоями и размытие при открытых окнах", cfg.TransparentDesktopTopBar, delegate(bool v)
+            {
+                cfg.TransparentDesktopTopBar = v;
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SaveConfig();
+                    if (ShellController.Instance.TopBar != null) ShellController.Instance.TopBar.ApplyThemeVisuals();
+                }
+            }));
+            sp.Children.Add(CreateToggleRow("Показывать индикатор ОЗУ в верхней панели", "Минималистичный режим скрывает лишние бейджи справа", cfg.ShowTopBarMemory, delegate(bool v)
+            {
+                cfg.ShowTopBarMemory = v;
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SaveConfig();
+                    if (ShellController.Instance.TopBar != null) ShellController.Instance.TopBar.ApplyThemeVisuals();
+                }
+            }));
+            sp.Children.Add(CreateToggleRow("Показывать номер рабочего стола в панели", "Отображает компактную капсулу текущего пространства", cfg.ShowTopBarSpacePill, delegate(bool v)
+            {
+                cfg.ShowTopBarSpacePill = v;
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SaveConfig();
+                    if (ShellController.Instance.TopBar != null) ShellController.Instance.TopBar.ApplyThemeVisuals();
+                }
+            }));
+            sp.Children.Add(CreateToggleRow("Компактные символы клавиш (⌘ ⌥ ⌃ ⇧)", "Использовать пиктограммы вместо длинных названий в меню", cfg.UseCompactKeySymbols, delegate(bool v)
+            {
+                cfg.UseCompactKeySymbols = v;
+                if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateToggleRow("Компактный HUD громкости и яркости в правом углу", "Отображать индикатор под верхней панелью вместо центра экрана", cfg.CompactTopRightOsd, delegate(bool v)
+            {
+                cfg.CompactTopRightOsd = v;
+                if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateToggleRow("Сглаживать сторонние значки Dock в единую форму", "Выравнивает классические иконки приложений на скруглённую плитку", cfg.NormalizeWin32DockIcons, delegate(bool v)
+            {
+                cfg.NormalizeWin32DockIcons = v;
+                if (ShellController.Instance != null) ShellController.Instance.SaveConfig();
+            }));
+            sp.Children.Add(CreateToggleRow("Приглушать виджеты при активных окнах", "Автоматически снижает яркость виджетов, когда открыты другие приложения", cfg.WidgetMonochromeWhenInactive, delegate(bool v)
+            {
+                cfg.WidgetMonochromeWhenInactive = v;
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.SaveConfig();
+                    if (ShellController.Instance.DesktopWidgets != null) ShellController.Instance.DesktopWidgets.ApplyThemeVisuals();
+                }
+            }));
             sp.Children.Add(CreateToggleRow("Быстрый просмотр по Пробелу (Quick Look)", "Предпросмотр выделенного файла на Рабочем столе или в Проводнике по клавише Space", cfg.EnableQuickLookSpace, delegate(bool v)
             {
                 cfg.EnableQuickLookSpace = v;

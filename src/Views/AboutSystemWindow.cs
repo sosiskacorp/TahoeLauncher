@@ -43,7 +43,7 @@ namespace MacOSTahoe
             ResizeMode = ResizeMode.NoResize;
             Topmost = true;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            Width = 378;
+            Width = 316;
             SizeToContent = SizeToContent.Height;
             Background = Brushes.Transparent;
             FontFamily = LiquidGlassTheme.UiFont;
@@ -239,7 +239,7 @@ namespace MacOSTahoe
 
         private void BuildUI()
         {
-            const double cardRadius = 24.0;
+            const double cardRadius = 22.0;
             _scaleTransform = new ScaleTransform(1.0, 1.0);
 
             _card = new Border
@@ -247,9 +247,9 @@ namespace MacOSTahoe
                 Margin = new Thickness(18),
                 CornerRadius = new CornerRadius(cardRadius),
                 Background = LiquidGlassTheme.CreateCardGlassBrush(true),
-                BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
+                BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush(),
                 BorderThickness = new Thickness(1),
-                Effect = LiquidGlassTheme.CreateSoftShadow(30.0, 10.0, 0.60),
+                Effect = LiquidGlassTheme.CreateSoftShadow(30.0, 10.0, 0.56),
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = _scaleTransform,
                 Opacity = 0.0
@@ -276,9 +276,11 @@ namespace MacOSTahoe
                 }
             };
 
+            clippedHost.Children.Add(LiquidGlassTheme.CreateInnerRimOverlay(new CornerRadius(cardRadius)));
+
             _topSheen = new Border
             {
-                Height = 40.0,
+                Height = 34.0,
                 VerticalAlignment = VerticalAlignment.Top,
                 Background = LiquidGlassTheme.CreateTopSheenBrush(),
                 IsHitTestVisible = false
@@ -287,7 +289,7 @@ namespace MacOSTahoe
 
             StackPanel root = new StackPanel
             {
-                Margin = new Thickness(20, 15, 20, 20)
+                Margin = new Thickness(18, 14, 18, 18)
             };
 
             // Header bar with Traffic Lights + Caption
@@ -387,11 +389,11 @@ namespace MacOSTahoe
 
             _versionText = new TextBlock
             {
-                Text = "Tahoe Liquid Glass • v26.2",
+                Text = "Tahoe 26.4",
                 FontSize = 12,
                 Foreground = LiquidGlassTheme.SecondaryTextBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 16)
+                Margin = new Thickness(0, 2, 0, 14)
             };
             root.Children.Add(_versionText);
 
@@ -409,40 +411,39 @@ namespace MacOSTahoe
             specsStack.Children.Add(CreateSpecRow("Графика", DetectGpuName(), true));
             specsStack.Children.Add(CreateSpecRow("Память", DetectRamSize(), true));
             specsStack.Children.Add(CreateSpecRow("Дисплей", DetectDisplayInfo(), true));
+            specsStack.Children.Add(CreateSpecRow("Оболочка", "Tahoe 26.4", true));
             specsStack.Children.Add(CreateSpecRow("Система", DetectOsVersion(), true));
-            int appCount = (ShellController.Instance != null && ShellController.Instance.InstalledApps != null)
-                ? ShellController.Instance.InstalledApps.Count
-                : 0;
-            specsStack.Children.Add(CreateSpecRow("Каталог", string.Format("{0} приложений", appCount), true));
             _specsCard.Child = specsStack;
             root.Children.Add(_specsCard);
 
             // Action Buttons Row
             StackPanel btnRow = new StackPanel
             {
-                Orientation = Orientation.Horizontal,
+                Orientation = Orientation.Vertical,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 18, 0, 0)
+                Margin = new Thickness(0, 14, 0, 0)
             };
 
-            Border settingsBtn = CreateActionButton("settings", "Настройки лаунчера", true, delegate
-            {
-                CloseAnimated(delegate
-                {
-                    if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings();
-                });
-            });
-            settingsBtn.Margin = new Thickness(0, 0, 8, 0);
-            btnRow.Children.Add(settingsBtn);
-
-            _moreBtn = CreateActionButton("info", "Параметры ОС...", false, delegate
+            _moreBtn = CreateActionButton("info", "Подробнее...", false, delegate
             {
                 CloseAnimated(delegate
                 {
                     ShellController.RunProcess("explorer.exe", "ms-settings:about");
                 });
             });
+            _moreBtn.HorizontalAlignment = HorizontalAlignment.Center;
+            _moreBtn.Margin = new Thickness(0, 0, 0, 8);
             btnRow.Children.Add(_moreBtn);
+
+            Border settingsBtn = CreateActionButton("settings", "Настройки", true, delegate
+            {
+                CloseAnimated(delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings();
+                });
+            });
+            settingsBtn.HorizontalAlignment = HorizontalAlignment.Center;
+            btnRow.Children.Add(settingsBtn);
 
             root.Children.Add(btnRow);
 
@@ -455,8 +456,8 @@ namespace MacOSTahoe
         {
             if (_card != null)
             {
-                _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-                _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+                _card.Background = WallpaperVibrancyHelper.CreateBackdropBrushForElement(_card, LiquidGlassTheme.IsDarkMode, 0.94);
+                _card.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             }
             if (_topSheen != null) _topSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
             if (_headerCaption != null) _headerCaption.Foreground = LiquidGlassTheme.MutedTextBrush;

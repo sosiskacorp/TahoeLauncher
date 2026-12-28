@@ -82,8 +82,6 @@ namespace MacOSTahoe
         private TextBox _searchBox;
         private TextBlock _hintText;
         private Border _clearBtn;
-        private Border _shortcutPill;
-        private TextBlock _shortcutText;
         private Border _topDivider;
         private Grid _panesContainer;
         private ScrollViewer _resultsScroll;
@@ -141,10 +139,10 @@ namespace MacOSTahoe
         private void BuildUI()
         {
             _card = new Border();
-            _card.Margin = new Thickness(22);
-            _card.CornerRadius = new CornerRadius(22);
+            _card.Margin = new Thickness(18);
+            _card.CornerRadius = new CornerRadius(18);
             _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-            _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            _card.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             _card.BorderThickness = new Thickness(1);
             _card.Effect = _cardShadow;
 
@@ -159,15 +157,17 @@ namespace MacOSTahoe
                 double h = _cardClipHost.ActualHeight;
                 if (w > 0.0 && h > 0.0)
                 {
-                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 21.0, 21.0);
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 17.0, 17.0);
                     if (clip.CanFreeze) clip.Freeze();
                     _cardClipHost.Clip = clip;
                 }
             };
 
+            _cardClipHost.Children.Add(LiquidGlassTheme.CreateInnerRimOverlay(new CornerRadius(18)));
+
             _topSheen = new Border
             {
-                Height = 46.0,
+                Height = 32.0,
                 VerticalAlignment = VerticalAlignment.Top,
                 Background = LiquidGlassTheme.CreateTopSheenBrush(),
                 IsHitTestVisible = false
@@ -176,14 +176,13 @@ namespace MacOSTahoe
 
             StackPanel root = new StackPanel
             {
-                Margin = new Thickness(16, 14, 16, 14)
+                Margin = new Thickness(16, 12, 16, 12)
             };
 
-            // Search Capsule Header
-            Grid searchHeader = new Grid();
+            // Minimalist Search Capsule Header (pure search bar when collapsed)
+            Grid searchHeader = new Grid { Height = 32.0 };
             searchHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             searchHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            searchHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             searchHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _searchIconSlot = new Border
@@ -191,16 +190,16 @@ namespace MacOSTahoe
                 Width = 24,
                 Height = 24,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(4, 0, 10, 0),
-                Child = LiquidGlassTheme.CreateSfIcon("search", 18.0, LiquidGlassTheme.SecondaryTextBrush)
+                Margin = new Thickness(2, 0, 10, 0),
+                Child = LiquidGlassTheme.CreateSfIcon("search", 20.0, LiquidGlassTheme.SecondaryTextBrush)
             };
             Grid.SetColumn(_searchIconSlot, 0);
             searchHeader.Children.Add(_searchIconSlot);
 
             _hintText = new TextBlock
             {
-                Text = "Программы, >команды, cb буфер, 24*15, #FF5F57, 100 km to mi...",
-                FontSize = 14.5,
+                Text = "Поиск",
+                FontSize = 19.5,
                 Foreground = LiquidGlassTheme.MutedTextBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -211,7 +210,7 @@ namespace MacOSTahoe
 
             _searchBox = new TextBox
             {
-                FontSize = 19,
+                FontSize = 19.5,
                 Foreground = LiquidGlassTheme.PrimaryTextBrush,
                 CaretBrush = LiquidGlassTheme.AccentBlueBrush,
                 Background = Brushes.Transparent,
@@ -224,9 +223,9 @@ namespace MacOSTahoe
 
             _clearBtn = new Border
             {
-                Width = 22,
-                Height = 22,
-                CornerRadius = new CornerRadius(11),
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(10),
                 Background = LiquidGlassTheme.CreateGlassTileBrush(false),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0),
@@ -234,7 +233,7 @@ namespace MacOSTahoe
                 Visibility = Visibility.Collapsed,
                 ToolTip = "Очистить"
             };
-            _clearBtn.Child = LiquidGlassTheme.CreateSfIcon("close", 10.0, LiquidGlassTheme.SecondaryTextBrush);
+            _clearBtn.Child = LiquidGlassTheme.CreateSfIcon("close", 9.5, LiquidGlassTheme.SecondaryTextBrush);
             _clearBtn.MouseEnter += delegate
             {
                 _clearBtn.Background = LiquidGlassTheme.CreateHoverPillBrush();
@@ -252,38 +251,22 @@ namespace MacOSTahoe
             Grid.SetColumn(_clearBtn, 2);
             searchHeader.Children.Add(_clearBtn);
 
-            _shortcutPill = new Border
-            {
-                CornerRadius = new CornerRadius(7),
-                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
-                Padding = new Thickness(8, 3, 8, 3),
-                Margin = new Thickness(10, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _shortcutText = new TextBlock
-            {
-                Text = "↑↓ • Enter • Tab • Ctrl+Space",
-                FontSize = 10.5,
-                Foreground = LiquidGlassTheme.MutedTextBrush
-            };
-            _shortcutPill.Child = _shortcutText;
-            Grid.SetColumn(_shortcutPill, 3);
-            searchHeader.Children.Add(_shortcutPill);
-
             root.Children.Add(searchHeader);
 
             _topDivider = new Border
             {
                 Height = 1,
                 Background = LiquidGlassTheme.DividerBrush,
-                Margin = new Thickness(0, 12, 0, 10)
+                Margin = new Thickness(0, 12, 0, 10),
+                Visibility = Visibility.Collapsed
             };
             root.Children.Add(_topDivider);
 
-            // Authentic macOS 2-Pane Layout (Left: Results list, Right: Quick Preview Inspector)
+            // 2-Pane Results Layout (shown smoothly when typing)
             _panesContainer = new Grid
             {
-                Height = 328
+                Height = 328,
+                Visibility = Visibility.Collapsed
             };
             _panesContainer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.18, GridUnitType.Star) });
             _panesContainer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -336,16 +319,15 @@ namespace MacOSTahoe
 
         public void ApplyThemeVisuals()
         {
-            _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-            _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            bool dark = LiquidGlassTheme.IsDarkMode;
+            _card.Background = WallpaperVibrancyHelper.CreateBackdropBrushForElement(_card, dark, 0.94);
+            _card.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             _topSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
-            _searchIconSlot.Child = LiquidGlassTheme.CreateSfIcon("search", 18.0, LiquidGlassTheme.SecondaryTextBrush);
+            _searchIconSlot.Child = LiquidGlassTheme.CreateSfIcon("search", 20.0, LiquidGlassTheme.SecondaryTextBrush);
             _hintText.Foreground = LiquidGlassTheme.MutedTextBrush;
             _searchBox.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _clearBtn.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
-            _clearBtn.Child = LiquidGlassTheme.CreateSfIcon("close", 10.0, LiquidGlassTheme.SecondaryTextBrush);
-            _shortcutPill.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
-            _shortcutText.Foreground = LiquidGlassTheme.MutedTextBrush;
+            _clearBtn.Child = LiquidGlassTheme.CreateSfIcon("close", 9.5, LiquidGlassTheme.SecondaryTextBrush);
             _topDivider.Background = LiquidGlassTheme.DividerBrush;
             _paneDivider.Background = LiquidGlassTheme.DividerBrush;
             _inspectorCard.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
@@ -363,15 +345,17 @@ namespace MacOSTahoe
             _isClosing = false;
 
             ScreenInfo mon = ScreenHelper.GetActiveMonitor();
-            Width = Math.Min(780.0, mon.BoundsDip.Width - 36.0);
+            Width = Math.Min(680.0, mon.BoundsDip.Width - 36.0);
             Left = mon.BoundsDip.Left + (mon.BoundsDip.Width - Width) / 2.0;
-            Top = mon.BoundsDip.Top + mon.BoundsDip.Height * 0.18;
+            Top = mon.BoundsDip.Top + mon.BoundsDip.Height * 0.20;
 
             ApplyThemeVisuals();
 
             _searchBox.Text = "";
             _hintText.Visibility = Visibility.Visible;
             if (_clearBtn != null) _clearBtn.Visibility = Visibility.Collapsed;
+            if (_topDivider != null) _topDivider.Visibility = Visibility.Collapsed;
+            if (_panesContainer != null) _panesContainer.Visibility = Visibility.Collapsed;
             PopulateResults("");
 
             _card.BeginAnimation(UIElement.OpacityProperty, null);
@@ -431,6 +415,9 @@ namespace MacOSTahoe
                 _clearBtn.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             }
             string q = _searchBox.Text.Trim();
+            bool hasQuery = !string.IsNullOrEmpty(q);
+            if (_topDivider != null) _topDivider.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+            if (_panesContainer != null) _panesContainer.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
             PopulateResults(q);
             ScheduleAsyncWindowsSearch(q);
         }

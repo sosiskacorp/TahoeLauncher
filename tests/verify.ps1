@@ -171,6 +171,26 @@ $ico = [MacOSTahoe.ShellIconHelper]::ExtractShellIcon('C:\Windows\explorer.exe',
 if ($null -eq $ico -or -not $ico.IsFrozen) { throw 'ShellIconHelper failed' }
 $null = [MacOSTahoe.AutostartService]::IsAutostartEnabled()
 Write-Host "HELPERS_OK=True ICON=$($ico.PixelWidth)x$($ico.PixelHeight)"
+
+# 10. Liquid Glass 2.0 Redesign: WallpaperVibrancyHelper, Shortcut Symbols, Traffic Lights & Zero-Brand-Leak Audit
+$wpDark = [MacOSTahoe.WallpaperVibrancyHelper]::GetBlurredWallpaper($true)
+$wpLight = [MacOSTahoe.WallpaperVibrancyHelper]::GetBlurredWallpaper($false)
+$wpBrush = [MacOSTahoe.WallpaperVibrancyHelper]::CreateBackdropBrush([System.Windows.Rect]::new(100, 100, 320, 240), $true, 0.92)
+if ($null -eq $wpBrush -or -not $wpBrush.IsFrozen) { throw 'WallpaperVibrancyHelper.CreateBackdropBrush failed' }
+$scCompact = [MacOSTahoe.LiquidGlassTheme]::FormatShortcutHint('Ctrl+Alt+Space', $true)
+$scFull = [MacOSTahoe.LiquidGlassTheme]::FormatShortcutHint('Ctrl+Alt+Space', $false)
+if ($scCompact -ne ([string][char]0x2303 + [char]0x2325 + [char]0x2423) -or $scFull -ne 'Ctrl+Alt+Space') {
+    throw "FormatShortcutHint mismatch: compact='$scCompact' full='$scFull'"
+}
+$tl = [MacOSTahoe.LiquidGlassTheme]::CreateTrafficLights({ }, $null, $null)
+if ($null -eq $tl -or $tl.Children.Count -ne 3) { throw 'CreateTrafficLights failed' }
+$leaks = Get-ChildItem -Path (Join-Path $root 'src\Views') -Filter *.cs | ForEach-Object {
+    Select-String -Path $_.FullName -Pattern '"[^"]*(macOS|About This Mac|Apple)[^"]*"' -CaseSensitive:$false
+} | Where-Object { $_.Line -notmatch 'MacOSTahoe|macOS\.exe|apple\.png|MacOS\b' }
+if ($leaks.Count -gt 0) {
+    throw ("User-visible restricted branding strings found in src/Views: " + ($leaks | ForEach-Object { "$($_.Filename):$($_.LineNumber)" } -join ', '))
+}
+Write-Host ("REDESIGN_OK=True WP_DARK=" + ($null -ne $wpDark) + " WP_LIGHT=" + ($null -ne $wpLight) + " LEAKS=0")
 '@
 $staScript = $staScript.Replace('EXE_PATH_TOKEN', $exePath).Replace('ROOT_DIR_TOKEN', $rootDir)
 $tmpSta = Join-Path $env:TEMP 'tahoe_verify_sta.ps1'
