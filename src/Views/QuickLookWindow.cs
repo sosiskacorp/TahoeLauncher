@@ -19,7 +19,7 @@ using IOPath = System.IO.Path;
 
 namespace MacOSTahoe
 {
-    public class QuickLookWindow : Window, IThemeRefreshable
+    public partial class QuickLookWindow : Window, IThemeRefreshable
     {
         public static volatile bool Active = false;
 
@@ -614,6 +614,7 @@ namespace MacOSTahoe
 
         private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (HandleRichPreviewKeyDown(e)) return;
             if (e.Key == Key.Escape || e.Key == Key.Space)
             {
                 e.Handled = true;
@@ -637,6 +638,7 @@ namespace MacOSTahoe
 
         private void StopAndClearMedia()
         {
+            DisposeActivePdf();
             _mediaIsPlaying = false;
             if (_activeMediaElement != null)
             {
@@ -695,6 +697,21 @@ namespace MacOSTahoe
                 {
                     return;
                 }
+            }
+
+            if (ext == ".pdf")
+            {
+                if (TryRenderPdfPreview(path)) return;
+            }
+
+            if (ext == ".md")
+            {
+                if (TryRenderMarkdownPreview(path)) return;
+            }
+
+            if (ext == ".zip")
+            {
+                if (TryRenderZipPreview(path)) return;
             }
 
             if (_textExtensions.Contains(ext))
@@ -1002,24 +1019,42 @@ namespace MacOSTahoe
                 Grid.SetRow(bar, 0);
                 wellGrid.Children.Add(bar);
 
-                _textPreviewBox = new TextBox
+                if (_codeExtensions.Contains(ext))
                 {
-                    Text = decoded,
-                    IsReadOnly = true,
-                    AcceptsReturn = true,
-                    FontFamily = _monoFont,
-                    FontSize = 12.2,
-                    Foreground = LiquidGlassTheme.PrimaryTextBrush,
-                    CaretBrush = LiquidGlassTheme.AccentBlueBrush,
-                    Background = Brushes.Transparent,
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(12, 2, 12, 10),
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    TextWrapping = TextWrapping.NoWrap
-                };
-                Grid.SetRow(_textPreviewBox, 1);
-                wellGrid.Children.Add(_textPreviewBox);
+                    RichTextBox rtb = new RichTextBox
+                    {
+                        Document = BuildHighlightedCodeDocument(decoded, LiquidGlassTheme.IsDarkMode),
+                        IsReadOnly = true,
+                        IsDocumentEnabled = false,
+                        Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+                    };
+                    Grid.SetRow(rtb, 1);
+                    wellGrid.Children.Add(rtb);
+                }
+                else
+                {
+                    _textPreviewBox = new TextBox
+                    {
+                        Text = decoded,
+                        IsReadOnly = true,
+                        AcceptsReturn = true,
+                        FontFamily = _monoFont,
+                        FontSize = 12.2,
+                        Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                        CaretBrush = LiquidGlassTheme.AccentBlueBrush,
+                        Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Padding = new Thickness(12, 2, 12, 10),
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        TextWrapping = TextWrapping.NoWrap
+                    };
+                    Grid.SetRow(_textPreviewBox, 1);
+                    wellGrid.Children.Add(_textPreviewBox);
+                }
 
                 well.Child = wellGrid;
                 _previewHost.Children.Add(well);
