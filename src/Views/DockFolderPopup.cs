@@ -74,6 +74,8 @@ namespace MacOSTahoe
         private Border _card;
         private Grid _cardClipHost;
         private Border _topSheen;
+        private System.Windows.Shapes.Polygon _calloutArrow;
+        private TranslateTransform _arrowTransform;
         private ScaleTransform _scaleTransform;
         private TranslateTransform _slideTransform;
 
@@ -157,10 +159,10 @@ namespace MacOSTahoe
 
             _card = new Border
             {
-                Margin = new Thickness(14),
-                CornerRadius = new CornerRadius(20),
+                Margin = new Thickness(14, 14, 14, 18),
+                CornerRadius = new CornerRadius(18),
                 Background = LiquidGlassTheme.CreateCardGlassBrush(true),
-                BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
+                BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush(),
                 BorderThickness = new Thickness(1),
                 Effect = _cardShadow,
                 RenderTransformOrigin = new Point(0.5, 1.0),
@@ -174,11 +176,13 @@ namespace MacOSTahoe
                 double h = _cardClipHost.ActualHeight;
                 if (w > 0.0 && h > 0.0)
                 {
-                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 19.0, 19.0);
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 17.0, 17.0);
                     if (clip.CanFreeze) clip.Freeze();
                     _cardClipHost.Clip = clip;
                 }
             };
+
+            _cardClipHost.Children.Add(LiquidGlassTheme.CreateInnerRimOverlay(new CornerRadius(18)));
 
             _topSheen = new Border
             {
@@ -407,7 +411,26 @@ namespace MacOSTahoe
 
             _cardClipHost.Children.Add(layout);
             _card.Child = _cardClipHost;
-            Content = _card;
+
+            Grid popupRoot = new Grid();
+            popupRoot.Children.Add(_card);
+
+            _arrowTransform = new TranslateTransform(0.0, 0.0);
+            _calloutArrow = new System.Windows.Shapes.Polygon
+            {
+                Points = new PointCollection(new Point[] { new Point(0, 0), new Point(16, 0), new Point(8, 8) }),
+                Fill = LiquidGlassTheme.CreateCardGlassBrush(true),
+                Stroke = LiquidGlassTheme.CreateOuterHairlineBorderBrush(),
+                StrokeThickness = 0.8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 10),
+                RenderTransform = _arrowTransform,
+                IsHitTestVisible = false
+            };
+            popupRoot.Children.Add(_calloutArrow);
+
+            Content = popupRoot;
         }
 
         private Border CreateSortPill(string label, FolderSortMode mode, out TextBlock textBlock)
@@ -499,10 +522,18 @@ namespace MacOSTahoe
 
         public void ApplyThemeVisuals()
         {
+            bool dark = LiquidGlassTheme.IsDarkMode;
             if (_card != null)
             {
-                _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-                _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+                _card.Background = WallpaperVibrancyHelper.CreateBackdropBrushForElement(_card, dark, 0.96);
+                _card.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
+            }
+            if (_calloutArrow != null)
+            {
+                _calloutArrow.Fill = dark
+                    ? LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(242, 34, 38, 48))
+                    : LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(244, 244, 246, 250));
+                _calloutArrow.Stroke = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             }
             if (_topSheen != null) _topSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
             if (_headerIconHost != null)
@@ -611,6 +642,24 @@ namespace MacOSTahoe
 
             Left = targetLeft;
             Top = targetTop;
+
+            if (_arrowTransform != null)
+            {
+                if (!anchorDip.IsEmpty && anchorDip.Width > 0.0)
+                {
+                    double anchorCenterX = anchorDip.Left + anchorDip.Width * 0.5;
+                    double popupCenterX = targetLeft + Width * 0.5;
+                    double offset = anchorCenterX - popupCenterX;
+                    double maxOffset = (Width * 0.5) - 42.0;
+                    if (offset < -maxOffset) offset = -maxOffset;
+                    if (offset > maxOffset) offset = maxOffset;
+                    _arrowTransform.X = offset;
+                }
+                else
+                {
+                    _arrowTransform.X = 0.0;
+                }
+            }
         }
 
         private void RefreshGridContent()

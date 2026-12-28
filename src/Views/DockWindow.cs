@@ -723,6 +723,8 @@ namespace MacOSTahoe
             _dockSlideTransform = new TranslateTransform(0, 0);
             _outerRoot.RenderTransform = _dockSlideTransform;
 
+            double shelfRadius = Math.Max(16.0, Math.Round(BaseIconSize * 0.36));
+
             // Layer 1: Wide soft ambient glass shadow beneath the floating shelf
             _glassShelfShadow = new Border();
             _glassShelfShadow.Height = BaseIconSize + 14;
@@ -730,22 +732,22 @@ namespace MacOSTahoe
             _glassShelfShadow.HorizontalAlignment = HorizontalAlignment.Center;
             _glassShelfShadow.VerticalAlignment = VerticalAlignment.Bottom;
             _glassShelfShadow.Margin = new Thickness(0, 0, 0, 8);
-            _glassShelfShadow.CornerRadius = new CornerRadius(22);
+            _glassShelfShadow.CornerRadius = new CornerRadius(shelfRadius);
             _glassShelfShadow.Background = _shelfAmbientBackingBrush;
             _glassShelfShadow.Effect = _shelfAmbientShadowEffect;
             _glassShelfShadow.IsHitTestVisible = false;
             _outerRoot.Children.Add(_glassShelfShadow);
 
-            // Layer 2: Multi-stop refractive Tahoe Liquid Glass shelf + inner top 1px specular sheen
+            // Layer 2: Multi-stop refractive Tahoe Liquid Glass shelf + wallpaper vibrancy + 2-layer hairline rim
             _glassShelf = new Border();
             _glassShelf.Height = BaseIconSize + 14;
             _glassShelf.Width = 300.0;
             _glassShelf.HorizontalAlignment = HorizontalAlignment.Center;
             _glassShelf.VerticalAlignment = VerticalAlignment.Bottom;
             _glassShelf.Margin = new Thickness(0, 0, 0, 8);
-            _glassShelf.CornerRadius = new CornerRadius(22);
+            _glassShelf.CornerRadius = new CornerRadius(shelfRadius);
             _glassShelf.Background = LiquidGlassTheme.CreateGlassBrush(172, 206);
-            _glassShelf.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            _glassShelf.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             _glassShelf.BorderThickness = new Thickness(1.0);
             _glassShelf.Effect = _shelfContactShadowEffect;
             _glassShelf.IsHitTestVisible = false;
@@ -754,18 +756,14 @@ namespace MacOSTahoe
             shelfInner.IsHitTestVisible = false;
 
             _glassShelfSheen = new Border();
-            _glassShelfSheen.Height = 24.0;
+            _glassShelfSheen.Height = 22.0;
             _glassShelfSheen.VerticalAlignment = VerticalAlignment.Top;
-            _glassShelfSheen.CornerRadius = new CornerRadius(21, 21, 6, 6);
+            _glassShelfSheen.CornerRadius = new CornerRadius(shelfRadius - 1.0, shelfRadius - 1.0, 6, 6);
             _glassShelfSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
             _glassShelfSheen.IsHitTestVisible = false;
             shelfInner.Children.Add(_glassShelfSheen);
 
-            Border innerTopHighlight = new Border();
-            innerTopHighlight.CornerRadius = new CornerRadius(21);
-            innerTopHighlight.BorderBrush = _innerTopRimBrush;
-            innerTopHighlight.BorderThickness = new Thickness(0, 1, 0, 0);
-            innerTopHighlight.IsHitTestVisible = false;
+            Border innerTopHighlight = LiquidGlassTheme.CreateInnerRimOverlay(new CornerRadius(shelfRadius));
             shelfInner.Children.Add(innerTopHighlight);
 
             _glassShelf.Child = shelfInner;
@@ -797,15 +795,15 @@ namespace MacOSTahoe
 
             _tooltipPill = new Border();
             _tooltipPill.HorizontalAlignment = HorizontalAlignment.Center;
-            _tooltipPill.Background = LiquidGlassTheme.CreateGlassBrush(232, 246);
-            _tooltipPill.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            _tooltipPill.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
+            _tooltipPill.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             _tooltipPill.BorderThickness = new Thickness(1);
-            _tooltipPill.CornerRadius = new CornerRadius(9);
-            _tooltipPill.Padding = new Thickness(12, 5, 12, 5);
+            _tooltipPill.CornerRadius = new CornerRadius(7);
+            _tooltipPill.Padding = new Thickness(10, 3.5, 10, 3.5);
 
             _tooltipText = new TextBlock();
-            _tooltipText.Foreground = Brushes.White;
-            _tooltipText.FontSize = 12.5;
+            _tooltipText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            _tooltipText.FontSize = 12.0;
             _tooltipText.FontWeight = FontWeights.SemiBold;
             _tooltipPill.Child = _tooltipText;
             _tooltipContainer.Children.Add(_tooltipPill);
@@ -850,17 +848,53 @@ namespace MacOSTahoe
 
         private void ApplyDockThemeVisuals()
         {
+            bool dark = LiquidGlassTheme.IsDarkMode;
+            double shelfRadius = Math.Max(16.0, Math.Round(BaseIconSize * 0.36));
+            if (_glassShelfShadow != null)
+            {
+                _glassShelfShadow.CornerRadius = new CornerRadius(shelfRadius);
+            }
             if (_glassShelf != null)
             {
-                _glassShelf.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+                _glassShelf.CornerRadius = new CornerRadius(shelfRadius);
+                _glassShelf.Background = WallpaperVibrancyHelper.CreateBackdropBrushForElement(_glassShelf, dark, 0.90);
+                _glassShelf.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             }
             if (_glassShelfSheen != null)
             {
+                _glassShelfSheen.CornerRadius = new CornerRadius(shelfRadius - 1.0, shelfRadius - 1.0, 6, 6);
                 _glassShelfSheen.Background = LiquidGlassTheme.CreateTopSheenBrush();
             }
             if (_tooltipPill != null)
             {
-                _tooltipPill.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+                _tooltipPill.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
+                _tooltipPill.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
+            }
+            if (_tooltipText != null)
+            {
+                _tooltipText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
+            }
+            Brush dotBrush = dark
+                ? LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(232, 255, 255, 255))
+                : LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(204, 30, 32, 40));
+            Brush sepBrush = dark
+                ? LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255))
+                : LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 0, 0, 0));
+            if (ShellController.Instance != null && ShellController.Instance.DockItems != null)
+            {
+                for (int i = 0; i < ShellController.Instance.DockItems.Count; i++)
+                {
+                    DockAppItem it = ShellController.Instance.DockItems[i];
+                    if (it.IsSeparator && it.RootContainer != null)
+                    {
+                        Border sepB = it.RootContainer as Border;
+                        if (sepB != null) sepB.Background = sepBrush;
+                    }
+                    else if (it.RunningDot != null)
+                    {
+                        it.RunningDot.Background = dotBrush;
+                    }
+                }
             }
         }
 
@@ -892,15 +926,18 @@ namespace MacOSTahoe
             }
             double shelfW = Math.Max(200.0, initialRowW + 24.0);
             double shelfH = BaseIconSize + 14;
+            double shelfRadius = Math.Max(16.0, Math.Round(BaseIconSize * 0.36));
             if (_glassShelfShadow != null)
             {
                 _glassShelfShadow.Height = shelfH;
                 _glassShelfShadow.Width = shelfW;
+                _glassShelfShadow.CornerRadius = new CornerRadius(shelfRadius);
             }
             if (_glassShelf != null)
             {
                 _glassShelf.Height = shelfH;
                 _glassShelf.Width = shelfW;
+                _glassShelf.CornerRadius = new CornerRadius(shelfRadius);
             }
 
             if (ShellController.Instance != null && ShellController.Instance.DockItems != null)
@@ -910,19 +947,23 @@ namespace MacOSTahoe
                     _itemsPanel.Children.Add(CreateDockItemElement(item));
                 }
             }
+            ApplyDockThemeVisuals();
             OnScanRunningWindows(null, EventArgs.Empty);
         }
 
         private FrameworkElement CreateDockItemElement(DockAppItem item)
         {
+            bool dark = LiquidGlassTheme.IsDarkMode;
             if (item.IsSeparator)
             {
                 Border sep = new Border();
                 sep.Width = 1;
-                sep.Height = Math.Max(28, BaseIconSize - 12);
-                sep.VerticalAlignment = VerticalAlignment.Bottom;
-                sep.Margin = new Thickness(7, 0, 7, 6);
-                sep.Background = _separatorBrush;
+                sep.Height = Math.Max(24.0, Math.Round(BaseIconSize * 0.66));
+                sep.VerticalAlignment = VerticalAlignment.Center;
+                sep.Margin = new Thickness(6, 0, 6, 0);
+                sep.Background = dark
+                    ? LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(62, 255, 255, 255))
+                    : LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(46, 0, 0, 0));
                 item.RootContainer = sep;
                 return sep;
             }
@@ -961,15 +1002,17 @@ namespace MacOSTahoe
             wrapper.Children.Add(img);
 
             Border dot = new Border();
-            dot.Width = 4.5;
-            dot.Height = 4.5;
-            dot.CornerRadius = new CornerRadius(2.5);
-            dot.Background = _runningDotBrush;
+            dot.Width = 4.0;
+            dot.Height = 4.0;
+            dot.CornerRadius = new CornerRadius(2.0);
+            dot.Background = dark
+                ? LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(232, 255, 255, 255))
+                : LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(204, 30, 32, 40));
             dot.HorizontalAlignment = HorizontalAlignment.Center;
             dot.VerticalAlignment = VerticalAlignment.Bottom;
-            dot.Margin = new Thickness(0, 0, 0, -6);
+            dot.Margin = new Thickness(0, 0, 0, -5.0);
             dot.Visibility = item.IsRunning ? Visibility.Visible : Visibility.Hidden;
-            dot.Effect = _dotGlowEffect;
+            dot.Effect = dark ? _dotGlowEffect : null;
             wrapper.Children.Add(dot);
 
             container.Child = wrapper;

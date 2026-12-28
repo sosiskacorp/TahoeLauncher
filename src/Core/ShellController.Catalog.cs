@@ -137,6 +137,120 @@ namespace MacOSTahoe
             return null;
         }
 
+        private static BitmapSource NormalizeToSquircleTileIfNeeded(BitmapSource rawIcon)
+        {
+            if (rawIcon == null) return null;
+            bool shouldNormalize = ShellController.Instance == null ||
+                                   ShellController.Instance.Config == null ||
+                                   ShellController.Instance.Config.NormalizeWin32DockIcons;
+            if (!shouldNormalize) return rawIcon;
+
+            try
+            {
+                FormatConvertedBitmap bgra = new FormatConvertedBitmap(rawIcon, PixelFormats.Bgra32, null, 0);
+                int w = bgra.PixelWidth;
+                int h = bgra.PixelHeight;
+                if (w < 24 || h < 24) return rawIcon;
+
+                int stride = w * 4;
+                byte[] pixels = new byte[h * stride];
+                bgra.CopyPixels(pixels, stride, 0);
+
+                // Measure interior opacity ratio and corner alpha to detect modern rounded-square tiles vs jagged shapes.
+                int innerOpaque = 0;
+                int innerTotal = 0;
+                long sumR = 0, sumG = 0, sumB = 0;
+                int x0 = (int)(w * 0.14);
+                int x1 = (int)(w * 0.86);
+                int y0 = (int)(h * 0.14);
+                int y1 = (int)(h * 0.86);
+
+                for (int y = y0; y < y1; y += 2)
+                {
+                    int row = y * stride;
+                    for (int x = x0; x < x1; x += 2)
+                    {
+                        int p = row + x * 4;
+                        byte a = pixels[p + 3];
+                        innerTotal++;
+                        if (a > 180)
+                        {
+                            innerOpaque++;
+                            sumB += pixels[p];
+                            sumG += pixels[p + 1];
+                            sumR += pixels[p + 2];
+                        }
+                    }
+                }
+
+                if (innerTotal == 0 || innerOpaque == 0) return rawIcon;
+                double fillRatio = (double)innerOpaque / (double)innerTotal;
+
+                // Sample 4 extreme corners: modern full-bleed square or squircle icons usually have low corner alpha
+                // and very high interior fill (>0.78). Leave those crisp icons untouched.
+                int cornerOpaque = 0;
+                int[] cxs = new int[] { 2, w - 3, 2, w - 3 };
+                int[] cys = new int[] { 2, 2, h - 3, h - 3 };
+                for (int c = 0; c < 4; c++)
+                {
+                    int cp = cys[c] * stride + cxs[c] * 4;
+                    if (pixels[cp + 3] > 180) cornerOpaque++;
+                }
+
+                if (fillRatio >= 0.78 && cornerOpaque == 0)
+                {
+                    return rawIcon;
+                }
+
+                double avgR = (double)sumR / innerOpaque;
+                double avgG = (double)sumG / innerOpaque;
+                double avgB = (double)sumB / innerOpaque;
+
+                // Softly blend average hue with clean frosted white/slate so jagged glyphs sit harmoniously.
+                Color topColor = Color.FromRgb(
+                    (byte)Math.Min(255, avgR * 0.22 + 238.0 * 0.78),
+                    (byte)Math.Min(255, avgG * 0.22 + 240.0 * 0.78),
+                    (byte)Math.Min(255, avgB * 0.22 + 246.0 * 0.78));
+                Color botColor = Color.FromRgb(
+                    (byte)Math.Min(255, avgR * 0.30 + 206.0 * 0.70),
+                    (byte)Math.Min(255, avgG * 0.30 + 210.0 * 0.70),
+                    (byte)Math.Min(255, avgB * 0.30 + 222.0 * 0.70));
+
+                const int outSize = 128;
+                const double tileInset = 6.0;
+                const double tileSize = outSize - tileInset * 2.0; // 116
+                const double tileRadius = tileSize * 0.2237;       // ~26px canonical squircle ratio
+
+                DrawingVisual dv = new DrawingVisual();
+                using (DrawingContext dc = dv.RenderOpen())
+                {
+                    Rect tileRect = new Rect(tileInset, tileInset, tileSize, tileSize);
+                    LinearGradientBrush bgBrush = new LinearGradientBrush(topColor, botColor, new Point(0, 0), new Point(0, 1));
+                    Pen rimPen = new Pen(new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)), 1.2);
+                    Pen outerPen = new Pen(new SolidColorBrush(Color.FromArgb(42, 0, 0, 0)), 0.8);
+
+                    dc.DrawRoundedRectangle(bgBrush, outerPen, tileRect, tileRadius, tileRadius);
+
+                    Rect innerRimRect = new Rect(tileInset + 1.0, tileInset + 1.0, tileSize - 2.0, tileSize - 2.0);
+                    dc.DrawRoundedRectangle(null, rimPen, innerRimRect, tileRadius - 1.0, tileRadius - 1.0);
+
+                    double glyphSize = tileSize * 0.68;
+                    double gx = (outSize - glyphSize) * 0.5;
+                    double gy = (outSize - glyphSize) * 0.5;
+                    dc.DrawImage(rawIcon, new Rect(gx, gy, glyphSize, glyphSize));
+                }
+
+                RenderTargetBitmap rtb = new RenderTargetBitmap(outSize, outSize, 96.0, 96.0, PixelFormats.Pbgra32);
+                rtb.Render(dv);
+                if (rtb.CanFreeze) rtb.Freeze();
+                return rtb;
+            }
+            catch
+            {
+                return rawIcon;
+            }
+        }
+
         public ImageSource ExtractHighResIcon(string filePath, int iconIndex)
         {
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return null;
@@ -164,8 +278,9 @@ namespace MacOSTahoe
                     {
                         if (!isSmallPadded)
                         {
-                            lock (_iconLock) { _exeIconCache[cacheKey] = src; }
-                            return src;
+                            BitmapSource norm = NormalizeToSquircleTileIfNeeded(src);
+                            lock (_iconLock) { _exeIconCache[cacheKey] = norm; }
+                            return norm;
                         }
                         paddedFallback = src;
                     }
@@ -198,8 +313,9 @@ namespace MacOSTahoe
                     BitmapSource jumbo = TryExtractFromShellImageList(shfi.iIcon, NativeMethods.SHIL_JUMBO, out jumboPadded);
                     if (jumbo != null && !jumboPadded)
                     {
-                        lock (_iconLock) { _exeIconCache[cacheKey] = jumbo; }
-                        return jumbo;
+                        BitmapSource norm = NormalizeToSquircleTileIfNeeded(jumbo);
+                        lock (_iconLock) { _exeIconCache[cacheKey] = norm; }
+                        return norm;
                     }
                     if (paddedFallback == null && jumbo != null) paddedFallback = jumbo;
 
@@ -207,8 +323,9 @@ namespace MacOSTahoe
                     BitmapSource extraLarge = TryExtractFromShellImageList(shfi.iIcon, NativeMethods.SHIL_EXTRALARGE, out extraPadded);
                     if (extraLarge != null)
                     {
-                        lock (_iconLock) { _exeIconCache[cacheKey] = extraLarge; }
-                        return extraLarge;
+                        BitmapSource norm = NormalizeToSquircleTileIfNeeded(extraLarge);
+                        lock (_iconLock) { _exeIconCache[cacheKey] = norm; }
+                        return norm;
                     }
                 }
             }
@@ -221,13 +338,14 @@ namespace MacOSTahoe
                 {
                     if (ico != null)
                     {
-                        ImageSource src = Imaging.CreateBitmapSourceFromHIcon(
+                        BitmapSource raw = Imaging.CreateBitmapSourceFromHIcon(
                             ico.Handle,
                             Int32Rect.Empty,
                             BitmapSizeOptions.FromEmptyOptions());
-                        if (!src.IsFrozen) src.Freeze();
-                        lock (_iconLock) { _exeIconCache[cacheKey] = src; }
-                        return src;
+                        if (!raw.IsFrozen) raw.Freeze();
+                        BitmapSource norm = NormalizeToSquircleTileIfNeeded(raw);
+                        lock (_iconLock) { _exeIconCache[cacheKey] = norm; }
+                        return norm;
                     }
                 }
             }
