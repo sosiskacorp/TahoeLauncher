@@ -64,6 +64,7 @@ namespace MacOSTahoe
         public ClipboardHistoryWindow ClipboardHistory;
         public DockFolderPopup DockFolderPopup;
         public Window NightShiftOverlay;
+        public NotificationBannerWindow NotificationBanner;
         public readonly List<SecondaryTopBarWindow> SecondaryTopBars = new List<SecondaryTopBarWindow>();
         public List<StageGroup> CurrentStageGroups = new List<StageGroup>();
         public StageGroup ActiveStageGroup = null;
@@ -792,6 +793,14 @@ namespace MacOSTahoe
                 DesktopOrganizer.StartDesktopWatchers(OnDesktopFilesystemChanged);
             }
             catch { }
+            try
+            {
+                BrightnessHelper.InitializeAsync(delegate(int cur, bool hw)
+                {
+                    if (cur >= 0) SimulatedBrightness = cur;
+                });
+            }
+            catch { }
 
             if (Config.EnableStageManager)
             {
@@ -850,6 +859,7 @@ namespace MacOSTahoe
                     {
                         if (TopBar != null) TopBar.UpdateDimensionsForScreen();
                         SyncSecondaryTopBars();
+                        if (NotificationBanner != null) NotificationBanner.UpdatePosition();
                         if (Dock != null) Dock.UpdateDimensionsForScreen();
                         if (DesktopWidgets != null) DesktopWidgets.UpdateDimensionsForScreen();
                         if (DesktopStacks != null) DesktopStacks.UpdateDimensionsForScreen();
@@ -1235,6 +1245,11 @@ namespace MacOSTahoe
                 {
                     NightShiftOverlay.Close();
                     NightShiftOverlay = null;
+                }
+                if (NotificationBanner != null)
+                {
+                    try { NotificationBanner.Close(); } catch { }
+                    NotificationBanner = null;
                 }
                 CloseSecondaryTopBars();
                 NativeMethods.SetDesktopIconsVisible(true);
@@ -1664,6 +1679,7 @@ namespace MacOSTahoe
             {
                 RefreshThemeTarget(SecondaryTopBars[i]);
             }
+            RefreshThemeTarget(NotificationBanner);
 
             if (ControlCenter != null)
             {
@@ -1867,10 +1883,66 @@ namespace MacOSTahoe
             catch { }
         }
 
+        public void ShowNotification(string title, string message, string appName = "Tahoe", string sfIcon = "info", Action onClick = null, bool bypassFocus = false)
+        {
+            try
+            {
+                bool enabled = (Config == null || Config.EnableNotificationBanners);
+                if (!enabled) return;
+                bool silent = (Config != null && Config.FocusModeEnabled && !bypassFocus);
+
+                Application app = Application.Current;
+                Dispatcher disp = app != null ? app.Dispatcher : null;
+                Action work = delegate
+                {
+                    if (NotificationBanner == null)
+                    {
+                        NotificationBanner = new NotificationBannerWindow();
+                    }
+                    NotificationBanner.EnqueueNotification(title, message, appName, sfIcon, onClick, silent);
+                };
+                if (disp != null && !disp.HasShutdownStarted && !disp.CheckAccess())
+                {
+                    disp.BeginInvoke(work);
+                }
+                else
+                {
+                    work();
+                }
+            }
+            catch { }
+        }
+
         public void SetBrightnessOverlay(double percent)
         {
-            SimulatedBrightness = Math.Max(20.0, Math.Min(100.0, percent));
-            double dimOpacity = (100.0 - SimulatedBrightness) / 115.0;
+            double minPct = BrightnessHelper.HasHardwareSupport ? 5.0 : 20.0;
+            SimulatedBrightness = Math.Max(minPct, Math.Min(100.0, percent));
+
+            BrightnessHelper.SetBrightnessAsync((int)Math.Round(SimulatedBrightness), delegate(bool hwApplied)
+            {
+                Application app = Application.Current;
+                Dispatcher disp = app != null ? app.Dispatcher : null;
+                Action updateFallback = delegate
+                {
+                    if (hwApplied)
+                    {
+                        if (ScreenDimOverlay != null && ScreenDimOverlay.IsVisible)
+                            ScreenDimOverlay.Hide();
+                        return;
+                    }
+                    ApplySoftwareDimOverlay(SimulatedBrightness);
+                };
+                if (disp != null && !disp.HasShutdownStarted)
+                {
+                    disp.BeginInvoke(updateFallback);
+                }
+            });
+        }
+
+        private void ApplySoftwareDimOverlay(double percent)
+        {
+            double clamped = Math.Max(20.0, Math.Min(100.0, percent));
+            double dimOpacity = (100.0 - clamped) / 115.0;
             if (dimOpacity <= 0.02)
             {
                 if (ScreenDimOverlay != null && ScreenDimOverlay.IsVisible)

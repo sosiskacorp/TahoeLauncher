@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -28,7 +28,7 @@ using WpfPath = System.Windows.Shapes.Path;
 
 namespace MacOSTahoe
 {
-    public class TopBarWindow : Window, IThemeRefreshable
+    public partial class TopBarWindow : Window, IThemeRefreshable
     {
         private TextBlock _activeAppText;
         private TextBlock _clockText;
@@ -55,6 +55,15 @@ namespace MacOSTahoe
         private TextBlock _cpuMemText;
         private Border _focusIndicator;
         private Border _focusIconHost;
+        private Border _batteryBtn;
+        private Border _batteryFill;
+        private TextBlock _batteryText;
+        private TextBlock _batteryBolt;
+        private int _powerPollCounter = 0;
+        private bool _lowBatteryNotified = false;
+        private StackPanel _appMenusStack;
+        private IntPtr _lastGlobalMenuHwnd = IntPtr.Zero;
+        private bool _showingGlobalAppMenu = false;
         private Popup _activeMenuPopup;
         private Border _activeMenuButton;
         private FrameworkElement _lastMenuClosedTarget;
@@ -226,938 +235,6 @@ namespace MacOSTahoe
             _hotCornerTimer.Start();
         }
 
-        private void OnSourceInitialized(object sender, EventArgs e)
-        {
-            NativeMethods.HideNativeTaskbars();
-            NativeMethods.MakeToolWindow(this, true);
-            NativeMethods.EnableBlur(this, 0x9916161E);
-            RegisterAppBar();
-            if (!_suspendedForFullscreen &&
-                (ShellController.Instance == null || !ShellController.Instance.IsFullscreenUiHidden))
-            {
-                EnforceWorkArea();
-            }
-            else
-            {
-                ForceHideNativeTaskbarsForFullscreen();
-            }
-
-            WindowInteropHelper helper = new WindowInteropHelper(this);
-            _hwndSource = HwndSource.FromHwnd(helper.Handle);
-            if (_hwndSource != null) _hwndSource.AddHook(WndProc);
-
-            _kbHook = new KeyboardHookHost(KeyboardHookCallback);
-            _kbHook.Start();
-        }
-
-        private static bool IsPhysicalWinDown()
-        {
-            return ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0) ||
-                   ((NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0);
-        }
-
-        private static bool IsPhysicalAltDown()
-        {
-            return ((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) ||
-                   ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0) ||
-                   ((NativeMethods.GetAsyncKeyState(0xA5) & 0x8000) != 0);
-        }
-
-        /// <summary>Runs on the dedicated hook thread; returns true to swallow the key.</summary>
-        private bool KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
-        {
-            if (nCode >= 0 && ShellController.Instance != null)
-            {
-                int msg = wParam.ToInt32();
-                int vkCode = Marshal.ReadInt32(lParam);
-                int flags = Marshal.ReadInt32(lParam, 8);
-                bool injected = (flags & 0x10) != 0;
-                // Ignore only the keys this shell injected itself (tagged in dwExtraInfo); input
-                // from AutoHotkey, PowerToys, RDP or on-screen keyboards must keep working.
-                long extraInfo = Marshal.ReadIntPtr(lParam, 16).ToInt64();
-                bool ownInjection = injected && extraInfo != 0 &&
-                                    extraInfo == (long)NativeMethods.SelfInjected.ToUInt64();
-
-                if (!ownInjection)
-                {
-                    bool isWinKey = (vkCode == 0x5B || vkCode == 0x5C);
-                    bool isKeyDown = (msg == 0x0100 || msg == 0x0104);
-                    bool isKeyUp = (msg == 0x0101 || msg == 0x0105);
-
-                    if (isWinKey)
-                    {
-                        if (isKeyDown)
-                        {
-                            bool thisWinAlreadyDown = (NativeMethods.GetAsyncKeyState(vkCode) & 0x8000) != 0;
-                            if (!_winKeyDown || !thisWinAlreadyDown)
-                            {
-                                _winKeyDown = true;
-                                _otherKeyWhileWin = false;
-                            }
-                        }
-                        else if (isKeyUp)
-                        {
-                            bool soloTap = (_winKeyDown && !_otherKeyWhileWin);
-                            _winKeyDown = false;
-                            _otherKeyWhileWin = false;
-                            if (soloTap &&
-                                ShellController.Instance.Config.InterceptWinKey &&
-                                !ShellController.Instance.IsFullscreenUiHidden)
-                            {
-                                NativeMethods.SelfKey(0xFF, 0);
-                                NativeMethods.SelfKey(0xFF, 2);
-                                Dispatcher.BeginInvoke(new Action(delegate
-                                {
-                                    ShellController.Instance.ToggleLaunchpad();
-                                }));
-                            }
-                        }
-                    }
-                    else
-                    {
-                        if (_winKeyDown && !IsPhysicalWinDown())
-                        {
-                            // Win KEYUP was swallowed by a privileged/system surface (e.g. Win+Tab Task View,
-                            // Win+L, Win+Shift+S, UAC). Reconcile immediately with kernel key state.
-                            _winKeyDown = false;
-                            _otherKeyWhileWin = false;
-                        }
-
-                        if (isKeyUp)
-                        {
-                            if (_winKeyDown)
-                            {
-                                _otherKeyWhileWin = true;
-                            }
-
-                            if (vkCode == 0x09)
-                            {
-                                bool isAltDown = ((flags & 0x20) != 0) || IsPhysicalAltDown();
-                                if (_swallowNextTabUp || _appSwitcherPending || isAltDown || AppSwitcherWindow.Active)
-                                {
-                                    _swallowNextTabUp = false;
-                                    return true;
-                                }
-                            }
-
-                            if (vkCode == 0x12 || vkCode == 0xA4 || vkCode == 0xA5)
-                            {
-                                // Only commit when an Alt+Tab session is pending or active. Let the
-                                // physical Alt key-up pass through cleanly instead of injecting
-                                // synthetic Alt/Ctrl/Shift releases that break rapid follow-up chords.
-                                if (_appSwitcherPending || AppSwitcherWindow.Active)
-                                {
-                                    _appSwitcherPending = false;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.CommitAppSwitcher();
-                                    }));
-                                }
-                            }
-                        }
-                        else if (isKeyDown)
-                        {
-                            if (_winKeyDown)
-                            {
-                                _otherKeyWhileWin = true;
-                            }
-
-                            if ((_appSwitcherPending || _swallowNextTabUp) && !AppSwitcherWindow.Active)
-                            {
-                                bool altContextDown = (msg == 0x0104) || ((flags & 0x20) != 0) || IsPhysicalAltDown();
-                                if (!altContextDown)
-                                {
-                                    _appSwitcherPending = false;
-                                    if (vkCode != 0x09) _swallowNextTabUp = false;
-                                }
-                            }
-
-                            // Hotkey: Win + Shift + A -> Launcher Settings Hub
-                            if (vkCode == 0x41) // 'A'
-                            {
-                                bool isWinDown = IsPhysicalWinDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-
-                                if (isWinDown && isShiftDown)
-                                {
-                                    _otherKeyWhileWin = true;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ShowLauncherSettings();
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Alt + Space -> Quick Spotlight Search; Space -> Quick Look
-                            if (vkCode == 0x20) // Space
-                            {
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isWinDown)
-                                {
-                                    // Win + Space is Windows language switching: NEVER intercept, let it pass to Windows!
-                                    _otherKeyWhileWin = true;
-                                }
-                                else
-                                {
-                                    // Must actually have Alt pressed down (WM_SYSKEYDOWN 0x0104 or LLKHF_ALTDOWN 0x20)
-                                    bool altFlag = (msg == 0x0104) || ((flags & 0x20) != 0);
-                                    bool isAltDown = altFlag && (((NativeMethods.GetAsyncKeyState(0x12) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA4) & 0x8000) != 0));
-                                    bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                    bool anyAlt = altFlag || IsPhysicalAltDown();
-                                    bool anyShift = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-
-                                    if (isAltDown && !isCtrlDown)
-                                    {
-                                        Dispatcher.BeginInvoke(new Action(delegate
-                                        {
-                                            NativeMethods.ClearKeyboardModifiers();
-                                            ShellController.Instance.ToggleSpotlight();
-                                        }));
-                                        return true;
-                                    }
-                                    if (!anyAlt && !isCtrlDown && !anyShift)
-                                    {
-                                        bool qlActive = QuickLookWindow.Active;
-                                        bool canOpenQl = (!qlActive &&
-                                            ShellController.Instance != null &&
-                                            !ShellController.Instance.IsFullscreenUiHidden &&
-                                            ShellController.Instance.Config != null &&
-                                            ShellController.Instance.Config.EnableQuickLookSpace);
-                                        if (qlActive || canOpenQl)
-                                        {
-                                            IntPtr fg = NativeMethods.GetForegroundWindow();
-                                            if (fg != IntPtr.Zero)
-                                            {
-                                                if (qlActive && ShellController.Instance != null && fg == ShellController.Instance.QuickLookHwnd)
-                                                {
-                                                    Dispatcher.BeginInvoke(new Action(delegate
-                                                    {
-                                                        if (ShellController.Instance != null && ShellController.Instance.QuickLook != null)
-                                                        {
-                                                            ShellController.Instance.QuickLook.HideAnimated();
-                                                        }
-                                                    }));
-                                                    return true;
-                                                }
-                                                string cls = NativeMethods.GetClassNameSafe(fg);
-                                                if (cls == "Progman" || cls == "WorkerW" || cls == "CabinetWClass" || cls == "ExploreWClass")
-                                                {
-                                                    string focusCls = NativeMethods.GetFocusedControlClassName(fg);
-                                                    if (focusCls == "SysListView32" || focusCls == "DirectUIHWND")
-                                                    {
-                                                        if (qlActive)
-                                                        {
-                                                            Dispatcher.BeginInvoke(new Action(delegate
-                                                            {
-                                                                if (ShellController.Instance != null && ShellController.Instance.QuickLook != null)
-                                                                {
-                                                                    ShellController.Instance.QuickLook.HideAnimated();
-                                                                }
-                                                            }));
-                                                            return true;
-                                                        }
-                                                        Dispatcher.BeginInvoke(new Action(delegate
-                                                        {
-                                                            if (ShellController.Instance != null)
-                                                            {
-                                                                ShellController.Instance.TriggerQuickLookFromActiveSurface();
-                                                            }
-                                                        }));
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Hotkey: Ctrl + Alt + V -> Clipboard History
-                            if (vkCode == 0x56) // 'V'
-                            {
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
-                                {
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ToggleClipboardHistory();
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Ctrl + Alt + S -> Toggle Desktop Stacks
-                            if (vkCode == 0x53) // 'S'
-                            {
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
-                                {
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ToggleDesktopStacks();
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Ctrl + Alt + O -> Sort Desktop Icons
-                            if (vkCode == 0x4F) // 'O'
-                            {
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
-                                {
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        string sortMode = (ShellController.Instance.Config != null && !string.IsNullOrEmpty(ShellController.Instance.Config.DesktopSortMode))
-                                            ? ShellController.Instance.Config.DesktopSortMode
-                                            : "Kind";
-                                        ShellController.Instance.SortDesktop(sortMode);
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Win + B -> Background Tasks & System Tray
-                            if (vkCode == 0x42)
-                            {
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isWinDown)
-                                {
-                                    _otherKeyWhileWin = true;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ToggleBackgroundTasks();
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Win + Ctrl + D -> Create new Space
-                            //         Win + Alt + D -> Toggle Dock auto-hide
-                            if (vkCode == 0x44) // 'D'
-                            {
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isWinDown && isCtrlDown && !isAltDown && !isShiftDown)
-                                {
-                                    _otherKeyWhileWin = true;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.CreateNewSpace();
-                                    }));
-                                    return true;
-                                }
-                                if (isAltDown && isWinDown && !isCtrlDown)
-                                {
-                                    _otherKeyWhileWin = true;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ToggleDockAutoHide();
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Win + Ctrl + F4 -> Close current Space
-                            if (vkCode == 0x73) // F4
-                            {
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isWinDown && isCtrlDown && !isAltDown)
-                                {
-                                    _otherKeyWhileWin = true;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.CloseSpace(ShellController.Instance.Config.CurrentSpaceIndex);
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Unmodified F3 -> Mission Control (disabled inside fullscreen apps)
-                            if (vkCode == 0x72)
-                            {
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (!isCtrlDown && !isAltDown && !isShiftDown && !isWinDown && !ShellController.Instance.IsFullscreenUiHidden)
-                                {
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ToggleWindowSwitcher();
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Ctrl + Alt + Up -> Mission Control
-                            if (vkCode == 0x26)
-                            {
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
-                                {
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ToggleWindowSwitcher();
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Ctrl + Alt + Down -> App Exposé
-                            if (vkCode == 0x28)
-                            {
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isCtrlDown && isAltDown && !isShiftDown && !isWinDown)
-                                {
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ToggleAppExpose();
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Win + Ctrl + Left/Right or Ctrl + Alt + Left/Right -> Switch Spaces
-                            if (vkCode == 0x25 || vkCode == 0x27)
-                            {
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isAltDown = IsPhysicalAltDown();
-                                bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                bool winCtrlCombo = isCtrlDown && isWinDown && !isAltDown && !isShiftDown;
-                                bool ctrlAltCombo = isCtrlDown && isAltDown && !isWinDown && !isShiftDown;
-                                if (winCtrlCombo || ctrlAltCombo)
-                                {
-                                    if (isWinDown) _otherKeyWhileWin = true;
-                                    int diff = (vkCode == 0x27) ? 1 : -1;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        LauncherConfig cfg = ShellController.Instance.Config;
-                                        int current = cfg.CurrentSpaceIndex < 0 ? 0 : cfg.CurrentSpaceIndex;
-                                        int target = current + diff;
-                                        if (target < 0) return;
-                                        ShellController.Instance.SwitchToSpace(target);
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // Hotkey: Alt + Tab -> macOS Command+Tab App Switcher HUD
-                            if (vkCode == 0x09)
-                            {
-                                bool isAltDown = (msg == 0x0104) || ((flags & 0x20) != 0) || IsPhysicalAltDown();
-                                if (isAltDown)
-                                {
-                                    bool isWinDown = IsPhysicalWinDown();
-                                    if (!isWinDown)
-                                    {
-                                        bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                        _appSwitcherPending = true;
-                                        _swallowNextTabUp = true;
-                                        Dispatcher.BeginInvoke(new Action(delegate
-                                        {
-                                            ShellController.Instance.ShowAppSwitcher(isShiftDown, true);
-                                        }));
-                                        return true;
-                                    }
-                                    KeyboardHookHost.TraceAsync("Alt+Tab passed through because Win down (msg=0x" + msg.ToString("X") + " flags=0x" + flags.ToString("X") + ")");
-                                }
-                            }
-
-                            // Hotkey: Alt + ` (Ё) -> cycle the windows of the current app.
-                            // While the Cmd+Tab panel is open the same key steps backwards,
-                            // exactly like macOS.
-                            if (vkCode == 0xC0)
-                            {
-                                bool isAltDown = (msg == 0x0104) || ((flags & 0x20) != 0) || IsPhysicalAltDown();
-                                bool isCtrlDown = ((NativeMethods.GetAsyncKeyState(0x11) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA2) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA3) & 0x8000) != 0);
-                                bool isWinDown = IsPhysicalWinDown();
-                                if (isAltDown && !isCtrlDown && !isWinDown)
-                                {
-                                    bool isShiftDown = ((NativeMethods.GetAsyncKeyState(0x10) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA0) & 0x8000) != 0) || ((NativeMethods.GetAsyncKeyState(0xA1) & 0x8000) != 0);
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        if (AppSwitcherWindow.Active) ShellController.Instance.ShowAppSwitcher(true, true);
-                                        else ShellController.Instance.CycleWindowsOfCurrentApp(isShiftDown);
-                                    }));
-                                    return true;
-                                }
-                            }
-
-                            // When App Switcher HUD is open: arrows step, Enter confirms, Q quits, H hides, Esc cancels
-                            if (AppSwitcherWindow.Active)
-                            {
-                                if (vkCode == 0x25) // Left arrow -> step back
-                                {
-                                    bool holdAlt = _appSwitcherPending;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ShowAppSwitcher(true, holdAlt);
-                                    }));
-                                    return true;
-                                }
-                                if (vkCode == 0x27) // Right arrow -> step forward
-                                {
-                                    bool holdAlt = _appSwitcherPending;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.ShowAppSwitcher(false, holdAlt);
-                                    }));
-                                    return true;
-                                }
-                                if (vkCode == 0x0D) // Enter -> commit
-                                {
-                                    _appSwitcherPending = false;
-                                    _swallowNextTabUp = false;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.CommitAppSwitcher();
-                                    }));
-                                    return true;
-                                }
-                                if (vkCode == 0x51) // 'Q'
-                                {
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.AppSwitcherQuit();
-                                    }));
-                                    return true;
-                                }
-                                if (vkCode == 0x48) // 'H'
-                                {
-                                    _appSwitcherPending = false;
-                                    _swallowNextTabUp = false;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.AppSwitcherHide();
-                                    }));
-                                    return true;
-                                }
-                                if (vkCode == 0x1B) // Esc
-                                {
-                                    _appSwitcherPending = false;
-                                    _swallowNextTabUp = false;
-                                    Dispatcher.BeginInvoke(new Action(delegate
-                                    {
-                                        ShellController.Instance.CancelAppSwitcher();
-                                    }));
-                                    return true;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            return false;
-        }
-
-        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-        {
-            if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
-            {
-                _appBarRegistered = false;
-                if (_suspendedForFullscreen ||
-                    (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden))
-                {
-                    ForceHideNativeTaskbarsForFullscreen();
-                    NativeMethods.SetFullMonitorWorkAreaNonBlocking();
-                }
-                else
-                {
-                    EnforceWorkArea();
-                }
-                return IntPtr.Zero;
-            }
-            if (_appBarCallbackMsg != 0 && (uint)msg == _appBarCallbackMsg)
-            {
-                int notifyCode = wParam.ToInt32();
-                if (notifyCode == 1) // ABN_POSCHANGED
-                {
-                    if (_suspendedForFullscreen ||
-                        (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden))
-                    {
-                        ForceHideNativeTaskbarsForFullscreen();
-                        NativeMethods.SetFullMonitorWorkAreaNonBlocking();
-                    }
-                    else
-                    {
-                        EnforceWorkArea();
-                    }
-                }
-                else if (notifyCode == 2) // ABN_FULLSCREENAPP
-                {
-                    if (!Dispatcher.HasShutdownStarted)
-                    {
-                        Dispatcher.BeginInvoke(new Action(delegate
-                        {
-                            if (ShellController.Instance != null)
-                            {
-                                ShellController.Instance.SyncFullscreenUi();
-                            }
-                        }));
-                    }
-                }
-            }
-            return IntPtr.Zero;
-        }
-
-        public void UpdateDimensionsForScreen()
-        {
-            try
-            {
-                Left = 0;
-                Top = 0;
-                Width = SystemParameters.PrimaryScreenWidth;
-                Height = 28;
-                WindowInteropHelper helper = new WindowInteropHelper(this);
-                if (helper.Handle != IntPtr.Zero)
-                {
-                    if (_suspendedForFullscreen ||
-                        (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden))
-                    {
-                        _needsAppBarResyncAfterFullscreen = true;
-                        ForceHideNativeTaskbarsForFullscreen();
-                        NativeMethods.SetFullMonitorWorkAreaNonBlocking();
-                        if (!_edgeRevealed && (IsVisible || Visibility == Visibility.Visible))
-                        {
-                            CloseActiveMenuPopup();
-                            Hide();
-                        }
-                    }
-                    else
-                    {
-                        if (_appBarRegistered) SetAppBarPosition(helper);
-                        EnforceWorkArea();
-                    }
-                }
-            }
-            catch { }
-        }
-
-        private void RegisterAppBar()
-        {
-            try
-            {
-                WindowInteropHelper helper = new WindowInteropHelper(this);
-                if (helper.Handle == IntPtr.Zero) return;
-                if (_appBarCallbackMsg == 0)
-                {
-                    _appBarCallbackMsg = NativeMethods.RegisterWindowMessage("TahoeAppBarCallbackMsg");
-                }
-                if (_taskbarCreatedMsg == 0)
-                {
-                    _taskbarCreatedMsg = NativeMethods.RegisterWindowMessage("TaskbarCreated");
-                }
-                NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
-                abd.cbSize = Marshal.SizeOf(abd);
-                abd.hWnd = helper.Handle;
-                abd.uCallbackMessage = _appBarCallbackMsg;
-                uint regRes = NativeMethods.SHAppBarMessage(NativeMethods.ABM_NEW, ref abd);
-                _appBarRegistered = (regRes != 0);
-
-                // Reserve the strip once, at registration time. Doing this on every work-area
-                // refresh meant a synchronous Explorer round-trip from the UI thread.
-                SetAppBarPosition(helper);
-            }
-            catch { }
-        }
-
-        /// <summary>Tells Explorer which screen edge the bar reserves (one call per registration).</summary>
-        private void SetAppBarPosition(WindowInteropHelper helper)
-        {
-            try
-            {
-                if (!_appBarRegistered || helper.Handle == IntPtr.Zero) return;
-                PresentationSource source = PresentationSource.FromVisual(this);
-                double dpiScale = 1.0;
-                if (source != null && source.CompositionTarget != null)
-                {
-                    dpiScale = source.CompositionTarget.TransformToDevice.M11;
-                }
-                int pixelWidth = (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScale);
-                bool showBar = ShellController.Instance == null || ShellController.Instance.Config.ShowTopBar;
-                int barPixelHeight = showBar ? (int)Math.Round(28 * dpiScale) : 0;
-
-                NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
-                abd.cbSize = Marshal.SizeOf(abd);
-                abd.hWnd = helper.Handle;
-                abd.uEdge = NativeMethods.ABE_TOP;
-                abd.rc.Left = 0;
-                abd.rc.Top = 0;
-                abd.rc.Right = pixelWidth;
-                abd.rc.Bottom = barPixelHeight;
-                NativeMethods.SHAppBarMessage(NativeMethods.ABM_QUERYPOS, ref abd);
-                abd.rc.Left = 0;
-                abd.rc.Top = 0;
-                abd.rc.Right = pixelWidth;
-                abd.rc.Bottom = barPixelHeight;
-                NativeMethods.SHAppBarMessage(NativeMethods.ABM_SETPOS, ref abd);
-            }
-            catch { }
-        }
-
-        public void EnforceWorkAreaPublic()
-        {
-            EnforceWorkArea();
-        }
-
-        private bool _enforcingWorkArea;
-
-        private void EnforceWorkArea()
-        {
-            if (_suspendedForFullscreen) return;
-            if (ShellController.Instance != null && ShellController.Instance.IsFullscreenUiHidden) return;
-            // The appbar callback can re-enter this from Explorer's ABN_POSCHANGED while the
-            // first call is still running; recursion here used to be the start of a deadlock.
-            if (_enforcingWorkArea) return;
-            _enforcingWorkArea = true;
-            try
-            {
-                NativeMethods.HideNativeTaskbars();
-                WindowInteropHelper helper = new WindowInteropHelper(this);
-                if (helper.Handle == IntPtr.Zero) return;
-
-                PresentationSource source = PresentationSource.FromVisual(this);
-                double dpiScale = 1.0;
-                if (source != null && source.CompositionTarget != null)
-                {
-                    dpiScale = source.CompositionTarget.TransformToDevice.M11;
-                }
-                int pixelWidth = (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiScale);
-                int screenPixelHeight = (int)Math.Round(SystemParameters.PrimaryScreenHeight * dpiScale);
-                bool showBar = ShellController.Instance == null || ShellController.Instance.Config.ShowTopBar;
-                int barPixelHeight = showBar ? (int)Math.Round(28 * dpiScale) : 0;
-
-                if (!_appBarRegistered) RegisterAppBar();
-
-                NativeMethods.RECT workRect = new NativeMethods.RECT();
-                workRect.Left = 0;
-                workRect.Top = barPixelHeight;
-                workRect.Right = pixelWidth;
-                workRect.Bottom = screenPixelHeight;
-
-                bool taskbarVisibleBySetting = ShellController.Instance != null &&
-                    (ShellController.Instance.TaskbarTemporarilyShown ||
-                     (ShellController.Instance.Config != null && !ShellController.Instance.Config.HideWindowsTaskbar));
-                if (taskbarVisibleBySetting)
-                {
-                    IntPtr trayHwnd = NativeMethods.FindWindow("Shell_TrayWnd", null);
-                    NativeMethods.RECT trayRc;
-                    if (trayHwnd != IntPtr.Zero &&
-                        NativeMethods.IsWindowVisible(trayHwnd) &&
-                        NativeMethods.GetWindowRect(trayHwnd, out trayRc) &&
-                        trayRc.Top > barPixelHeight + 200 &&
-                        trayRc.Bottom >= screenPixelHeight - 4)
-                    {
-                        workRect.Bottom = Math.Min(workRect.Bottom, trayRc.Top);
-                    }
-                }
-                NativeMethods.RECT curRect = new NativeMethods.RECT();
-                if (NativeMethods.SystemParametersInfoRect(0x0030, 0, ref curRect, 0))
-                {
-                    if (curRect.Top != workRect.Top || curRect.Bottom != workRect.Bottom || curRect.Left != workRect.Left || curRect.Right != workRect.Right)
-                    {
-                        // Flags 0: apply the work area without broadcasting WM_SETTINGCHANGE,
-                        // which is synchronous and can stall on a busy application.
-                        NativeMethods.SystemParametersInfoRect(0x002F, 0, ref workRect, 0);
-                    }
-                }
-                else
-                {
-                    NativeMethods.SystemParametersInfoRect(0x002F, 0, ref workRect, 0);
-                }
-                NativeMethods.HideNativeTaskbars();
-            }
-            catch { }
-            finally
-            {
-                _enforcingWorkArea = false;
-            }
-        }
-
-        private bool _suspendedForFullscreen;
-        private bool _edgeRevealed;
-        private bool _needsAppBarResyncAfterFullscreen;
-
-        /// <summary>True once the window has been shown at least once; the watchdog uses it to
-        /// tell "not shown yet" apart from "was shown and lost its HWND".</summary>
-        public bool EverLoaded { get; private set; }
-
-        private void CloseActiveMenuPopup()
-        {
-            try
-            {
-                Popup oldPopup = _activeMenuPopup;
-                Border oldBtn = _activeMenuButton;
-                _activeMenuPopup = null;
-                _activeMenuButton = null;
-                if (oldBtn != null) oldBtn.Background = Brushes.Transparent;
-                if (oldPopup != null && oldPopup.IsOpen)
-                {
-                    oldPopup.IsOpen = false;
-                }
-            }
-            catch { }
-        }
-
-        private static void ForceHideNativeTaskbarsForFullscreen()
-        {
-            try
-            {
-                NativeMethods.HideNativeTaskbars(true);
-            }
-            catch { }
-        }
-
-        /// <summary>
-        /// Gets the bar out of the way of a fullscreen app: closes any open dropdown menu,
-        /// hides the menu bar, ensures the Windows native taskbar stays hidden, and restores
-        /// the work area to the full monitor non-blockingly (flags = 0) so borderless games
-        /// do not sit below an empty 28 px gap.
-        /// </summary>
-        public void SuspendForFullscreen()
-        {
-            _suspendedForFullscreen = true;
-            _edgeRevealed = false;
-            try
-            {
-                if (_nowPlayingEqBars != null) _nowPlayingEqBars.ForceStop();
-                CloseActiveMenuPopup();
-                if (IsVisible || Visibility == Visibility.Visible)
-                {
-                    Hide();
-                }
-                ForceHideNativeTaskbarsForFullscreen();
-                NativeMethods.SetFullMonitorWorkAreaNonBlocking();
-            }
-            catch { }
-        }
-
-        public void ResumeFromFullscreen()
-        {
-            if (!_suspendedForFullscreen) return;
-            _suspendedForFullscreen = false;
-            _edgeRevealed = false;
-            try
-            {
-                bool showBar = ShellController.Instance == null || ShellController.Instance.Config == null || ShellController.Instance.Config.ShowTopBar;
-                if (showBar)
-                {
-                    if (!IsVisible) Show();
-                }
-                else
-                {
-                    CloseActiveMenuPopup();
-                    if (IsVisible) Hide();
-                }
-
-                if (_needsAppBarResyncAfterFullscreen)
-                {
-                    _needsAppBarResyncAfterFullscreen = false;
-                    WindowInteropHelper helper = new WindowInteropHelper(this);
-                    if (_appBarRegistered && helper.Handle != IntPtr.Zero)
-                    {
-                        SetAppBarPosition(helper);
-                    }
-                }
-                EnforceWorkArea();
-                UpdateNowPlayingPill();
-            }
-            catch { }
-        }
-
-        /// <summary>
-        /// Reveals or hides the menu bar while a fullscreen app is in front. macOS does this
-        /// when the pointer touches the top edge; the bar stays "suspended" either way, so the
-        /// fullscreen poll keeps ownership of the state.
-        /// </summary>
-        public void SetFullscreenEdgeRevealed(bool revealed)
-        {
-            if (!_suspendedForFullscreen)
-            {
-                if (!revealed) _edgeRevealed = false;
-                return;
-            }
-            try
-            {
-                if (revealed)
-                {
-                    bool showBar = ShellController.Instance == null || ShellController.Instance.Config == null || ShellController.Instance.Config.ShowTopBar;
-                    if (!showBar)
-                    {
-                        _edgeRevealed = false;
-                        return;
-                    }
-                    _edgeRevealed = true;
-                    if (!IsVisible) Show();
-                    UpdateNowPlayingPill();
-                }
-                else
-                {
-                    _edgeRevealed = false;
-                    if (_nowPlayingEqBars != null) _nowPlayingEqBars.ForceStop();
-                    CloseActiveMenuPopup();
-                    if (IsVisible || Visibility == Visibility.Visible) Hide();
-                }
-            }
-            catch { }
-        }
-
-        public bool SuspendedForFullscreen
-        {
-            get { return _suspendedForFullscreen; }
-        }
-
-        public bool FullscreenEdgeRevealed
-        {
-            get { return _edgeRevealed; }
-        }
-
-        public void UnregisterAndRestoreWorkArea()
-        {
-            try
-            {
-                _suspendedForFullscreen = false;
-                _edgeRevealed = false;
-                CloseActiveMenuPopup();
-                if (_kbHook != null)
-                {
-                    _kbHook.Dispose();
-                    _kbHook = null;
-                }
-                WindowInteropHelper helper = new WindowInteropHelper(this);
-                if (_appBarRegistered)
-                {
-                    NativeMethods.APPBARDATA abd = new NativeMethods.APPBARDATA();
-                    abd.cbSize = Marshal.SizeOf(abd);
-                    abd.hWnd = helper.Handle;
-                    NativeMethods.SHAppBarMessage(NativeMethods.ABM_REMOVE, ref abd);
-                    _appBarRegistered = false;
-                }
-            }
-            catch { }
-        }
-
         private void OnClosed(object sender, EventArgs e)
         {
             try
@@ -1225,12 +302,11 @@ namespace MacOSTahoe
             Border appBtn = CreateLeftMenuButton(_activeAppText, BuildActiveAppMenuItems);
             leftStack.Children.Add(appBtn);
 
-            leftStack.Children.Add(CreateTextMenuButton("Файл", BuildFileMenuItems));
-            leftStack.Children.Add(CreateTextMenuButton("Правка", BuildEditMenuItems));
-            leftStack.Children.Add(CreateTextMenuButton("Вид", BuildViewMenuItems));
-            leftStack.Children.Add(CreateTextMenuButton("Переход", BuildGoMenuItems));
-            leftStack.Children.Add(CreateTextMenuButton("Окно", BuildWindowMenuItems));
-            leftStack.Children.Add(CreateTextMenuButton("Справка", BuildHelpMenuItems));
+            _appMenusStack = new StackPanel();
+            _appMenusStack.Orientation = Orientation.Horizontal;
+            _appMenusStack.VerticalAlignment = VerticalAlignment.Center;
+            RebuildStaticAppMenus();
+            leftStack.Children.Add(_appMenusStack);
 
             Grid.SetColumn(leftStack, 0);
             rootGrid.Children.Add(leftStack);
@@ -1499,6 +575,72 @@ namespace MacOSTahoe
             };
             rightStack.Children.Add(_focusIndicator);
 
+            _batteryText = new TextBlock
+            {
+                Text = "100%",
+                FontSize = 11.0,
+                FontWeight = FontWeights.Medium,
+                Foreground = Brushes.White,
+                Margin = new Thickness(0, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid batteryGlyph = new Grid { Width = 22, Height = 11, VerticalAlignment = VerticalAlignment.Center };
+            Border batteryBody = new Border
+            {
+                Width = 20,
+                Height = 11,
+                CornerRadius = new CornerRadius(2.5),
+                BorderBrush = _langBorderBrush,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(1.2)
+            };
+            _batteryFill = new Border
+            {
+                CornerRadius = new CornerRadius(1.2),
+                Background = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 14
+            };
+            batteryBody.Child = _batteryFill;
+            batteryGlyph.Children.Add(batteryBody);
+            Border batteryCap = new Border
+            {
+                Width = 1.6,
+                Height = 4.5,
+                CornerRadius = new CornerRadius(0, 1, 1, 0),
+                Background = _langBorderBrush,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            batteryGlyph.Children.Add(batteryCap);
+            _batteryBolt = new TextBlock
+            {
+                Text = "\u26A1",
+                FontSize = 8.0,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                Margin = new Thickness(-2, -1, 0, 0)
+            };
+            batteryGlyph.Children.Add(_batteryBolt);
+
+            StackPanel batteryInner = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            batteryInner.Children.Add(_batteryText);
+            batteryInner.Children.Add(batteryGlyph);
+            _batteryBtn = CreateBarButton(batteryInner, delegate(object s, MouseButtonEventArgs e)
+            {
+                ShellController.RunProcess("explorer.exe", "ms-settings:batterysaver");
+            });
+            _batteryBtn.Visibility = Visibility.Collapsed;
+            UpdateBatteryIndicator();
+            rightStack.Children.Add(_batteryBtn);
+
             Border ccBtn = CreateBarButton(CreateControlCenterIcon(),
                 delegate(object s, MouseButtonEventArgs e)
                 {
@@ -1636,538 +778,6 @@ namespace MacOSTahoe
             };
             b.MouseLeftButtonDown += onClick;
             return b;
-        }
-
-        private void CheckMenuScrubAtScreenPoint(int screenX, int screenY)
-        {
-            for (int i = 0; i < _leftMenuEntries.Count; i++)
-            {
-                MenuButtonEntry entry = _leftMenuEntries[i];
-                if (entry.Button == null || !entry.Button.IsVisible) continue;
-                if (ReferenceEquals(entry.Button, _activeMenuButton)) continue;
-                try
-                {
-                    Point topLeft = entry.Button.PointToScreen(new Point(0.0, 0.0));
-                    Point bottomRight = entry.Button.PointToScreen(new Point(entry.Button.ActualWidth, entry.Button.ActualHeight));
-                    if (screenX >= topLeft.X && screenX <= bottomRight.X &&
-                        screenY >= topLeft.Y && screenY <= bottomRight.Y)
-                    {
-                        ShowMenuDropdown(entry.Button, entry.Builder(), true);
-                        return;
-                    }
-                }
-                catch { }
-            }
-        }
-
-        private void ShowMenuDropdown(FrameworkElement anchor, List<FrameworkElement> items, bool isScrub)
-        {
-            if (_suspendedForFullscreen && !_edgeRevealed)
-            {
-                CloseActiveMenuPopup();
-                return;
-            }
-
-            Border anchorBtn = anchor as Border;
-
-            if (_activeMenuPopup != null && _activeMenuPopup.IsOpen)
-            {
-                FrameworkElement prevTarget = _activeMenuPopup.PlacementTarget as FrameworkElement;
-                if (isScrub && ReferenceEquals(prevTarget, anchor)) return;
-
-                Popup oldPopup = _activeMenuPopup;
-                Border oldBtn = _activeMenuButton;
-                _activeMenuPopup = null;
-                _activeMenuButton = null;
-                if (oldBtn != null) oldBtn.Background = Brushes.Transparent;
-                oldPopup.IsOpen = false;
-
-                if (!isScrub && ReferenceEquals(prevTarget, anchor))
-                {
-                    return;
-                }
-            }
-
-            if (isScrub)
-            {
-                _lastMenuClosedTarget = null;
-            }
-            else if (anchor != null && anchor == _lastMenuClosedTarget &&
-                     (DateTime.UtcNow - _lastMenuClosedAt).TotalMilliseconds < 220.0)
-            {
-                _lastMenuClosedTarget = null;
-                return;
-            }
-
-            Popup popup = new Popup();
-            popup.AllowsTransparency = true;
-            popup.PlacementTarget = anchor;
-            popup.Placement = PlacementMode.Bottom;
-            popup.VerticalOffset = 3;
-            popup.StaysOpen = false;
-            popup.PopupAnimation = PopupAnimation.Fade;
-
-            Border outer = new Border();
-            outer.Margin = new Thickness(10, 4, 10, 14);
-            outer.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-            outer.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
-            outer.BorderThickness = new Thickness(1);
-            outer.CornerRadius = new CornerRadius(12);
-            outer.MinWidth = 248;
-            outer.Effect = LiquidGlassTheme.CreateSoftShadow(22.0, 6.0, 0.55);
-
-            Grid outerInner = new Grid();
-            outerInner.SizeChanged += delegate
-            {
-                double w = outerInner.ActualWidth;
-                double h = outerInner.ActualHeight;
-                if (w > 0.0 && h > 0.0)
-                {
-                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 11.0, 11.0);
-                    if (clip.CanFreeze) clip.Freeze();
-                    outerInner.Clip = clip;
-                }
-            };
-
-            Border menuSheen = new Border
-            {
-                Height = 24.0,
-                VerticalAlignment = VerticalAlignment.Top,
-                Background = LiquidGlassTheme.CreateTopSheenBrush(),
-                IsHitTestVisible = false
-            };
-            outerInner.Children.Add(menuSheen);
-
-            StackPanel stack = new StackPanel { Margin = new Thickness(5) };
-            foreach (FrameworkElement el in items)
-            {
-                stack.Children.Add(el);
-            }
-            outerInner.Children.Add(stack);
-            outer.Child = outerInner;
-            popup.Child = outer;
-
-            UIElement attachedPopupRoot = null;
-            MouseEventHandler scrubMoveHandler = null;
-
-            popup.Opened += delegate
-            {
-                try
-                {
-                    HwndSource popupSource = PresentationSource.FromVisual(outer) as HwndSource;
-                    UIElement popupRoot = popupSource != null ? (popupSource.RootVisual as UIElement) : null;
-                    if (popupRoot != null)
-                    {
-                        attachedPopupRoot = popupRoot;
-                        scrubMoveHandler = delegate(object ms, MouseEventArgs me)
-                        {
-                            if (!ReferenceEquals(_activeMenuPopup, popup) || !popup.IsOpen) return;
-                            NativeMethods.POINT pt;
-                            if (!NativeMethods.GetCursorPos(out pt)) return;
-                            CheckMenuScrubAtScreenPoint(pt.X, pt.Y);
-                        };
-                        popupRoot.AddHandler(UIElement.PreviewMouseMoveEvent, scrubMoveHandler, true);
-                    }
-                }
-                catch { }
-            };
-
-            popup.Closed += delegate
-            {
-                if (attachedPopupRoot != null && scrubMoveHandler != null)
-                {
-                    try { attachedPopupRoot.RemoveHandler(UIElement.PreviewMouseMoveEvent, scrubMoveHandler); } catch { }
-                    attachedPopupRoot = null;
-                    scrubMoveHandler = null;
-                }
-                _lastMenuClosedTarget = anchor;
-                _lastMenuClosedAt = DateTime.UtcNow;
-                if (ReferenceEquals(_activeMenuButton, anchorBtn) && anchorBtn != null)
-                {
-                    anchorBtn.Background = anchorBtn.IsMouseOver ? _barHoverBrush : Brushes.Transparent;
-                }
-                if (ReferenceEquals(_activeMenuPopup, popup))
-                {
-                    _activeMenuPopup = null;
-                    _activeMenuButton = null;
-                }
-            };
-
-            _activeMenuPopup = popup;
-            _activeMenuButton = anchorBtn;
-            if (anchorBtn != null) anchorBtn.Background = _barActivePillBrush;
-            popup.IsOpen = true;
-        }
-
-        private static void TintSfIcon(UIElement iconElem, Brush brush)
-        {
-            Viewbox vb = iconElem as Viewbox;
-            if (vb == null) return;
-            Canvas canvas = vb.Child as Canvas;
-            if (canvas == null) return;
-            for (int i = 0; i < canvas.Children.Count; i++)
-            {
-                WpfPath p = canvas.Children[i] as WpfPath;
-                if (p == null) continue;
-                if (p.Fill != null) p.Fill = brush;
-                if (p.Stroke != null) p.Stroke = brush;
-            }
-        }
-
-        private FrameworkElement CreateDropdownItem(string label, string shortcut, Action action)
-        {
-            return CreateDropdownItem(label, shortcut, action, null);
-        }
-
-        private FrameworkElement CreateDropdownItem(string label, string shortcut, Action action, string sfIcon)
-        {
-            Border itemBorder = new Border();
-            itemBorder.CornerRadius = new CornerRadius(6);
-            itemBorder.Padding = new Thickness(8, 5, 10, 5);
-            itemBorder.Background = Brushes.Transparent;
-
-            Grid g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            Brush normalIconBrush = LiquidGlassTheme.SecondaryTextBrush;
-            Brush normalTextBrush = LiquidGlassTheme.PrimaryTextBrush;
-            Brush normalShortcutBrush = LiquidGlassTheme.MutedTextBrush;
-
-            UIElement iconElem = null;
-            if (!string.IsNullOrEmpty(sfIcon))
-            {
-                iconElem = LiquidGlassTheme.CreateSfIcon(sfIcon, 13.5, normalIconBrush);
-                FrameworkElement iconFe = iconElem as FrameworkElement;
-                if (iconFe != null)
-                {
-                    iconFe.VerticalAlignment = VerticalAlignment.Center;
-                    iconFe.HorizontalAlignment = HorizontalAlignment.Center;
-                }
-                Grid.SetColumn(iconElem, 0);
-                g.Children.Add(iconElem);
-            }
-
-            TextBlock lbl = new TextBlock
-            {
-                Text = label,
-                FontSize = 13,
-                Foreground = normalTextBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(lbl, 1);
-            g.Children.Add(lbl);
-
-            TextBlock sc = null;
-            if (!string.IsNullOrEmpty(shortcut))
-            {
-                sc = new TextBlock
-                {
-                    Text = shortcut,
-                    FontSize = 11.5,
-                    Foreground = normalShortcutBrush,
-                    Margin = new Thickness(18, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                Grid.SetColumn(sc, 2);
-                g.Children.Add(sc);
-            }
-
-            itemBorder.Child = g;
-
-            itemBorder.MouseEnter += delegate(object s, MouseEventArgs e)
-            {
-                itemBorder.Background = LiquidGlassTheme.AccentBlueBrush;
-                lbl.Foreground = Brushes.White;
-                if (sc != null) sc.Foreground = _menuShortcutHoverBrush;
-                if (iconElem != null) TintSfIcon(iconElem, Brushes.White);
-            };
-            itemBorder.MouseLeave += delegate(object s, MouseEventArgs e)
-            {
-                itemBorder.Background = Brushes.Transparent;
-                lbl.Foreground = normalTextBrush;
-                if (sc != null) sc.Foreground = normalShortcutBrush;
-                if (iconElem != null) TintSfIcon(iconElem, normalIconBrush);
-            };
-            itemBorder.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                if (_activeMenuPopup != null) _activeMenuPopup.IsOpen = false;
-                if (action != null) action();
-            };
-            return itemBorder;
-        }
-
-        private FrameworkElement CreateDropdownSeparator()
-        {
-            Border sep = new Border();
-            sep.Height = 1;
-            sep.Background = LiquidGlassTheme.DividerBrush;
-            sep.Margin = new Thickness(8, 4, 8, 4);
-            return sep;
-        }
-
-        private List<FrameworkElement> BuildSystemMenuItems()
-        {
-            List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
-            if (!NativeMethods.IsCurrentProcessElevated())
-            {
-                list.Add(CreateDropdownItem("Перезапустить от администратора", "", delegate()
-                {
-                    if (ShellController.Instance != null) ShellController.Instance.RestartAsAdministrator();
-                }, "shield"));
-            }
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Параметры Windows...", "Win+I", delegate() { ShellController.RunProcess("explorer.exe", "ms-settings:"); }, "settings"));
-            list.Add(CreateDropdownItem("Microsoft Store...", "", delegate() { ShellController.RunProcess("explorer.exe", "ms-windows-store:"); }, "apps"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Mission Control (все окна)", "F3", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
-            list.Add(CreateDropdownItem("Постановщик (Stage Manager)", "", delegate() { ShellController.Instance.ToggleStageManager(); }, "stage"));
-            list.Add(CreateDropdownItem("Фоновые задачи и трей...", "Win+B", delegate() { ShellController.Instance.ToggleBackgroundTasks(); }, "chevron-up"));
-            list.Add(CreateDropdownItem("Диспетчер задач...", "Ctrl+Shift+Esc", delegate() { ShellController.RunProcess("taskmgr.exe", ""); }, "cpu"));
-            list.Add(CreateDropdownItem("Закрыть активное окно", "Alt+F4", delegate()
-            {
-                IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
-                if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            }, "close"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Спящий режим", "", delegate()
-            {
-                NativeMethods.SetSuspendState(false, false, false);
-            }, "sleep"));
-            list.Add(CreateDropdownItem("Перезагрузка...", "", delegate()
-            {
-                if (MessageBox.Show(this, "Перезагрузить компьютер сейчас?", "Перезагрузка",
-                        MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    ShellController.Instance.IsCleanShutdown = true;
-                    NativeMethods.RestoreAllNativeShell();
-                    ShellController.RunProcess("shutdown.exe", "/r /t 0");
-                }
-            }, "restart"));
-            list.Add(CreateDropdownItem("Выключение...", "", delegate()
-            {
-                if (MessageBox.Show(this, "Выключить компьютер сейчас?", "Выключение",
-                        MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
-                {
-                    ShellController.Instance.IsCleanShutdown = true;
-                    NativeMethods.RestoreAllNativeShell();
-                    ShellController.RunProcess("shutdown.exe", "/s /t 0");
-                }
-            }, "power"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Заблокировать экран", "Win+L", delegate() { NativeMethods.LockWorkStation(); }, "lock"));
-            list.Add(CreateDropdownItem("Выход из лаунчера", "", delegate() { ShellController.Instance.ShutdownAndRestoreWindows(); }, "power"));
-            return list;
-        }
-
-        private List<FrameworkElement> BuildActiveAppMenuItems()
-        {
-            string app = (ShellController.Instance != null && !string.IsNullOrEmpty(ShellController.Instance.ActiveAppName))
-                ? ShellController.Instance.ActiveAppName
-                : "Рабочий стол";
-            List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings(); }, "settings"));
-            list.Add(CreateDropdownItem("О системе", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.ShowAboutSystem(); }, "info"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Свернуть «" + app + "»", "", delegate()
-            {
-                IntPtr h = ShellController.Instance != null ? ShellController.Instance.LastExternalForegroundHwnd : IntPtr.Zero;
-                if (h != IntPtr.Zero) NativeMethods.TryMinimizeWindow(h);
-            }, "minimize"));
-            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleLaunchpad(); }, "apps"));
-            list.Add(CreateDropdownItem("Обзор окон", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Закрыть «" + app + "»", "Alt+F4", delegate()
-            {
-                IntPtr h = ShellController.Instance != null ? ShellController.Instance.LastExternalForegroundHwnd : IntPtr.Zero;
-                if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            }, "close"));
-            return list;
-        }
-
-        private List<FrameworkElement> BuildFileMenuItems()
-        {
-            List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Новое окно Проводника", "Win+E", delegate() { ShellController.RunProcess("explorer.exe", ""); }, "folder"));
-            list.Add(CreateDropdownItem("Открыть Терминал", "", delegate() { ShellController.RunProcess("wt.exe", ""); }, "terminal"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Папка «Рабочий стол»", "", delegate()
-            {
-                ShellController.RunProcess("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            }, "desktop"));
-            list.Add(CreateDropdownItem("Скриншот области...", "Win+Shift+S", delegate()
-            {
-                ShellController.Instance.LaunchScreenshotTool();
-            }, "screenshot"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Очистить Корзину...", "", delegate()
-            {
-                NativeMethods.EmptyRecycleBinAsync();
-            }, "trash"));
-            list.Add(CreateDropdownItem("Закрыть окно", "Alt+F4", delegate()
-            {
-                IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
-                if (h != IntPtr.Zero) NativeMethods.PostMessage(h, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            }, "close"));
-            return list;
-        }
-
-        private void SendShortcutToLastWindow(byte vkWithCtrl)
-        {
-            IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
-            if (h != IntPtr.Zero) NativeMethods.SetForegroundWindow(h);
-            Thread.Sleep(40);
-            NativeMethods.SelfKey(0x11, 0);
-            NativeMethods.SelfKey(vkWithCtrl, 0);
-            NativeMethods.SelfKey(vkWithCtrl, 2);
-            NativeMethods.SelfKey(0x11, 2);
-        }
-
-        private List<FrameworkElement> BuildEditMenuItems()
-        {
-            List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Отменить", "Ctrl+Z", delegate() { SendShortcutToLastWindow(0x5A); }, "chevron-left"));
-            list.Add(CreateDropdownItem("Повторить", "Ctrl+Y", delegate() { SendShortcutToLastWindow(0x59); }, "chevron-right"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Вырезать", "Ctrl+X", delegate() { SendShortcutToLastWindow(0x58); }, "minus"));
-            list.Add(CreateDropdownItem("Копировать", "Ctrl+C", delegate() { SendShortcutToLastWindow(0x43); }, "note"));
-            list.Add(CreateDropdownItem("Вставить", "Ctrl+V", delegate() { SendShortcutToLastWindow(0x56); }, "plus"));
-            list.Add(CreateDropdownItem("Выделить всё", "Ctrl+A", delegate() { SendShortcutToLastWindow(0x41); }, "check"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("История буфера обмена", "Ctrl+Alt+V", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleClipboardHistory(); }, "note"));
-            return list;
-        }
-
-        private List<FrameworkElement> BuildViewMenuItems()
-        {
-            bool isDark = LiquidGlassTheme.IsDarkMode;
-            bool showWidgets = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowDesktopWidgets;
-            bool dockAutoHide = ShellController.Instance != null && ShellController.Instance.DockAutoHide;
-            bool desktopStacks = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.EnableDesktopStacks;
-
-            List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Все приложения", "Win", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleLaunchpad(); }, "apps"));
-            list.Add(CreateDropdownItem("Быстрый поиск", "Alt+Пробел", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleSpotlight(); }, "search"));
-            list.Add(CreateDropdownItem("Обзор активных окон", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem(
-                isDark ? "Переключить на Светлую тему" : "Переключить на Тёмную тему",
-                "",
-                delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDarkMode(); },
-                isDark ? "sun" : "moon"));
-            list.Add(CreateDropdownItem(
-                showWidgets ? "Скрыть виджеты рабочего стола" : "Показать виджеты рабочего стола",
-                "",
-                delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopWidgets(); }, "widgets"));
-            list.Add(CreateDropdownItem(
-                NativeMethods.AreDesktopIconsVisible() ? "Скрыть значки рабочего стола" : "Показать значки рабочего стола",
-                "",
-                delegate() { NativeMethods.ToggleDesktopIcons(); }, "eye"));
-            list.Add(CreateDropdownItem(
-                dockAutoHide ? "Закрепить Dock (всегда виден)" : "Скрывать Dock в полноэкранных окнах",
-                "",
-                delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDockAutoHide(); }, "dock"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem(
-                "Использовать стопки рабочего стола",
-                "Ctrl+Alt+S",
-                delegate() { if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopStacks(); },
-                desktopStacks ? "check" : "desktop"));
-            list.Add(CreateDropdownItem("Сортировать рабочий стол: по типу", "Ctrl+Alt+O", delegate() { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Kind"); }, "desktop"));
-            list.Add(CreateDropdownItem("Сортировать рабочий стол: по имени", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Name"); }, "desktop"));
-            list.Add(CreateDropdownItem("Сортировать рабочий стол: по дате изменения", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("DateModified"); }, "desktop"));
-            list.Add(CreateDropdownItem("Сортировать рабочий стол: по размеру", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.SortDesktop("Size"); }, "desktop"));
-            list.Add(CreateDropdownItem("Упорядочить значки по сетке (Clean Up)", "", delegate() { if (ShellController.Instance != null) ShellController.Instance.CleanUpDesktop(); }, "refresh"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings(); }, "settings"));
-            return list;
-        }
-
-        private List<FrameworkElement> BuildGoMenuItems()
-        {
-            List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Рабочий стол", "", delegate()
-            {
-                ShellController.RunProcess("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            }, "desktop"));
-            list.Add(CreateDropdownItem("Загрузки", "", delegate()
-            {
-                string dl = IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-                ShellController.RunProcess("explorer.exe", dl);
-            }, "folder"));
-            list.Add(CreateDropdownItem("Документы", "", delegate()
-            {
-                ShellController.RunProcess("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-            }, "note"));
-            list.Add(CreateDropdownItem("Папка пользователя", "", delegate()
-            {
-                ShellController.RunProcess("explorer.exe", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-            }, "folder"));
-            list.Add(CreateDropdownItem("Этот компьютер", "", delegate()
-            {
-                ShellController.RunProcess("explorer.exe", "shell:MyComputerFolder");
-            }, "disk"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Корзина", "", delegate()
-            {
-                ShellController.RunProcess("explorer.exe", "shell:RecycleBinFolder");
-            }, "trash"));
-            return list;
-        }
-
-        private List<FrameworkElement> BuildWindowMenuItems()
-        {
-            List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Mission Control (все окна)", "F3", delegate() { ShellController.Instance.ToggleWindowSwitcher(); }, "spaces"));
-            list.Add(CreateDropdownItem("Постановщик (Stage Manager)", "", delegate() { ShellController.Instance.ToggleStageManager(); }, "stage"));
-            list.Add(CreateDropdownItem("Фоновые задачи и трей...", "Win+B", delegate() { ShellController.Instance.ToggleBackgroundTasks(); }, "chevron-up"));
-            list.Add(CreateDropdownItem("Переключатель программ...", "Alt+Tab", delegate() { ShellController.Instance.ShowAppSwitcher(false); }, "windows"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Макеты привязки (Win + Z)...", "Win+Z", delegate() { SnapHelper.TriggerSnapLayouts(); }, "windows"));
-            list.Add(CreateDropdownItem("Привязать окно слева (Snap Left)", "Win+←", delegate() { SnapHelper.SnapLeft(); }, "chevron-left"));
-            list.Add(CreateDropdownItem("Привязать окно справа (Snap Right)", "Win+→", delegate() { SnapHelper.SnapRight(); }, "chevron-right"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Разместить: Левая половина", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "left"); }, "chevron-left"));
-            list.Add(CreateDropdownItem("Разместить: Правая половина", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "right"); }, "chevron-right"));
-            list.Add(CreateDropdownItem("Разместить: Верхняя половина", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "top"); }, "chevron-up"));
-            list.Add(CreateDropdownItem("Разместить: Нижняя половина", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "bottom"); }, "chevron-down"));
-            list.Add(CreateDropdownItem("Разместить: По центру", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "center"); }, "windows"));
-            list.Add(CreateDropdownItem("Разместить: На весь экран (Fill)", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "fill"); }, "maximize"));
-            list.Add(CreateDropdownItem("Восстановить размер", "", delegate() { SnapHelper.TileWindow(IntPtr.Zero, "restore"); }, "minimize"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Свернуть окно", "", delegate()
-            {
-                IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
-                if (h != IntPtr.Zero) NativeMethods.TryMinimizeWindow(h);
-            }, "minimize"));
-            list.Add(CreateDropdownItem("Развернуть / Восстановить", "", delegate()
-            {
-                IntPtr h = ShellController.Instance.LastExternalForegroundHwnd;
-                if (h != IntPtr.Zero)
-                {
-                    if (NativeMethods.IsZoomed(h))
-                        NativeMethods.ShowWindow(h, NativeMethods.SW_RESTORE);
-                    else
-                        NativeMethods.ShowWindow(h, NativeMethods.SW_MAXIMIZE);
-                }
-            }, "maximize"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("Пункт управления", "", delegate() { ShellController.Instance.ToggleControlCenter(); }, "settings"));
-            list.Add(CreateDropdownItem("Календарь", "", delegate() { ShellController.Instance.ToggleCalendarPopup(); }, "calendar"));
-            return list;
-        }
-
-        private List<FrameworkElement> BuildHelpMenuItems()
-        {
-            List<FrameworkElement> list = new List<FrameworkElement>();
-            list.Add(CreateDropdownItem("Командная палитра и поиск...", "Alt+Пробел", delegate() { ShellController.Instance.ToggleSpotlight(); }, "search"));
-            list.Add(CreateDropdownItem("Настройки лаунчера...", "Win+Shift+A", delegate() { ShellController.Instance.ShowLauncherSettings(); }, "settings"));
-            list.Add(CreateDropdownSeparator());
-            list.Add(CreateDropdownItem("О системе", "", delegate() { ShellController.Instance.ShowAboutSystem(); }, "info"));
-            return list;
         }
 
         private static string ResolveLangCode(IntPtr hkl)
@@ -2460,6 +1070,11 @@ namespace MacOSTahoe
             {
                 UpdateSoundIcon();
             }
+            _powerPollCounter++;
+            if (_powerPollCounter % 10 == 0)
+            {
+                UpdateBatteryIndicator();
+            }
             UpdateSpaceIndicator();
             UpdateFocusIndicator();
 
@@ -2513,6 +1128,7 @@ namespace MacOSTahoe
                             ShellController.Instance.ActiveAppName = appName;
                         }
                         _activeAppText.Text = appName;
+                        SyncGlobalAppMenus(fg);
                     }
                 }
             }
@@ -2523,6 +1139,65 @@ namespace MacOSTahoe
         {
             public string Name;
             public DateTime Time;
+        }
+
+        private void UpdateBatteryIndicator()
+        {
+            if (_batteryBtn == null) return;
+            PowerSnapshot p = PowerHelper.GetStatus();
+            if (!p.HasBattery)
+            {
+                _batteryBtn.Visibility = Visibility.Collapsed;
+                return;
+            }
+            _batteryBtn.Visibility = Visibility.Visible;
+            if (_batteryText != null)
+            {
+                _batteryText.Text = p.Percent.ToString(CultureInfo.InvariantCulture) + "%";
+            }
+            if (_batteryFill != null)
+            {
+                double maxFill = 15.6;
+                _batteryFill.Width = Math.Max(1.5, maxFill * (p.Percent / 100.0));
+                if (p.IsCharging)
+                    _batteryFill.Background = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(48, 209, 88));
+                else if (p.Percent <= 20)
+                    _batteryFill.Background = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 69, 58));
+                else if (p.IsBatterySaver)
+                    _batteryFill.Background = LiquidGlassTheme.CreateFrozenBrush(Color.FromRgb(255, 214, 10));
+                else
+                    _batteryFill.Background = Brushes.White;
+            }
+            if (_batteryBolt != null)
+            {
+                _batteryBolt.Visibility = p.IsCharging ? Visibility.Visible : Visibility.Collapsed;
+            }
+            string rem = PowerHelper.FormatRemainingTime(p.RemainingMinutes);
+            string tip = p.IsCharging
+                ? string.Format("Зарядка ({0}%)", p.Percent)
+                : (!string.IsNullOrEmpty(rem)
+                    ? string.Format("Батарея: {0}% • Осталось {1}", p.Percent, rem)
+                    : string.Format("Батарея: {0}%", p.Percent));
+            _batteryBtn.ToolTip = tip;
+
+            if (!p.IsOnAc && p.Percent <= 15 && !_lowBatteryNotified)
+            {
+                _lowBatteryNotified = true;
+                if (ShellController.Instance != null)
+                {
+                    ShellController.Instance.ShowNotification(
+                        "Низкий заряд батареи",
+                        string.Format("Осталось {0}%. Подключите зарядное устройство.", p.Percent),
+                        "Питание",
+                        "bolt",
+                        delegate { ShellController.RunProcess("explorer.exe", "ms-settings:batterysaver"); },
+                        true);
+                }
+            }
+            else if (p.IsOnAc || p.Percent >= 25)
+            {
+                _lowBatteryNotified = false;
+            }
         }
 
         private string ResolveFriendlyAppName(IntPtr hwnd, uint pid)

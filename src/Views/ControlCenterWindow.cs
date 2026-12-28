@@ -118,6 +118,9 @@ namespace MacOSTahoe
         private Border _nightShiftPill;
         private Border _nightShiftIconHost;
         private TextBlock _nightShiftPillText;
+        private Border _batteryRowCard;
+        private TextBlock _batteryRowTitle;
+        private TextBlock _batteryRowSub;
         private bool _nightShiftActive = false;
 
         private Border _volumePill;
@@ -606,6 +609,39 @@ namespace MacOSTahoe
             };
             root.Children.Add(_bgTasksTile);
 
+            // Battery & Power status card (auto-hidden on desktop PCs without a battery)
+            _batteryRowCard = CreateGlassTile();
+            _batteryRowCard.Margin = new Thickness(0, 7, 0, 0);
+            _batteryRowCard.Padding = new Thickness(12, 8, 12, 8);
+            _batteryRowCard.Visibility = Visibility.Collapsed;
+            _batteryRowCard.Cursor = Cursors.Hand;
+            StackPanel batCol = new StackPanel();
+            _batteryRowTitle = new TextBlock
+            {
+                Text = "Батарея",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush
+            };
+            _primaryLabels.Add(_batteryRowTitle);
+            _batteryRowSub = new TextBlock
+            {
+                Text = "",
+                FontSize = 10.5,
+                Foreground = LiquidGlassTheme.SecondaryTextBrush,
+                Margin = new Thickness(0, 1, 0, 0)
+            };
+            _secondaryLabels.Add(_batteryRowSub);
+            batCol.Children.Add(_batteryRowTitle);
+            batCol.Children.Add(_batteryRowSub);
+            _batteryRowCard.Child = batCol;
+            _batteryRowCard.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                HideAnimated(delegate { ShellController.RunProcess("explorer.exe", "ms-settings:batterysaver"); });
+            };
+            root.Children.Add(_batteryRowCard);
+
             // 5. DISPLAY BRIGHTNESS + NIGHT SHIFT LIQUID GLASS CARD
             Border dispCard = CreateGlassTile();
             dispCard.Margin = new Thickness(0, 7, 0, 0);
@@ -642,7 +678,8 @@ namespace MacOSTahoe
             _brightnessPill = LiquidGlassTheme.CreateMacPillSlider(1.0, "sun", delegate(double v01)
             {
                 if (_suppressBrightnessChange) return;
-                double pct = Math.Round(25.0 + v01 * 75.0);
+                double minPct = BrightnessHelper.HasHardwareSupport ? 5.0 : 25.0;
+                double pct = Math.Round(minPct + v01 * (100.0 - minPct));
                 if (_brightnessValueText != null)
                 {
                     _brightnessValueText.Text = pct.ToString(CultureInfo.InvariantCulture) + "%";
@@ -1553,6 +1590,25 @@ namespace MacOSTahoe
 
             _nightShiftActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.NightShiftEnabled;
             ApplyNightShiftPillVisuals();
+
+            if (_batteryRowCard != null)
+            {
+                PowerSnapshot bat = PowerHelper.GetStatus();
+                if (bat.HasBattery)
+                {
+                    _batteryRowCard.Visibility = Visibility.Visible;
+                    _batteryRowTitle.Text = string.Format("Батарея: {0}%", bat.Percent);
+                    string rem = PowerHelper.FormatRemainingTime(bat.RemainingMinutes);
+                    string status = bat.IsCharging ? "Заряжается от сети" : (bat.IsOnAc ? "Питание от сети" : "Работа от батареи");
+                    if (!string.IsNullOrEmpty(rem)) status += " • " + rem;
+                    if (bat.IsBatterySaver) status += " • Экономия";
+                    _batteryRowSub.Text = status;
+                }
+                else
+                {
+                    _batteryRowCard.Visibility = Visibility.Collapsed;
+                }
+            }
 
             if (_setBrightnessVisual != null && ShellController.Instance != null)
             {
