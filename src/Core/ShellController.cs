@@ -1687,6 +1687,7 @@ namespace MacOSTahoe
 
         private void RefreshThemeVisualsOnUiThread()
         {
+            WallpaperVibrancyHelper.InvalidateCache();
             IThemeRefreshable[] simpleTargets = new IThemeRefreshable[]
             {
                 TopBar,
@@ -1912,6 +1913,7 @@ namespace MacOSTahoe
                     }
                 }
                 NativeMethods.SystemParametersInfo(0x0014, 0, wpPath, 3);
+                WallpaperVibrancyHelper.InvalidateCache();
             }
             catch { }
         }

@@ -102,6 +102,22 @@ namespace MacOSTahoe
         private static readonly Brush _tlGreenFill = FreezeBrush(new SolidColorBrush(Color.FromRgb(40, 200, 64)));
         private static readonly Brush _tlGreenRim = FreezeBrush(new SolidColorBrush(Color.FromArgb(110, 20, 135, 38)));
         private static readonly Brush _tlGlyphDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(205, 36, 18, 10)));
+        private static readonly Brush _tlInactiveDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(65, 160, 165, 175)));
+        private static readonly Brush _tlInactiveLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(65, 120, 125, 135)));
+        private static readonly Brush _tlInactiveRimDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)));
+        private static readonly Brush _tlInactiveRimLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(42, 0, 0, 0)));
+        private static readonly Brush _outerHairlineDark = FreezeBrush(new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)));
+        private static readonly Brush _outerHairlineLight = FreezeBrush(new SolidColorBrush(Color.FromArgb(32, 0, 0, 0)));
+        private static readonly Brush _innerRimDark = CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            new GradientStop(Color.FromArgb(68, 255, 255, 255), 0.0),
+            new GradientStop(Color.FromArgb(28, 255, 255, 255), 0.45),
+            new GradientStop(Color.FromArgb(18, 255, 255, 255), 1.0));
+        private static readonly Brush _innerRimLight = CreateFrozenLinearBrush(
+            new Point(0, 0), new Point(0, 1),
+            new GradientStop(Color.FromArgb(196, 255, 255, 255), 0.0),
+            new GradientStop(Color.FromArgb(118, 255, 255, 255), 0.55),
+            new GradientStop(Color.FromArgb(72, 255, 255, 255), 1.0));
         private static readonly Geometry _tlCloseGeom = FreezeGeometry(Geometry.Parse("M 3.7,3.7 L 8.3,8.3 M 8.3,3.7 L 3.7,8.3"));
         private static readonly Geometry _tlMinGeom = FreezeGeometry(Geometry.Parse("M 3.2,6.0 L 8.8,6.0"));
         private static readonly Geometry _tlMaxGeom = FreezeGeometry(Geometry.Parse("M 6.0,3.2 L 6.0,8.8 M 3.2,6.0 L 8.8,6.0"));
@@ -184,6 +200,84 @@ namespace MacOSTahoe
         public static LinearGradientBrush CreateSpecularBorderBrush()
         {
             return IsDarkMode ? _specularBorderDark : _specularBorderLight;
+        }
+
+        public static Brush CreateOuterHairlineBorderBrush()
+        {
+            return IsDarkMode ? _outerHairlineDark : _outerHairlineLight;
+        }
+
+        public static Brush CreateInnerRimBrush()
+        {
+            return IsDarkMode ? _innerRimDark : _innerRimLight;
+        }
+
+        public static Border CreateInnerRimOverlay(CornerRadius radius)
+        {
+            CornerRadius inner = new CornerRadius(
+                Math.Max(0.0, radius.TopLeft - 1.0),
+                Math.Max(0.0, radius.TopRight - 1.0),
+                Math.Max(0.0, radius.BottomRight - 1.0),
+                Math.Max(0.0, radius.BottomLeft - 1.0));
+            return new Border
+            {
+                CornerRadius = inner,
+                BorderBrush = CreateInnerRimBrush(),
+                BorderThickness = new Thickness(1.0),
+                IsHitTestVisible = false
+            };
+        }
+
+        public static string FormatShortcutHint(string rawShortcut, bool useCompactSymbols)
+        {
+            if (string.IsNullOrEmpty(rawShortcut)) return "";
+            if (!useCompactSymbols) return rawShortcut;
+
+            string s = rawShortcut;
+            s = s.Replace("Ctrl+Alt+Shift+", "\u2303\u2325\u21E7");
+            s = s.Replace("Win+Alt+", "\u2318\u2325");
+            s = s.Replace("Win+Shift+", "\u2318\u21E7");
+            s = s.Replace("Ctrl+Shift+", "\u2303\u21E7");
+            s = s.Replace("Ctrl+Alt+", "\u2303\u2325");
+            s = s.Replace("Alt+Shift+", "\u2325\u21E7");
+            s = s.Replace("Ctrl + ", "\u2303");
+            s = s.Replace("Alt + ", "\u2325");
+            s = s.Replace("Shift + ", "\u21E7");
+            s = s.Replace("Win + ", "\u2318");
+            s = s.Replace("Ctrl+", "\u2303");
+            s = s.Replace("Alt+", "\u2325");
+            s = s.Replace("Shift+", "\u21E7");
+            s = s.Replace("Win+", "\u2318");
+            s = s.Replace("Cmd+", "\u2318");
+            s = s.Replace("Space", "\u2423");
+            s = s.Replace("Пробел", "\u2423");
+            s = s.Replace("Enter", "\u23CE");
+            s = s.Replace("Backspace", "\u232B");
+            s = s.Replace("Escape", "\u238B");
+            s = s.Replace("Esc", "\u238B");
+            s = s.Replace("Tab", "\u21E5");
+            return s;
+        }
+
+        public static string FormatHotkeyBinding(HotkeyBinding binding, bool useCompactSymbols)
+        {
+            if (binding == null || !binding.Enabled || binding.VkCode <= 0) return "Выкл";
+            if (!useCompactSymbols) return binding.ToDisplayString();
+
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            if (binding.Ctrl) sb.Append('\u2303');
+            if (binding.Alt) sb.Append('\u2325');
+            if (binding.Shift) sb.Append('\u21E7');
+            if (binding.Win) sb.Append('\u2318');
+
+            string keyName = HotkeyBinding.FormatVkName(binding.VkCode);
+            if (keyName == "Пробел") keyName = "\u2423";
+            else if (keyName == "Enter") keyName = "\u23CE";
+            else if (keyName == "Backspace") keyName = "\u232B";
+            else if (keyName == "Esc" || keyName == "Escape") keyName = "\u238B";
+            else if (keyName == "Tab") keyName = "\u21E5";
+            sb.Append(keyName);
+            return sb.ToString();
         }
 
         public static LinearGradientBrush CreateTopSheenBrush()
@@ -1009,44 +1103,51 @@ namespace MacOSTahoe
 
         private static Border CreateTrafficDot(Brush fill, Brush rim, Geometry glyphGeom, string tooltip, Action onClick, List<WpfPath> glyphs, bool isLast)
         {
+            bool active = onClick != null;
+            Brush effectiveFill = active ? fill : (IsDarkMode ? _tlInactiveDark : _tlInactiveLight);
+            Brush effectiveRim = active ? rim : (IsDarkMode ? _tlInactiveRimDark : _tlInactiveRimLight);
+
             Border dot = new Border
             {
                 Width = 12.0,
                 Height = 12.0,
                 CornerRadius = new CornerRadius(6.0),
-                Background = fill,
-                BorderBrush = rim,
+                Background = effectiveFill,
+                BorderBrush = effectiveRim,
                 BorderThickness = new Thickness(0.85),
                 Margin = isLast ? new Thickness(0) : new Thickness(0, 0, 8, 0),
-                Cursor = onClick != null ? Cursors.Hand : Cursors.Arrow,
-                ToolTip = tooltip
+                Cursor = active ? Cursors.Hand : Cursors.Arrow,
+                ToolTip = active ? tooltip : null
             };
 
-            Canvas iconCanvas = new Canvas
+            if (active)
             {
-                Width = 12.0,
-                Height = 12.0,
-                IsHitTestVisible = false
-            };
+                Canvas iconCanvas = new Canvas
+                {
+                    Width = 12.0,
+                    Height = 12.0,
+                    IsHitTestVisible = false
+                };
 
-            WpfPath glyph = new WpfPath
-            {
-                Data = glyphGeom,
-                Stroke = _tlGlyphDark,
-                StrokeThickness = 1.35,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                Opacity = 0.0
-            };
-            iconCanvas.Children.Add(glyph);
-            glyphs.Add(glyph);
+                WpfPath glyph = new WpfPath
+                {
+                    Data = glyphGeom,
+                    Stroke = _tlGlyphDark,
+                    StrokeThickness = 1.35,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    Opacity = 0.0
+                };
+                iconCanvas.Children.Add(glyph);
+                glyphs.Add(glyph);
 
-            dot.Child = iconCanvas;
-            dot.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                e.Handled = true;
-                if (onClick != null) onClick();
-            };
+                dot.Child = iconCanvas;
+                dot.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+                {
+                    e.Handled = true;
+                    onClick();
+                };
+            }
             return dot;
         }
 
@@ -1070,18 +1171,18 @@ namespace MacOSTahoe
             SolidColorBrush trackBrush = new SolidColorBrush(state ? onTrackColor : offTrackColor);
             Border track = new Border
             {
-                Width = 42.0,
-                Height = 24.0,
-                CornerRadius = new CornerRadius(12.0),
+                Width = 38.0,
+                Height = 22.0,
+                CornerRadius = new CornerRadius(11.0),
                 Background = trackBrush,
                 BorderBrush = IsDarkMode ? _sliderRimDark : _sliderRimLight,
-                BorderThickness = new Thickness(1.0),
+                BorderThickness = new Thickness(0.85),
                 Cursor = Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
             Grid inner = new Grid();
-            TranslateTransform thumbTransform = new TranslateTransform(state ? 18.0 : 0.0, 0.0);
+            TranslateTransform thumbTransform = new TranslateTransform(state ? 16.0 : 0.0, 0.0);
             Border thumb = new Border
             {
                 Width = 18.0,
@@ -1100,7 +1201,7 @@ namespace MacOSTahoe
             Action<bool, bool> applyVisual = delegate(bool nextState, bool animate)
             {
                 state = nextState;
-                double targetX = state ? 18.0 : 0.0;
+                double targetX = state ? 16.0 : 0.0;
                 Color targetColor = state ? onTrackColor : (IsDarkMode ? Color.FromArgb(68, 255, 255, 255) : Color.FromArgb(52, 20, 26, 40));
                 track.BorderBrush = IsDarkMode ? _sliderRimDark : _sliderRimLight;
 

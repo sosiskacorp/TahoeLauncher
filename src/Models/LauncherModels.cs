@@ -98,6 +98,13 @@ namespace MacOSTahoe
         public bool DockFollowsCursorMonitor { get; set; }
         public bool EnableGlobalAppMenu { get; set; }
         public bool EnableNotificationBanners { get; set; }
+        public bool UseCompactKeySymbols { get; set; }
+        public bool ShowTopBarMemory { get; set; }
+        public bool ShowTopBarSpacePill { get; set; }
+        public bool TransparentDesktopTopBar { get; set; }
+        public bool CompactTopRightOsd { get; set; }
+        public bool WidgetMonochromeWhenInactive { get; set; }
+        public bool NormalizeWin32DockIcons { get; set; }
         public Dictionary<string, HotkeyBinding> Hotkeys { get; set; }
 
         public LauncherConfig()
@@ -145,6 +152,13 @@ namespace MacOSTahoe
             DockFollowsCursorMonitor = true;
             EnableGlobalAppMenu = true;
             EnableNotificationBanners = true;
+            UseCompactKeySymbols = true;
+            ShowTopBarMemory = false;
+            ShowTopBarSpacePill = false;
+            TransparentDesktopTopBar = true;
+            CompactTopRightOsd = true;
+            WidgetMonochromeWhenInactive = true;
+            NormalizeWin32DockIcons = true;
             Hotkeys = CreateDefaultHotkeys();
         }
 

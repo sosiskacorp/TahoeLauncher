@@ -28,9 +28,9 @@ using WpfPath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Tahoe Liquid Glass Launcher & Shell for Windows 11")]
 [assembly: AssemblyProduct("Tahoe Liquid Glass Launcher")]
-[assembly: AssemblyDescription("Native GPU-accelerated macOS 26 Tahoe Desktop Launcher, Dock, TopBar, Omni-Search & Widgets for Windows 10/11")]
-[assembly: AssemblyVersion("26.2.0.0")]
-[assembly: AssemblyFileVersion("26.2.0.0")]
+[assembly: AssemblyDescription("Native GPU-accelerated Tahoe Liquid Glass Desktop Launcher, TopBar, Dock, Omni-Search & Widgets for Windows 10/11")]
+[assembly: AssemblyVersion("26.4.0.0")]
+[assembly: AssemblyFileVersion("26.4.0.0")]
 
 namespace MacOSTahoe
 {
@@ -1259,14 +1259,30 @@ namespace MacOSTahoe
 
         public static void EnableBlur(Window window, uint tintColor)
         {
+            ApplyAccentPolicy(window, 3 /* ACCENT_ENABLE_BLURBEHIND */, 2, tintColor);
+        }
+
+        public static void EnableAcrylicBlur(Window window, uint abgrTint)
+        {
+            ApplyAccentPolicy(window, 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */, 2, abgrTint);
+        }
+
+        public static void DisableBlur(Window window)
+        {
+            ApplyAccentPolicy(window, 0 /* ACCENT_DISABLED */, 0, 0);
+        }
+
+        private static void ApplyAccentPolicy(Window window, int accentState, int accentFlags, uint tintColor)
+        {
             IntPtr ptr = IntPtr.Zero;
             try
             {
+                if (window == null) return;
                 WindowInteropHelper helper = new WindowInteropHelper(window);
                 if (helper.Handle == IntPtr.Zero) return;
                 AccentPolicy accent = new AccentPolicy();
-                accent.AccentState = 3; // ACCENT_ENABLE_BLURBEHIND
-                accent.AccentFlags = 2;
+                accent.AccentState = accentState;
+                accent.AccentFlags = accentFlags;
                 accent.GradientColor = tintColor;
 
                 int size = Marshal.SizeOf(accent);
