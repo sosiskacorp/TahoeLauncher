@@ -9,9 +9,9 @@ namespace MacOSTahoe
 {
     public class OsdHudWindow : Window, IThemeRefreshable
     {
-        private const double CapsuleRadius = 22.0;
-        private const double LevelTrackWidth = 176.0;
-        private const double LevelTrackHeight = 6.0;
+        private const double CapsuleRadius = 18.0;
+        private const double LevelTrackWidth = 144.0;
+        private const double LevelTrackHeight = 5.0;
 
         private static readonly Brush _trackBrushDark = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(54, 255, 255, 255));
         private static readonly Brush _trackBrushLight = LiquidGlassTheme.CreateFrozenBrush(Color.FromArgb(42, 20, 26, 40));
@@ -96,14 +96,14 @@ namespace MacOSTahoe
             _scaleTransform = new ScaleTransform(1.0, 1.0);
 
             _capsuleBorder = new Border();
-            _capsuleBorder.Margin = new Thickness(30, 22, 30, 34);
-            _capsuleBorder.MinWidth = 224.0;
-            _capsuleBorder.MaxWidth = 360.0;
+            _capsuleBorder.Margin = new Thickness(18, 12, 18, 18);
+            _capsuleBorder.MinWidth = 204.0;
+            _capsuleBorder.MaxWidth = 280.0;
             _capsuleBorder.CornerRadius = new CornerRadius(CapsuleRadius);
             _capsuleBorder.BorderThickness = new Thickness(1.0);
             _capsuleBorder.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-            _capsuleBorder.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
-            _capsuleBorder.Effect = LiquidGlassTheme.CreateSoftShadow(26.0, 8.0, 0.50);
+            _capsuleBorder.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
+            _capsuleBorder.Effect = LiquidGlassTheme.CreateSoftShadow(22.0, 6.0, 0.48);
             _capsuleBorder.RenderTransformOrigin = new Point(0.5, 0.5);
             _capsuleBorder.RenderTransform = _scaleTransform;
             _capsuleBorder.Opacity = 0.0;
@@ -121,8 +121,10 @@ namespace MacOSTahoe
                 }
             };
 
+            _capsuleInner.Children.Add(LiquidGlassTheme.CreateInnerRimOverlay(new CornerRadius(CapsuleRadius)));
+
             _sheenOverlay = new Border();
-            _sheenOverlay.Height = 28.0;
+            _sheenOverlay.Height = 20.0;
             _sheenOverlay.VerticalAlignment = VerticalAlignment.Top;
             _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
             _sheenOverlay.IsHitTestVisible = false;
@@ -130,16 +132,16 @@ namespace MacOSTahoe
 
             StackPanel row = new StackPanel();
             row.Orientation = Orientation.Horizontal;
-            row.Margin = new Thickness(14, 11, 18, 11);
+            row.Margin = new Thickness(12, 8, 14, 8);
             row.VerticalAlignment = VerticalAlignment.Center;
 
             _iconBadge = new Border();
-            _iconBadge.Width = 34.0;
-            _iconBadge.Height = 34.0;
-            _iconBadge.CornerRadius = new CornerRadius(11.0);
+            _iconBadge.Width = 28.0;
+            _iconBadge.Height = 28.0;
+            _iconBadge.CornerRadius = new CornerRadius(9.0);
             _iconBadge.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
             _iconBadge.VerticalAlignment = VerticalAlignment.Center;
-            _iconBadge.Margin = new Thickness(0, 0, 12, 0);
+            _iconBadge.Margin = new Thickness(0, 0, 10, 0);
             row.Children.Add(_iconBadge);
 
             StackPanel textAndBar = new StackPanel();
@@ -147,11 +149,11 @@ namespace MacOSTahoe
             textAndBar.VerticalAlignment = VerticalAlignment.Center;
 
             _titleText = new TextBlock();
-            _titleText.FontSize = 13.5;
+            _titleText.FontSize = 12.5;
             _titleText.FontWeight = FontWeights.SemiBold;
             _titleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _titleText.TextTrimming = TextTrimming.CharacterEllipsis;
-            _titleText.MaxWidth = 260.0;
+            _titleText.MaxWidth = 200.0;
             _titleText.VerticalAlignment = VerticalAlignment.Center;
             textAndBar.Children.Add(_titleText);
 
@@ -184,13 +186,13 @@ namespace MacOSTahoe
         public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
-            _capsuleBorder.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-            _capsuleBorder.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            _capsuleBorder.Background = WallpaperVibrancyHelper.CreateBackdropBrushForElement(_capsuleBorder, dark, 0.94);
+            _capsuleBorder.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
             _iconBadge.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
             if (!string.IsNullOrEmpty(_lastIconName))
             {
-                _iconBadge.Child = LiquidGlassTheme.CreateSfIcon(_lastIconName, 18.0, LiquidGlassTheme.PrimaryTextBrush);
+                _iconBadge.Child = LiquidGlassTheme.CreateSfIcon(_lastIconName, 15.5, LiquidGlassTheme.PrimaryTextBrush);
             }
             _titleText.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             _levelTrack.Background = dark ? _trackBrushDark : _trackBrushLight;
@@ -287,18 +289,28 @@ namespace MacOSTahoe
                 ScreenInfo mon = ScreenHelper.GetActiveMonitor();
                 double screenW = mon.BoundsDip.Width;
                 double screenH = mon.BoundsDip.Height;
+                bool compactTopRight = ShellController.Instance == null ||
+                                       ShellController.Instance.Config == null ||
+                                       ShellController.Instance.Config.CompactTopRightOsd;
 
-                double dockBase = 50.0;
-                if (ShellController.Instance != null && ShellController.Instance.Config != null)
+                if (compactTopRight)
                 {
-                    dockBase = ShellController.Instance.Config.DockIconSize;
+                    Left = Math.Round(mon.BoundsDip.Right - w - 2.0);
+                    Top = Math.Round(mon.BoundsDip.Top + 26.0);
                 }
-                // Dock shelf sits at bottom with (dockBase + 14 + 8) DIPs height; keep capsule cleanly above it.
-                double capsuleBottomFromScreenBottom = dockBase + 46.0;
-                double bottomMargin = _capsuleBorder != null ? _capsuleBorder.Margin.Bottom : 34.0;
+                else
+                {
+                    double dockBase = 50.0;
+                    if (ShellController.Instance != null && ShellController.Instance.Config != null)
+                    {
+                        dockBase = ShellController.Instance.Config.DockIconSize;
+                    }
+                    double capsuleBottomFromScreenBottom = dockBase + 46.0;
+                    double bottomMargin = _capsuleBorder != null ? _capsuleBorder.Margin.Bottom : 18.0;
 
-                Left = Math.Round(mon.BoundsDip.Left + (screenW - w) / 2.0);
-                Top = Math.Round(mon.BoundsDip.Top + screenH - h - (capsuleBottomFromScreenBottom - bottomMargin));
+                    Left = Math.Round(mon.BoundsDip.Left + (screenW - w) / 2.0);
+                    Top = Math.Round(mon.BoundsDip.Top + screenH - h - (capsuleBottomFromScreenBottom - bottomMargin));
+                }
             }
             catch { }
         }

@@ -62,66 +62,43 @@ namespace MacOSTahoe
 
         private Border _connSettingsDot;
 
-        // Action tiles
-        private Border _darkModeTile;
-        private Border _darkModeDot;
-        private TextBlock _darkModeSub;
+        // Bento right-column & bottom utility icon strip buttons
+        private Border _stageMiniTile;
+        private Border _stageMiniDot;
+        private TextBlock _stageMiniLabel;
 
-        private Border _iconsTile;
-        private Border _iconsDot;
-        private TextBlock _iconsSub;
+        private Border _nightMiniTile;
+        private Border _nightMiniDot;
+        private TextBlock _nightMiniLabel;
 
-        private Border _widgetsTile;
-        private Border _widgetsDot;
-        private TextBlock _widgetsSub;
-
-        private Border _dockHideTile;
-        private Border _dockHideDot;
-        private TextBlock _dockHideSub;
-
-        private Border _stageManagerTile;
-        private Border _stageManagerDot;
-        private TextBlock _stageManagerSub;
-
-        private Border _screenshotTile;
-        private Border _screenshotDot;
-
-        private Border _bgTasksTile;
-        private Border _bgTasksDot;
-        private Border _bgTasksChevronHost;
+        private Border _utilThemeBtn;
+        private Border _utilIconsBtn;
+        private Border _utilStacksBtn;
+        private Border _utilWidgetsBtn;
+        private Border _utilDockBtn;
+        private Border _utilShotBtn;
+        private Border _utilClipBtn;
+        private Border _utilTasksBtn;
+        private Border _utilSettingsBtn;
 
         private Border _focusTile;
         private Border _focusDot;
         private TextBlock _focusSub;
-        private Border _focusBadge;
-        private TextBlock _focusBadgeText;
         private bool _focusActive = false;
-
-        private Border _stacksTile;
-        private Border _stacksDot;
-        private TextBlock _stacksSub;
         private bool _stacksActive = false;
-
-        private Border _clipboardTile;
-        private Border _clipboardDot;
-        private TextBlock _clipboardSub;
+        private bool _nightShiftActive = false;
 
         private DispatcherTimer _iconsRefreshTimer;
 
-        // Liquid Glass pill sliders (Brightness + Night Shift + Master Volume)
+        // Liquid Glass pill sliders (Brightness + Master Volume)
         private Border _brightnessPill;
         private Action<double> _setBrightnessVisual;
         private TextBlock _brightnessValueText;
         private bool _suppressBrightnessChange = false;
 
-        private Border _dispDivider;
-        private Border _nightShiftPill;
-        private Border _nightShiftIconHost;
-        private TextBlock _nightShiftPillText;
         private Border _batteryRowCard;
         private TextBlock _batteryRowTitle;
         private TextBlock _batteryRowSub;
-        private bool _nightShiftActive = false;
 
         private Border _volumePill;
         private Action<double> _setVolumeVisual;
@@ -160,9 +137,10 @@ namespace MacOSTahoe
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             ResizeMode = ResizeMode.NoResize;
+            _focusTile = null;
             Topmost = true;
             ShowInTaskbar = false;
-            Width = 356;
+            Width = 352;
             SizeToContent = SizeToContent.Height;
             MaxHeight = SystemParameters.WorkArea.Height - 35;
             Background = Brushes.Transparent;
@@ -261,9 +239,9 @@ namespace MacOSTahoe
             _card = new Border
             {
                 Margin = new Thickness(12),
-                CornerRadius = new CornerRadius(24),
+                CornerRadius = new CornerRadius(22),
                 Background = LiquidGlassTheme.CreateCardGlassBrush(true),
-                BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush(),
+                BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush(),
                 BorderThickness = new Thickness(1),
                 Effect = LiquidGlassTheme.CreateSoftShadow(28.0, 8.0, 0.55),
                 RenderTransformOrigin = new Point(0.5, 0.0),
@@ -277,15 +255,17 @@ namespace MacOSTahoe
                 double h = _cardInner.ActualHeight;
                 if (w > 0.0 && h > 0.0)
                 {
-                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 23.0, 23.0);
+                    RectangleGeometry clip = new RectangleGeometry(new Rect(0.0, 0.0, w, h), 21.0, 21.0);
                     if (clip.CanFreeze) clip.Freeze();
                     _cardInner.Clip = clip;
                 }
             };
 
+            _cardInner.Children.Add(LiquidGlassTheme.CreateInnerRimOverlay(new CornerRadius(22)));
+
             _sheenOverlay = new Border
             {
-                Height = 36.0,
+                Height = 32.0,
                 VerticalAlignment = VerticalAlignment.Top,
                 Background = LiquidGlassTheme.CreateTopSheenBrush(),
                 IsHitTestVisible = false
@@ -304,17 +284,18 @@ namespace MacOSTahoe
 
             StackPanel root = new StackPanel();
 
-            // 1. TOP ROW: Connectivity Card + Right Column (Dark Mode & Desktop Icons)
-            Grid topGrid = new Grid();
+            // ROW 1: Canonical 2-column Bento grid (Left: Connectivity square 147px | Right: Focus pill + 2 mini squares)
+            Grid topGrid = new Grid { Height = 148 };
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             Border connCard = CreateGlassTile();
-            connCard.Padding = new Thickness(8, 8, 8, 8);
-            StackPanel connStack = new StackPanel();
+            connCard.CornerRadius = new CornerRadius(16);
+            connCard.Padding = new Thickness(8, 10, 8, 10);
+            StackPanel connStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 
-            Border wifiRow = CreateConnRow("Сеть", "Проверка...", "wifi", out _connWifiSub, out _connWifiDot, delegate
+            Border wifiRow = CreateConnRow("Wi-Fi", "Проверка...", "wifi", out _connWifiSub, out _connWifiDot, delegate
             {
                 HideAnimated(delegate
                 {
@@ -337,186 +318,73 @@ namespace MacOSTahoe
             connStack.Children.Add(btRow);
 
             TextBlock dummySub;
-            Border launcherRow = CreateConnRow("Лаунчер", "Параметры", "settings", out dummySub, out _connSettingsDot, delegate
+            Border netRow = CreateConnRow("Сеть", "Параметры", "ethernet", out dummySub, out _connSettingsDot, delegate
             {
                 HideAnimated(delegate
                 {
-                    if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings();
+                    ShellController.RunProcess("explorer.exe", "ms-settings:network");
                 });
             });
-            connStack.Children.Add(launcherRow);
+            connStack.Children.Add(netRow);
 
             connCard.Child = connStack;
             Grid.SetColumn(connCard, 0);
             topGrid.Children.Add(connCard);
 
-            StackPanel rightCol = new StackPanel();
-            _darkModeTile = CreateActionTile("Оформление", "Тёмная тема", "moon", out _darkModeSub, out _darkModeDot, delegate
-            {
-                if (ShellController.Instance != null) ShellController.Instance.ToggleDarkMode();
-                RefreshState();
-            });
-            _darkModeTile.Margin = new Thickness(0, 0, 0, 8);
-            rightCol.Children.Add(_darkModeTile);
+            // Right half: Focus horizontal pill (69px) + 10px gap + 2 mini squares (69px)
+            Grid rightGrid = new Grid();
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(69) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(10) });
+            rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(69) });
 
-            _iconsTile = CreateActionTile("Значки стола", "Показаны", "eye", out _iconsSub, out _iconsDot, delegate
-            {
-                NativeMethods.ToggleDesktopIcons();
-                RefreshState();
-                if (_iconsRefreshTimer == null)
-                {
-                    _iconsRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-                    _iconsRefreshTimer.Tick += delegate
-                    {
-                        _iconsRefreshTimer.Stop();
-                        if (IsVisible) RefreshState();
-                    };
-                }
-                _iconsRefreshTimer.Stop();
-                _iconsRefreshTimer.Start();
-            });
-            rightCol.Children.Add(_iconsTile);
-
-            Grid.SetColumn(rightCol, 2);
-            topGrid.Children.Add(rightCol);
-            root.Children.Add(topGrid);
-
-            // 2. ROW 2: Widgets + Dock Mode
-            Grid midGrid = new Grid { Margin = new Thickness(0, 7, 0, 0) };
-            midGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            midGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            midGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            _widgetsTile = CreateActionTile("Виджеты", "Включены", "widgets", out _widgetsSub, out _widgetsDot, delegate
-            {
-                if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopWidgets();
-                RefreshState();
-            });
-            Grid.SetColumn(_widgetsTile, 0);
-            midGrid.Children.Add(_widgetsTile);
-
-            _dockHideTile = CreateActionTile("Режим Dock", "Автоскрытие", "dock", out _dockHideSub, out _dockHideDot, delegate
-            {
-                if (ShellController.Instance != null) ShellController.Instance.ToggleDockAutoHide();
-                RefreshState();
-            });
-            Grid.SetColumn(_dockHideTile, 2);
-            midGrid.Children.Add(_dockHideTile);
-            root.Children.Add(midGrid);
-
-            // 3. ROW 3: Stage Manager + Quick Screenshot
-            Grid toolsGrid = new Grid { Margin = new Thickness(0, 7, 0, 0) };
-            toolsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            toolsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            toolsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            _stageManagerTile = CreateActionTile("Постановщик", "Выключен", "stage", out _stageManagerSub, out _stageManagerDot, delegate
-            {
-                if (ShellController.Instance != null) ShellController.Instance.ToggleStageManager();
-                RefreshState();
-            });
-            Grid.SetColumn(_stageManagerTile, 0);
-            toolsGrid.Children.Add(_stageManagerTile);
-
-            TextBlock ssSub;
-            _screenshotTile = CreateActionTile("Снимок экрана", "Выбор области", "screenshot", out ssSub, out _screenshotDot, delegate
-            {
-                if (ShellController.Instance != null)
-                {
-                    ShellController.Instance.LaunchScreenshotTool();
-                }
-            });
-            Grid.SetColumn(_screenshotTile, 2);
-            toolsGrid.Children.Add(_screenshotTile);
-            root.Children.Add(toolsGrid);
-
-            // 3b. ROW 4: Focus (Do Not Disturb) toggle tile
             _focusTile = new Border
             {
-                Margin = new Thickness(0, 7, 0, 0),
-                Padding = new Thickness(10, 7, 10, 7),
-                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(10, 8, 10, 8),
+                CornerRadius = new CornerRadius(16),
                 Background = LiquidGlassTheme.CreateGlassTileBrush(false),
                 BorderBrush = LiquidGlassTheme.DividerBrush,
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand
             };
-
-            Grid focusGrid = new Grid();
-            focusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            focusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            focusGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
+            StackPanel focusRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _focusDot = CreateIconCircle("moon", 13.5, false);
             _focusDot.Margin = new Thickness(0, 0, 9, 0);
-            _focusDot.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(_focusDot, 0);
-            focusGrid.Children.Add(_focusDot);
+            focusRow.Children.Add(_focusDot);
 
             StackPanel focusTextCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             TextBlock focusTitle = new TextBlock
             {
                 Text = "Фокус",
-                FontSize = 11.8,
+                FontSize = 12.0,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = LiquidGlassTheme.PrimaryTextBrush
             };
             _primaryLabels.Add(focusTitle);
             _focusSub = new TextBlock
             {
-                Text = "Не беспокоить выключен",
-                FontSize = 9.8,
+                Text = "Выкл.",
+                FontSize = 10.0,
                 Foreground = LiquidGlassTheme.SecondaryTextBrush,
                 Margin = new Thickness(0, 1, 0, 0)
             };
             _secondaryLabels.Add(_focusSub);
             focusTextCol.Children.Add(focusTitle);
             focusTextCol.Children.Add(_focusSub);
-            Grid.SetColumn(focusTextCol, 1);
-            focusGrid.Children.Add(focusTextCol);
-
-            _focusBadgeText = new TextBlock
-            {
-                Text = "Выкл",
-                FontSize = 10.2,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = LiquidGlassTheme.SecondaryTextBrush
-            };
-            _focusBadge = new Border
-            {
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(8, 2, 8, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Background = LiquidGlassTheme.IsDarkMode ? _dotInactiveDark : _dotInactiveLight,
-                Child = _focusBadgeText
-            };
-            Grid.SetColumn(_focusBadge, 2);
-            focusGrid.Children.Add(_focusBadge);
-
-            _focusTile.Child = focusGrid;
+            focusRow.Children.Add(focusTextCol);
+            _focusTile.Child = focusRow;
             _focusTile.MouseEnter += delegate
             {
                 bool d = LiquidGlassTheme.IsDarkMode;
-                if (_focusActive)
-                {
-                    _focusTile.Background = d ? _focusTileHoverDark : _focusTileHoverLight;
-                }
-                else
-                {
-                    _focusTile.Background = LiquidGlassTheme.CreateHoverPillBrush();
-                }
+                _focusTile.Background = _focusActive
+                    ? (d ? _focusTileHoverDark : _focusTileHoverLight)
+                    : LiquidGlassTheme.CreateHoverPillBrush();
             };
             _focusTile.MouseLeave += delegate
             {
                 bool d = LiquidGlassTheme.IsDarkMode;
-                if (_focusActive)
-                {
-                    _focusTile.Background = d ? _focusTileActiveDark : _focusTileActiveLight;
-                }
-                else
-                {
-                    _focusTile.Background = LiquidGlassTheme.CreateGlassTileBrush(false);
-                }
+                _focusTile.Background = _focusActive
+                    ? (d ? _focusTileActiveDark : _focusTileActiveLight)
+                    : LiquidGlassTheme.CreateGlassTileBrush(false);
             };
             _focusTile.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
@@ -524,95 +392,44 @@ namespace MacOSTahoe
                 if (ShellController.Instance != null) ShellController.Instance.ToggleFocusMode();
                 RefreshState();
             };
-            root.Children.Add(_focusTile);
+            Grid.SetRow(_focusTile, 0);
+            rightGrid.Children.Add(_focusTile);
 
-            // 3c. ROW 5: Desktop Stacks + Clipboard History compact tiles
-            Grid tahoeQuickGrid = new Grid { Margin = new Thickness(0, 7, 0, 0) };
-            tahoeQuickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            tahoeQuickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            tahoeQuickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid miniRow = new Grid();
+            miniRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            miniRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            miniRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            _stacksTile = CreateActionTile("Стопки", "Выключены", "folder", out _stacksSub, out _stacksDot, delegate
+            _stageMiniTile = CreateMiniSquareTile("stage", "Окна", out _stageMiniDot, out _stageMiniLabel, delegate
             {
-                if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopStacks();
+                if (ShellController.Instance != null) ShellController.Instance.ToggleStageManager();
                 RefreshState();
             });
-            Grid.SetColumn(_stacksTile, 0);
-            tahoeQuickGrid.Children.Add(_stacksTile);
+            _stageMiniTile.ToolTip = "Постановщик окон (Stage Manager)";
+            Grid.SetColumn(_stageMiniTile, 0);
+            miniRow.Children.Add(_stageMiniTile);
 
-            _clipboardTile = CreateActionTile("Буфер обмена", "История", "note", out _clipboardSub, out _clipboardDot, delegate
+            _nightMiniTile = CreateMiniSquareTile("sun", "Ночной", out _nightMiniDot, out _nightMiniLabel, delegate
             {
-                HideAnimated(delegate
-                {
-                    if (ShellController.Instance != null) ShellController.Instance.ToggleClipboardHistory();
-                });
+                if (ShellController.Instance != null) ShellController.Instance.ToggleNightShift();
+                RefreshState();
             });
-            Grid.SetColumn(_clipboardTile, 2);
-            tahoeQuickGrid.Children.Add(_clipboardTile);
-            root.Children.Add(tahoeQuickGrid);
+            _nightMiniTile.ToolTip = "Ночной свет (автоматический баланс тёплого тона)";
+            Grid.SetColumn(_nightMiniTile, 2);
+            miniRow.Children.Add(_nightMiniTile);
 
-            // 4. BACKGROUND TASKS ROW
-            _bgTasksTile = CreateGlassTile();
-            _bgTasksTile.Margin = new Thickness(0, 7, 0, 0);
-            _bgTasksTile.Padding = new Thickness(10, 7, 10, 7);
-            _bgTasksTile.Cursor = Cursors.Hand;
+            Grid.SetRow(miniRow, 2);
+            rightGrid.Children.Add(miniRow);
 
-            Grid bgGrid = new Grid();
-            bgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            bgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            bgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(rightGrid, 2);
+            topGrid.Children.Add(rightGrid);
+            root.Children.Add(topGrid);
 
-            _bgTasksDot = CreateIconCircle("apps", 14.0, false);
-            _bgTasksDot.Margin = new Thickness(0, 0, 9, 0);
-            Grid.SetColumn(_bgTasksDot, 0);
-            bgGrid.Children.Add(_bgTasksDot);
-
-            StackPanel bgTextCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            TextBlock bgTitle = new TextBlock
-            {
-                Text = "Фоновые задачи и трей",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = LiquidGlassTheme.PrimaryTextBrush
-            };
-            _primaryLabels.Add(bgTitle);
-            TextBlock bgSub = new TextBlock
-            {
-                Text = "Системные значки и процессы (Win+B)",
-                FontSize = 10,
-                Foreground = LiquidGlassTheme.SecondaryTextBrush,
-                Margin = new Thickness(0, 1, 0, 0)
-            };
-            _secondaryLabels.Add(bgSub);
-            bgTextCol.Children.Add(bgTitle);
-            bgTextCol.Children.Add(bgSub);
-            Grid.SetColumn(bgTextCol, 1);
-            bgGrid.Children.Add(bgTextCol);
-
-            _bgTasksChevronHost = new Border
-            {
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = LiquidGlassTheme.CreateSfIcon("chevron-right", 13.0, LiquidGlassTheme.MutedTextBrush)
-            };
-            Grid.SetColumn(_bgTasksChevronHost, 2);
-            bgGrid.Children.Add(_bgTasksChevronHost);
-
-            _bgTasksTile.Child = bgGrid;
-            AttachTileHover(_bgTasksTile);
-            _bgTasksTile.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                e.Handled = true;
-                HideAnimated(delegate
-                {
-                    if (ShellController.Instance != null) ShellController.Instance.ToggleBackgroundTasks();
-                });
-            };
-            root.Children.Add(_bgTasksTile);
-
-            // Battery & Power status card (auto-hidden on desktop PCs without a battery)
+            // Battery status card (auto-hidden on desktop PCs without a battery)
             _batteryRowCard = CreateGlassTile();
-            _batteryRowCard.Margin = new Thickness(0, 7, 0, 0);
-            _batteryRowCard.Padding = new Thickness(12, 8, 12, 8);
+            _batteryRowCard.CornerRadius = new CornerRadius(14);
+            _batteryRowCard.Margin = new Thickness(0, 9, 0, 0);
+            _batteryRowCard.Padding = new Thickness(12, 7, 12, 7);
             _batteryRowCard.Visibility = Visibility.Collapsed;
             _batteryRowCard.Cursor = Cursors.Hand;
             StackPanel batCol = new StackPanel();
@@ -627,7 +444,7 @@ namespace MacOSTahoe
             _batteryRowSub = new TextBlock
             {
                 Text = "",
-                FontSize = 10.5,
+                FontSize = 10.0,
                 Foreground = LiquidGlassTheme.SecondaryTextBrush,
                 Margin = new Thickness(0, 1, 0, 0)
             };
@@ -642,9 +459,10 @@ namespace MacOSTahoe
             };
             root.Children.Add(_batteryRowCard);
 
-            // 5. DISPLAY BRIGHTNESS + NIGHT SHIFT LIQUID GLASS CARD
+            // ROW 2: DISPLAY BRIGHTNESS LIQUID GLASS CARD
             Border dispCard = CreateGlassTile();
-            dispCard.Margin = new Thickness(0, 7, 0, 0);
+            dispCard.CornerRadius = new CornerRadius(16);
+            dispCard.Margin = new Thickness(0, 10, 0, 0);
             dispCard.Padding = new Thickness(12, 9, 12, 10);
             StackPanel dispStack = new StackPanel();
 
@@ -691,92 +509,13 @@ namespace MacOSTahoe
             }, out _setBrightnessVisual);
             dispStack.Children.Add(_brightnessPill);
 
-            _dispDivider = new Border
-            {
-                Height = 1,
-                Background = LiquidGlassTheme.DividerBrush,
-                Margin = new Thickness(0, 8, 0, 7)
-            };
-            dispStack.Children.Add(_dispDivider);
-
-            Grid nightHeader = new Grid { Margin = new Thickness(0) };
-            nightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            nightHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            TextBlock nightTitle = new TextBlock
-            {
-                Text = "Ночной свет",
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = LiquidGlassTheme.PrimaryTextBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _primaryLabels.Add(nightTitle);
-            Grid.SetColumn(nightTitle, 0);
-            nightHeader.Children.Add(nightTitle);
-
-            _nightShiftIconHost = new Border
-            {
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 5, 0),
-                Child = LiquidGlassTheme.CreateSfIcon("moon", 11.5, LiquidGlassTheme.SecondaryTextBrush)
-            };
-            _nightShiftPillText = new TextBlock
-            {
-                Text = "Выкл",
-                FontSize = 10.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = LiquidGlassTheme.SecondaryTextBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            StackPanel nightPillContent = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            nightPillContent.Children.Add(_nightShiftIconHost);
-            nightPillContent.Children.Add(_nightShiftPillText);
-
-            _nightShiftPill = new Border
-            {
-                CornerRadius = new CornerRadius(11),
-                Padding = new Thickness(8, 3, 9, 3),
-                Background = LiquidGlassTheme.CreateGlassTileBrush(false),
-                BorderBrush = LiquidGlassTheme.DividerBrush,
-                BorderThickness = new Thickness(1),
-                Cursor = Cursors.Hand,
-                VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "Включить или выключить Ночной свет",
-                Child = nightPillContent
-            };
-            _nightShiftPill.MouseEnter += delegate
-            {
-                _nightShiftPill.Background = _nightShiftActive
-                    ? _nightShiftHoverBrush
-                    : LiquidGlassTheme.CreateHoverPillBrush();
-            };
-            _nightShiftPill.MouseLeave += delegate
-            {
-                _nightShiftPill.Background = _nightShiftActive
-                    ? _nightShiftActiveBrush
-                    : LiquidGlassTheme.CreateGlassTileBrush(false);
-            };
-            _nightShiftPill.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                e.Handled = true;
-                if (ShellController.Instance != null) ShellController.Instance.ToggleNightShift();
-                RefreshState();
-            };
-            Grid.SetColumn(_nightShiftPill, 1);
-            nightHeader.Children.Add(_nightShiftPill);
-            dispStack.Children.Add(nightHeader);
-
             dispCard.Child = dispStack;
             root.Children.Add(dispCard);
 
-            // 6. MASTER VOLUME LIQUID GLASS PILL SLIDER (synced with AudioHelper)
+            // ROW 3: MASTER VOLUME LIQUID GLASS PILL SLIDER
             Border volCard = CreateGlassTile();
-            volCard.Margin = new Thickness(0, 7, 0, 0);
+            volCard.CornerRadius = new CornerRadius(16);
+            volCard.Margin = new Thickness(0, 10, 0, 0);
             volCard.Padding = new Thickness(12, 9, 12, 10);
             StackPanel volStack = new StackPanel();
 
@@ -1055,13 +794,171 @@ namespace MacOSTahoe
             mediaStack.Children.Add(controls);
 
             mediaCardHost.Children.Add(mediaStack);
+            _ccMediaCard.CornerRadius = new CornerRadius(16);
+            _ccMediaCard.Margin = new Thickness(0, 10, 0, 0);
             _ccMediaCard.Child = mediaCardHost;
             root.Children.Add(_ccMediaCard);
+
+            // ROW 5: Compact Bottom Utility Icon Strip
+            Border utilStrip = CreateGlassTile();
+            utilStrip.CornerRadius = new CornerRadius(16);
+            utilStrip.Margin = new Thickness(0, 10, 0, 0);
+            utilStrip.Padding = new Thickness(6, 7, 6, 7);
+
+            StackPanel utilRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
+            _utilThemeBtn = CreateUtilityIconBtn("moon", "Тёмная / светлая тема", delegate
+            {
+                if (ShellController.Instance != null) ShellController.Instance.ToggleDarkMode();
+                RefreshState();
+            });
+            _utilIconsBtn = CreateUtilityIconBtn("eye", "Показать / скрыть значки стола", delegate
+            {
+                NativeMethods.ToggleDesktopIcons();
+                RefreshState();
+                if (_iconsRefreshTimer == null)
+                {
+                    _iconsRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                    _iconsRefreshTimer.Tick += delegate
+                    {
+                        _iconsRefreshTimer.Stop();
+                        if (IsVisible) RefreshState();
+                    };
+                }
+                _iconsRefreshTimer.Stop();
+                _iconsRefreshTimer.Start();
+            });
+            _utilStacksBtn = CreateUtilityIconBtn("folder", "Стопки рабочего стола", delegate
+            {
+                if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopStacks();
+                RefreshState();
+            });
+            _utilWidgetsBtn = CreateUtilityIconBtn("widgets", "Виджеты рабочего стола", delegate
+            {
+                if (ShellController.Instance != null) ShellController.Instance.ToggleDesktopWidgets();
+                RefreshState();
+            });
+            _utilDockBtn = CreateUtilityIconBtn("dock", "Автоскрытие Dock", delegate
+            {
+                if (ShellController.Instance != null) ShellController.Instance.ToggleDockAutoHide();
+                RefreshState();
+            });
+            _utilShotBtn = CreateUtilityIconBtn("screenshot", "Снимок экрана", delegate
+            {
+                if (ShellController.Instance != null) ShellController.Instance.LaunchScreenshotTool();
+            });
+            _utilClipBtn = CreateUtilityIconBtn("note", "История буфера обмена", delegate
+            {
+                HideAnimated(delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleClipboardHistory();
+                });
+            });
+            _utilTasksBtn = CreateUtilityIconBtn("apps", "Фоновые задачи и трей", delegate
+            {
+                HideAnimated(delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.ToggleBackgroundTasks();
+                });
+            });
+            _utilSettingsBtn = CreateUtilityIconBtn("settings", "Настройки лаунчера", delegate
+            {
+                HideAnimated(delegate
+                {
+                    if (ShellController.Instance != null) ShellController.Instance.ShowLauncherSettings();
+                });
+            });
+
+            utilRow.Children.Add(_utilThemeBtn);
+            utilRow.Children.Add(_utilIconsBtn);
+            utilRow.Children.Add(_utilStacksBtn);
+            utilRow.Children.Add(_utilWidgetsBtn);
+            utilRow.Children.Add(_utilDockBtn);
+            utilRow.Children.Add(_utilShotBtn);
+            utilRow.Children.Add(_utilClipBtn);
+            utilRow.Children.Add(_utilTasksBtn);
+            utilRow.Children.Add(_utilSettingsBtn);
+            utilStrip.Child = utilRow;
+            root.Children.Add(utilStrip);
 
             scroll.Content = root;
             _cardInner.Children.Add(scroll);
             _card.Child = _cardInner;
             Content = _card;
+        }
+
+        private Border CreateMiniSquareTile(string sfIcon, string label, out Border dotOut, out TextBlock labelOut, Action onClick)
+        {
+            Border tile = CreateGlassTile();
+            tile.CornerRadius = new CornerRadius(16);
+            tile.Padding = new Thickness(6, 7, 6, 6);
+            tile.Cursor = Cursors.Hand;
+
+            StackPanel sp = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            dotOut = CreateIconCircle(sfIcon, 13.0, false);
+            dotOut.HorizontalAlignment = HorizontalAlignment.Center;
+            sp.Children.Add(dotOut);
+
+            labelOut = new TextBlock
+            {
+                Text = label,
+                FontSize = 10.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = LiquidGlassTheme.PrimaryTextBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            _primaryLabels.Add(labelOut);
+            sp.Children.Add(labelOut);
+
+            tile.Child = sp;
+            AttachTileHover(tile);
+            tile.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (onClick != null) onClick();
+            };
+            return tile;
+        }
+
+        private Border CreateUtilityIconBtn(string sfIcon, string tooltip, Action onClick)
+        {
+            Border b = new Border
+            {
+                Width = 28,
+                Height = 28,
+                Margin = new Thickness(2.2, 0, 2.2, 0),
+                CornerRadius = new CornerRadius(14),
+                Background = LiquidGlassTheme.IsDarkMode ? _dotInactiveDark : _dotInactiveLight,
+                Cursor = Cursors.Hand,
+                ToolTip = tooltip,
+                Child = LiquidGlassTheme.CreateSfIcon(sfIcon, 13.0, LiquidGlassTheme.PrimaryTextBrush)
+            };
+            b.MouseEnter += delegate { b.Opacity = 0.85; };
+            b.MouseLeave += delegate { b.Opacity = 1.0; };
+            b.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (onClick != null) onClick();
+            };
+            return b;
+        }
+
+        private static void UpdateUtilityIconBtn(Border btn, string sfIcon, bool active)
+        {
+            if (btn == null) return;
+            btn.Background = active
+                ? (Brush)LiquidGlassTheme.CreateAccentGradientBrush()
+                : (LiquidGlassTheme.IsDarkMode ? _dotInactiveDark : _dotInactiveLight);
+            btn.Child = LiquidGlassTheme.CreateSfIcon(sfIcon, 13.0, active ? Brushes.White : LiquidGlassTheme.PrimaryTextBrush);
         }
 
         private Border CreateGlassTile()
@@ -1283,51 +1180,33 @@ namespace MacOSTahoe
             }
             if (_focusSub != null)
             {
-                _focusSub.Text = _focusActive ? "Не беспокоить включён" : "Не беспокоить выключен";
-            }
-            if (_focusBadge != null)
-            {
-                _focusBadge.Background = _focusActive
-                    ? (dark ? _focusBadgeBgDark : _focusBadgeBgLight)
-                    : (dark ? _dotInactiveDark : _dotInactiveLight);
-            }
-            if (_focusBadgeText != null)
-            {
-                _focusBadgeText.Text = _focusActive ? "Вкл" : "Выкл";
-                _focusBadgeText.Foreground = _focusActive ? Brushes.White : LiquidGlassTheme.SecondaryTextBrush;
+                _focusSub.Text = _focusActive ? "Включён" : "Выкл.";
             }
         }
 
-        private void ApplyNightShiftPillVisuals()
+        private void ApplyNightShiftMiniVisuals()
         {
-            if (_nightShiftPill != null)
+            if (_nightMiniTile != null && _nightMiniDot != null)
             {
-                _nightShiftPill.Background = _nightShiftActive
+                _nightMiniDot.Background = _nightShiftActive
                     ? _nightShiftActiveBrush
-                    : LiquidGlassTheme.CreateGlassTileBrush(false);
-                _nightShiftPill.BorderBrush = _nightShiftActive
-                    ? Brushes.Transparent
-                    : LiquidGlassTheme.DividerBrush;
+                    : (LiquidGlassTheme.IsDarkMode ? _dotInactiveDark : _dotInactiveLight);
+                _nightMiniDot.Child = LiquidGlassTheme.CreateSfIcon(
+                    "sun",
+                    13.0,
+                    _nightShiftActive ? Brushes.White : LiquidGlassTheme.PrimaryTextBrush);
             }
-            if (_nightShiftIconHost != null)
+            if (_nightMiniLabel != null)
             {
-                _nightShiftIconHost.Child = LiquidGlassTheme.CreateSfIcon(
-                    _nightShiftActive ? "sun" : "moon",
-                    11.5,
-                    _nightShiftActive ? Brushes.White : LiquidGlassTheme.SecondaryTextBrush);
-            }
-            if (_nightShiftPillText != null)
-            {
-                _nightShiftPillText.Text = _nightShiftActive ? "Вкл" : "Выкл";
-                _nightShiftPillText.Foreground = _nightShiftActive ? Brushes.White : LiquidGlassTheme.SecondaryTextBrush;
+                _nightMiniLabel.Foreground = LiquidGlassTheme.PrimaryTextBrush;
             }
         }
 
         public void ApplyThemeVisuals()
         {
             bool dark = LiquidGlassTheme.IsDarkMode;
-            _card.Background = LiquidGlassTheme.CreateCardGlassBrush(true);
-            _card.BorderBrush = LiquidGlassTheme.CreateSpecularBorderBrush();
+            _card.Background = WallpaperVibrancyHelper.CreateBackdropBrushForElement(_card, dark, 0.94);
+            _card.BorderBrush = LiquidGlassTheme.CreateOuterHairlineBorderBrush();
             _sheenOverlay.Background = LiquidGlassTheme.CreateTopSheenBrush();
             ApplyPillSliderTheme(_brightnessPill, dark);
             ApplyPillSliderTheme(_volumePill, dark);
@@ -1338,10 +1217,6 @@ namespace MacOSTahoe
             {
                 _glassContainers[i].Background = tileBg;
                 _glassContainers[i].BorderBrush = divider;
-            }
-            if (_dispDivider != null)
-            {
-                _dispDivider.Background = divider;
             }
 
             Brush primary = LiquidGlassTheme.PrimaryTextBrush;
@@ -1363,7 +1238,7 @@ namespace MacOSTahoe
             }
 
             ApplyFocusVisuals(dark);
-            ApplyNightShiftPillVisuals();
+            ApplyNightShiftMiniVisuals();
 
             if (_coverBorder != null)
             {
@@ -1372,15 +1247,7 @@ namespace MacOSTahoe
             }
             if (_ccScrubber != null) _ccScrubber.ApplyThemeVisuals();
             if (_ccSessionSwitcher != null) _ccSessionSwitcher.ApplyThemeVisuals();
-            if (_bgTasksChevronHost != null)
-            {
-                _bgTasksChevronHost.Child = LiquidGlassTheme.CreateSfIcon("chevron-right", 13.0, muted);
-            }
-            UpdateIconCircle(_connSettingsDot, "settings", 13.5, false);
-            UpdateIconCircle(_screenshotDot, "screenshot", 13.5, true);
-            UpdateIconCircle(_bgTasksDot, "apps", 14.0, false);
-            UpdateIconCircle(_stacksDot, "folder", 13.5, _stacksActive);
-            UpdateIconCircle(_clipboardDot, "note", 13.5, false);
+            UpdateIconCircle(_connSettingsDot, "ethernet", 13.5, false);
 
             if (_ccRewind10Chip != null)
             {
@@ -1540,56 +1407,30 @@ namespace MacOSTahoe
             ApplyThemeVisuals();
 
             bool dark = LiquidGlassTheme.IsDarkMode;
-            _darkModeSub.Text = dark ? "Тёмная тема" : "Светлая тема";
-            UpdateIconCircle(_darkModeDot, dark ? "moon" : "sun", 13.5, dark);
-
             bool iconsVis = NativeMethods.AreDesktopIconsVisible();
-            _iconsSub.Text = iconsVis ? "Показаны" : "Скрыты";
-            UpdateIconCircle(_iconsDot, "eye", 13.5, iconsVis);
-
             bool widgetsVis = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.ShowDesktopWidgets;
-            _widgetsSub.Text = widgetsVis ? "Показаны" : "Скрыты";
-            UpdateIconCircle(_widgetsDot, "widgets", 13.5, widgetsVis);
-
             bool autoHide = ShellController.Instance != null && ShellController.Instance.DockAutoHide;
-            _dockHideSub.Text = autoHide ? "Автоскрытие" : "Всегда виден";
-            UpdateIconCircle(_dockHideDot, "dock", 13.5, autoHide);
-
             bool stageActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.EnableStageManager;
-            if (_stageManagerSub != null)
-            {
-                _stageManagerSub.Text = stageActive ? "Включён" : "Выключен";
-                UpdateIconCircle(_stageManagerDot, "stage", 13.5, stageActive);
-            }
+
+            UpdateIconCircle(_stageMiniDot, "stage", 13.0, stageActive);
+            if (_stageMiniLabel != null) _stageMiniLabel.Foreground = LiquidGlassTheme.PrimaryTextBrush;
 
             _focusActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.FocusModeEnabled;
             ApplyFocusVisuals(dark);
 
             _stacksActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.EnableDesktopStacks;
-            if (_stacksSub != null)
-            {
-                _stacksSub.Text = _stacksActive ? "Включены" : "Выключены";
-            }
-            UpdateIconCircle(_stacksDot, "folder", 13.5, _stacksActive);
-
-            int cbCount = 0;
-            try
-            {
-                if (ShellController.Instance != null)
-                {
-                    List<ClipboardHistoryItem> cbItems = ShellController.Instance.GetClipboardHistorySnapshot();
-                    if (cbItems != null) cbCount = cbItems.Count;
-                }
-            }
-            catch { }
-            if (_clipboardSub != null)
-            {
-                _clipboardSub.Text = cbCount > 0 ? ("Записей: " + cbCount.ToString(CultureInfo.InvariantCulture)) : "История";
-            }
-            UpdateIconCircle(_clipboardDot, "note", 13.5, false);
-
             _nightShiftActive = ShellController.Instance != null && ShellController.Instance.Config != null && ShellController.Instance.Config.NightShiftEnabled;
-            ApplyNightShiftPillVisuals();
+            ApplyNightShiftMiniVisuals();
+
+            UpdateUtilityIconBtn(_utilThemeBtn, dark ? "moon" : "sun", dark);
+            UpdateUtilityIconBtn(_utilIconsBtn, "eye", iconsVis);
+            UpdateUtilityIconBtn(_utilStacksBtn, "folder", _stacksActive);
+            UpdateUtilityIconBtn(_utilWidgetsBtn, "widgets", widgetsVis);
+            UpdateUtilityIconBtn(_utilDockBtn, "dock", autoHide);
+            UpdateUtilityIconBtn(_utilShotBtn, "screenshot", false);
+            UpdateUtilityIconBtn(_utilClipBtn, "note", false);
+            UpdateUtilityIconBtn(_utilTasksBtn, "apps", false);
+            UpdateUtilityIconBtn(_utilSettingsBtn, "settings", false);
 
             if (_batteryRowCard != null)
             {
