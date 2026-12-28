@@ -54,48 +54,6 @@ namespace MacOSTahoe
         };
 
         // =====================================================================
-        // SHFileOperation P/INVOKE FOR RECYCLE BIN DELETION
-        // =====================================================================
-
-        private const uint FO_DELETE = 3;
-        private const ushort FOF_ALLOWUNDO = 0x0040;
-        private const ushort FOF_NOCONFIRMATION = 0x0010;
-
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct SHFILEOPSTRUCT64
-        {
-            public IntPtr hwnd;
-            public uint wFunc;
-            public string pFrom;
-            public string pTo;
-            public ushort fFlags;
-            [MarshalAs(UnmanagedType.Bool)]
-            public bool fAnyOperationsAborted;
-            public IntPtr hNameMappings;
-            public string lpszProgressTitle;
-        }
-
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
-        private struct SHFILEOPSTRUCT32
-        {
-            public IntPtr hwnd;
-            public uint wFunc;
-            public string pFrom;
-            public string pTo;
-            public ushort fFlags;
-            [MarshalAs(UnmanagedType.Bool)]
-            public bool fAnyOperationsAborted;
-            public IntPtr hNameMappings;
-            public string lpszProgressTitle;
-        }
-
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
-        private static extern int SHFileOperation64(ref SHFILEOPSTRUCT64 lpFileOp);
-
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
-        private static extern int SHFileOperation32(ref SHFILEOPSTRUCT32 lpFileOp);
-
-        // =====================================================================
         // INSTANCE STATE
         // =====================================================================
 
@@ -1260,7 +1218,7 @@ namespace MacOSTahoe
             stack.Children.Add(CreateMenuRow("trash", "Удалить в корзину", true, false, delegate
             {
                 HidePopupItemMenu();
-                bool deleted = MoveToRecycleBin(entry.FullPath);
+                bool deleted = NativeMethods.MoveToRecycleBin(entry.FullPath);
                 if (deleted)
                 {
                     if (ShellController.Instance != null)
@@ -1595,44 +1553,6 @@ namespace MacOSTahoe
         {
             if (entry == null || string.IsNullOrEmpty(entry.FullPath)) return;
             ShellController.RunProcess(entry.FullPath, "");
-        }
-
-        private static bool MoveToRecycleBin(string fullPath)
-        {
-            if (string.IsNullOrEmpty(fullPath)) return false;
-            try
-            {
-                if (!File.Exists(fullPath) && !Directory.Exists(fullPath)) return false;
-                string pFrom = fullPath + "\0\0";
-                ushort flags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION);
-                int rc;
-                if (IntPtr.Size == 8)
-                {
-                    SHFILEOPSTRUCT64 op = new SHFILEOPSTRUCT64();
-                    op.hwnd = IntPtr.Zero;
-                    op.wFunc = FO_DELETE;
-                    op.pFrom = pFrom;
-                    op.pTo = null;
-                    op.fFlags = flags;
-                    rc = SHFileOperation64(ref op);
-                    return rc == 0 && !op.fAnyOperationsAborted;
-                }
-                else
-                {
-                    SHFILEOPSTRUCT32 op = new SHFILEOPSTRUCT32();
-                    op.hwnd = IntPtr.Zero;
-                    op.wFunc = FO_DELETE;
-                    op.pFrom = pFrom;
-                    op.pTo = null;
-                    op.fFlags = flags;
-                    rc = SHFileOperation32(ref op);
-                    return rc == 0 && !op.fAnyOperationsAborted;
-                }
-            }
-            catch
-            {
-                return false;
-            }
         }
 
         private ImageSource ResolveEntryIcon(DesktopFileEntry entry, out bool isImageThumb)

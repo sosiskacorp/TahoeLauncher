@@ -1494,8 +1494,56 @@ namespace MacOSTahoe
                 TextAlignment = TextAlignment.Center,
                 Margin = new Thickness(0, 4, 0, 0)
             });
-            Grid.SetRow(bodyContent, 1);
-            bodyGrid.Children.Add(bodyContent);
+
+            BitmapSource liveSnap = WindowThumbnailHelper.CaptureWindowSnapshot(win.Hwnd, 260, 126);
+            if (liveSnap != null)
+            {
+                Border snapHost = new Border
+                {
+                    CornerRadius = new CornerRadius(0, 0, 10, 10),
+                    ClipToBounds = true,
+                    Background = Brushes.Black
+                };
+                Grid snapGrid = new Grid();
+                Image snapImg = new Image
+                {
+                    Source = liveSnap,
+                    Stretch = Stretch.UniformToFill,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                RenderOptions.SetBitmapScalingMode(snapImg, BitmapScalingMode.HighQuality);
+                snapGrid.Children.Add(snapImg);
+                Border bottomScrim = new Border
+                {
+                    Height = 32,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Background = LiquidGlassTheme.CreateFrozenLinearBrush(
+                        new Point(0, 0), new Point(0, 1),
+                        new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.0),
+                        new GradientStop(Color.FromArgb(190, 10, 12, 20), 1.0))
+                };
+                TextBlock snapLabel = new TextBlock
+                {
+                    Text = win.WindowTitle,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = Brushes.White,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(7, 0, 7, 4)
+                };
+                snapGrid.Children.Add(bottomScrim);
+                snapGrid.Children.Add(snapLabel);
+                snapHost.Child = snapGrid;
+                Grid.SetRow(snapHost, 1);
+                bodyGrid.Children.Add(snapHost);
+            }
+            else
+            {
+                Grid.SetRow(bodyContent, 1);
+                bodyGrid.Children.Add(bodyContent);
+            }
             body.Child = bodyGrid;
 
             Grid.SetRow(body, 1);

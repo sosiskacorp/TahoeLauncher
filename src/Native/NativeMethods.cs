@@ -661,7 +661,122 @@ namespace MacOSTahoe
         [DllImport("dwmapi.dll")]
         public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmRegisterThumbnail(IntPtr dest, IntPtr src, out IntPtr thumb);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmUnregisterThumbnail(IntPtr thumb);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmUpdateThumbnailProperties(IntPtr hThumb, ref DWM_THUMBNAIL_PROPERTIES props);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmQueryThumbnailSourceSize(IntPtr thumb, out PSIZE size);
+
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+        public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        public const int DWMWCP_ROUND = 2;
+
+        public const uint DWM_TNP_RECTDESTINATION = 0x00000001;
+        public const uint DWM_TNP_RECTSOURCE = 0x00000002;
+        public const uint DWM_TNP_OPACITY = 0x00000004;
+        public const uint DWM_TNP_VISIBLE = 0x00000008;
+        public const uint DWM_TNP_SOURCECLIENTAREAONLY = 0x00000010;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct PSIZE
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DWM_THUMBNAIL_PROPERTIES
+        {
+            public uint dwFlags;
+            public RECT rcDestination;
+            public RECT rcSource;
+            public byte opacity;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fVisible;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fSourceClientAreaOnly;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+
+        public const uint PW_RENDERFULLCONTENT = 0x00000002;
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool BitBlt(IntPtr hdcDest, int nXDest, int nYDest, int nWidth, int nHeight,
+            IntPtr hdcSrc, int nXSrc, int nYSrc, int dwRop);
+
+        public const int SRCCOPY = 0x00CC0020;
+
+        public const uint FO_MOVE = 1;
+        public const uint FO_COPY = 2;
+        public const uint FO_DELETE = 3;
+        public const ushort FOF_RENAMEONCOLLISION = 0x0008;
+        public const ushort FOF_NOCONFIRMATION = 0x0010;
+        public const ushort FOF_ALLOWUNDO = 0x0040;
+        public const ushort FOF_NOCONFIRMMKDIR = 0x0200;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEOPSTRUCT64
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            public string pFrom;
+            public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            public string lpszProgressTitle;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
+        private struct SHFILEOPSTRUCT32
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            public string pFrom;
+            public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            public string lpszProgressTitle;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
+        private static extern int SHFileOperation64(ref SHFILEOPSTRUCT64 lpFileOp);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
+        private static extern int SHFileOperation32(ref SHFILEOPSTRUCT32 lpFileOp);
 
         [DllImport("kernel32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -1763,6 +1878,86 @@ namespace MacOSTahoe
             {
                 RECT fullRect = GetPrimaryMonitorRect();
                 SystemParametersInfoRect(0x002F /* SPI_SETWORKAREA */, 0, ref fullRect, 3);
+            }
+            catch { }
+        }
+
+        private static int RunShellFileOperation(uint func, string[] paths, string destDir, ushort flags)
+        {
+            if (paths == null || paths.Length == 0) return -1;
+            StringBuilder sb = new StringBuilder();
+            int validCount = 0;
+            for (int i = 0; i < paths.Length; i++)
+            {
+                string p = paths[i];
+                if (string.IsNullOrEmpty(p)) continue;
+                if (!File.Exists(p) && !Directory.Exists(p)) continue;
+                sb.Append(p).Append('\0');
+                validCount++;
+            }
+            if (validCount == 0) return -1;
+            sb.Append('\0');
+            string pFrom = sb.ToString();
+            string pTo = string.IsNullOrEmpty(destDir) ? null : (destDir + "\0\0");
+
+            if (IntPtr.Size == 8)
+            {
+                SHFILEOPSTRUCT64 op = new SHFILEOPSTRUCT64();
+                op.hwnd = IntPtr.Zero;
+                op.wFunc = func;
+                op.pFrom = pFrom;
+                op.pTo = pTo;
+                op.fFlags = flags;
+                int rc = SHFileOperation64(ref op);
+                return (rc == 0 && !op.fAnyOperationsAborted) ? 0 : (rc != 0 ? rc : -2);
+            }
+            else
+            {
+                SHFILEOPSTRUCT32 op = new SHFILEOPSTRUCT32();
+                op.hwnd = IntPtr.Zero;
+                op.wFunc = func;
+                op.pFrom = pFrom;
+                op.pTo = pTo;
+                op.fFlags = flags;
+                int rc = SHFileOperation32(ref op);
+                return (rc == 0 && !op.fAnyOperationsAborted) ? 0 : (rc != 0 ? rc : -2);
+            }
+        }
+
+        public static bool MoveToRecycleBin(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath)) return false;
+            return MoveToRecycleBin(new string[] { fullPath });
+        }
+
+        public static bool MoveToRecycleBin(string[] paths)
+        {
+            try
+            {
+                return RunShellFileOperation(FO_DELETE, paths, null, (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION)) == 0;
+            }
+            catch { return false; }
+        }
+
+        public static bool ShellCopyOrMoveFiles(string[] paths, string destDir, bool copy)
+        {
+            if (string.IsNullOrEmpty(destDir) || !Directory.Exists(destDir)) return false;
+            try
+            {
+                uint func = copy ? FO_COPY : FO_MOVE;
+                ushort flags = (ushort)(FOF_ALLOWUNDO | FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR);
+                return RunShellFileOperation(func, paths, destDir, flags) == 0;
+            }
+            catch { return false; }
+        }
+
+        public static void ApplyRoundedCorners(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                int pref = DWMWCP_ROUND;
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
             }
             catch { }
         }

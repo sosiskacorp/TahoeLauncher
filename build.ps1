@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Tahoe Liquid Glass Launcher & Shell (v26.2) — Build Script
 # Compiles src\MacOSTahoe.cs using the built-in Windows .NET Framework 4.x compiler
 # ==============================================================================
@@ -37,7 +37,10 @@ $cscArgs = @(
     '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll',
     '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Data.dll',
     '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Xml.dll',
-    '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll'
+    '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll',
+    '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Management.dll',
+    '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.IO.Compression.dll',
+    '/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.IO.Compression.FileSystem.dll'
 )
 
 if (Test-Path $iconIco) {

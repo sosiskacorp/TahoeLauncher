@@ -122,12 +122,19 @@ namespace MacOSTahoe
         {
             if (string.IsNullOrEmpty(cmdOrTitle)) return false;
             string exeName = IOPath.GetFileNameWithoutExtension(cmdOrTitle);
+            bool isExplorerCmd = string.Equals(exeName, "explorer", StringComparison.OrdinalIgnoreCase);
             for (int i = 0; i < Config.PinnedDockItems.Count; i++)
             {
                 DockItemConfig c = Config.PinnedDockItems[i];
                 if (c.IsSeparator) continue;
-                if (string.Equals(c.Name, cmdOrTitle, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(c.LaunchCommand, cmdOrTitle, StringComparison.OrdinalIgnoreCase) ||
+                if (string.Equals(c.Name, cmdOrTitle, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (isExplorerCmd && !c.IsExplorer)
+                {
+                    // Do not treat pinned folders (explorer.exe <path>) as matching bare explorer.exe
+                    continue;
+                }
+                if (string.Equals(c.LaunchCommand, cmdOrTitle, StringComparison.OrdinalIgnoreCase) ||
                     (!string.IsNullOrEmpty(exeName) && string.Equals(IOPath.GetFileNameWithoutExtension(c.LaunchCommand ?? ""), exeName, StringComparison.OrdinalIgnoreCase)))
                 {
                     return true;
@@ -136,16 +143,74 @@ namespace MacOSTahoe
             return false;
         }
 
+        public bool IsFolderPinnedInDock(string folderPath)
+        {
+            if (string.IsNullOrEmpty(folderPath)) return false;
+            string norm = folderPath.TrimEnd('\\', '/');
+            for (int i = 0; i < Config.PinnedDockItems.Count; i++)
+            {
+                DockItemConfig c = Config.PinnedDockItems[i];
+                if (c.IsSeparator || c.IsExplorer) continue;
+                if (string.Equals(IOPath.GetFileNameWithoutExtension(c.LaunchCommand ?? ""), "explorer", StringComparison.OrdinalIgnoreCase))
+                {
+                    string existing = (c.LaunchArgs ?? "").Trim().Trim('"').TrimEnd('\\', '/');
+                    if (string.Equals(existing, norm, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
+        }
+
         public void PinAppToDock(string title, string cmd, string args)
+        {
+            PinAppToDock(title, cmd, args, null, -1);
+        }
+
+        public void PinAppToDock(string title, string cmd, string args, string iconFile, int insertIndex)
         {
             if (IsAppPinnedInDock(cmd) || IsAppPinnedInDock(title)) return;
             string exeBase = IOPath.GetFileNameWithoutExtension(cmd ?? title);
-            string knownIcon = MapProcessToKnownIcon(exeBase) ?? "finder.png";
+            string knownIcon = !string.IsNullOrEmpty(iconFile) ? iconFile : (MapProcessToKnownIcon(exeBase) ?? "finder.png");
+
+            int sepIdx = Config.PinnedDockItems.Count;
+            for (int i = 0; i < Config.PinnedDockItems.Count; i++)
+            {
+                if (Config.PinnedDockItems[i].IsSeparator)
+                {
+                    sepIdx = i;
+                    break;
+                }
+            }
+
+            int minIdx = (Config.PinnedDockItems.Count > 0 && Config.PinnedDockItems[0].IsExplorer) ? 1 : 0;
+            int targetIdx = (insertIndex >= minIdx && insertIndex <= sepIdx) ? insertIndex : sepIdx;
+
+            Config.PinnedDockItems.Insert(targetIdx, new DockItemConfig
+            {
+                Id = "pin_" + Guid.NewGuid().ToString("N").Substring(0, 6),
+                Name = title,
+                IconFile = knownIcon,
+                LaunchCommand = cmd,
+                LaunchArgs = args ?? "",
+                ProcessNames = !string.IsNullOrEmpty(exeBase) ? new string[] { exeBase } : new string[0]
+            });
+
+            SaveConfig();
+            RebuildDockItemsFromConfig();
+        }
+
+        public void PinFolderToDock(string folderPath)
+        {
+            if (string.IsNullOrEmpty(folderPath) || !Directory.Exists(folderPath)) return;
+            if (IsFolderPinnedInDock(folderPath)) return;
+
+            string norm = folderPath.TrimEnd('\\', '/');
+            string folderName = IOPath.GetFileName(norm);
+            if (string.IsNullOrEmpty(folderName)) folderName = norm;
 
             int insertIdx = Config.PinnedDockItems.Count;
             for (int i = 0; i < Config.PinnedDockItems.Count; i++)
             {
-                if (Config.PinnedDockItems[i].IsSeparator)
+                if (Config.PinnedDockItems[i].IsTrash)
                 {
                     insertIdx = i;
                     break;
@@ -154,12 +219,12 @@ namespace MacOSTahoe
 
             Config.PinnedDockItems.Insert(insertIdx, new DockItemConfig
             {
-                Id = "pin_" + Guid.NewGuid().ToString("N").Substring(0, 6),
-                Name = title,
-                IconFile = knownIcon,
-                LaunchCommand = cmd,
-                LaunchArgs = args ?? "",
-                ProcessNames = !string.IsNullOrEmpty(exeBase) ? new string[] { exeBase } : new string[0]
+                Id = "dir_" + Guid.NewGuid().ToString("N").Substring(0, 6),
+                Name = folderName,
+                IconFile = "folder.png",
+                LaunchCommand = "explorer.exe",
+                LaunchArgs = norm,
+                ProcessNames = new string[0]
             });
 
             SaveConfig();
@@ -202,25 +267,46 @@ namespace MacOSTahoe
 
         public void MovePinnedDockItem(string id, int delta)
         {
-            int idx = -1;
+            int idx = FindPinnedDockIndex(id);
+            if (idx < 0) return;
+            MovePinnedDockItemToIndex(id, idx + delta);
+        }
+
+        public void MovePinnedDockItemToIndex(string id, int targetIdx)
+        {
+            int idx = FindPinnedDockIndex(id);
+            if (idx < 0) return;
             int sepIdx = Config.PinnedDockItems.Count;
             for (int i = 0; i < Config.PinnedDockItems.Count; i++)
             {
-                if (Config.PinnedDockItems[i].IsSeparator && sepIdx == Config.PinnedDockItems.Count)
+                if (Config.PinnedDockItems[i].IsSeparator)
+                {
                     sepIdx = i;
-                if (string.Equals(Config.PinnedDockItems[i].Id, id, StringComparison.OrdinalIgnoreCase))
-                    idx = i;
+                    break;
+                }
             }
-            if (idx < 0) return;
             int minIdx = (Config.PinnedDockItems.Count > 0 && Config.PinnedDockItems[0].IsExplorer) ? 1 : 0;
-            int targetIdx = idx + delta;
-            if (targetIdx < minIdx || targetIdx >= sepIdx) return;
+            int maxIdx = Math.Max(minIdx, sepIdx - 1);
+            if (targetIdx < minIdx) targetIdx = minIdx;
+            if (targetIdx > maxIdx) targetIdx = maxIdx;
+            if (targetIdx == idx) return;
 
             DockItemConfig item = Config.PinnedDockItems[idx];
             Config.PinnedDockItems.RemoveAt(idx);
             Config.PinnedDockItems.Insert(targetIdx, item);
             SaveConfig();
             RebuildDockItemsFromConfig();
+        }
+
+        private int FindPinnedDockIndex(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return -1;
+            for (int i = 0; i < Config.PinnedDockItems.Count; i++)
+            {
+                if (string.Equals(Config.PinnedDockItems[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return -1;
         }
 
 

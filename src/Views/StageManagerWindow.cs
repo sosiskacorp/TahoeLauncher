@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -764,18 +765,59 @@ namespace MacOSTahoe
             Grid.SetRow(topRow, 0);
             cardLayout.Children.Add(topRow);
 
-            // Center: App Icon
-            Image iconImg = new Image
+            // Center: Live window snapshot with small app-icon badge (fallback: centered app icon)
+            ImageSource appIconSrc = group.Icon != null ? group.Icon : (ShellController.Instance != null ? ShellController.Instance.DefaultAppIcon : null);
+            BitmapSource stageSnap = (group.Windows != null && group.Windows.Count > 0)
+                ? WindowThumbnailHelper.CaptureWindowSnapshot(group.Windows[0].Hwnd, 118, 50)
+                : null;
+            if (stageSnap != null)
             {
-                Width = 34,
-                Height = 34,
-                Source = group.Icon != null ? group.Icon : (ShellController.Instance != null ? ShellController.Instance.DefaultAppIcon : null),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
-            Grid.SetRow(iconImg, 1);
-            cardLayout.Children.Add(iconImg);
+                Grid snapCell = new Grid { Margin = new Thickness(0, 1, 0, 1) };
+                Border snapFrame = new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    ClipToBounds = true,
+                    Background = Brushes.Black,
+                    Child = new Image
+                    {
+                        Source = stageSnap,
+                        Stretch = Stretch.UniformToFill
+                    }
+                };
+                RenderOptions.SetBitmapScalingMode(snapFrame, BitmapScalingMode.HighQuality);
+                snapCell.Children.Add(snapFrame);
+                if (appIconSrc != null)
+                {
+                    Image miniBadge = new Image
+                    {
+                        Width = 18,
+                        Height = 18,
+                        Source = appIconSrc,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Margin = new Thickness(0, 0, 2, 2),
+                        Effect = _cardShadow
+                    };
+                    RenderOptions.SetBitmapScalingMode(miniBadge, BitmapScalingMode.HighQuality);
+                    snapCell.Children.Add(miniBadge);
+                }
+                Grid.SetRow(snapCell, 1);
+                cardLayout.Children.Add(snapCell);
+            }
+            else
+            {
+                Image iconImg = new Image
+                {
+                    Width = 34,
+                    Height = 34,
+                    Source = appIconSrc,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
+                Grid.SetRow(iconImg, 1);
+                cardLayout.Children.Add(iconImg);
+            }
 
             // Bottom: Title
             TextBlock titleTxt = new TextBlock

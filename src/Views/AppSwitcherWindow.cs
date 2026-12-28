@@ -64,6 +64,7 @@ namespace MacOSTahoe
         private int _selectedIndex = 0;
         private int _hideToken = 0;
         private DateTime _shownAt = DateTime.MinValue;
+        private DwmPreviewHostWindow _livePreviewHost;
 
         /// <summary>
         /// Thread-safe mirror of IsVisible. The keyboard hook runs off the UI thread and must
@@ -105,7 +106,20 @@ namespace MacOSTahoe
 
             Visibility = Visibility.Collapsed;
 
-            IsVisibleChanged += delegate { Active = IsVisible; };
+            IsVisibleChanged += delegate
+            {
+                Active = IsVisible;
+                if (!IsVisible && _livePreviewHost != null) _livePreviewHost.HidePreview();
+            };
+
+            Closed += delegate
+            {
+                if (_livePreviewHost != null)
+                {
+                    try { _livePreviewHost.Close(); } catch { }
+                    _livePreviewHost = null;
+                }
+            };
 
             Closing += delegate(object s, CancelEventArgs e)
             {
@@ -698,6 +712,28 @@ namespace MacOSTahoe
             {
                 try { _itemCards[_selectedIndex].BringIntoView(); } catch { }
             }
+            UpdateLivePreviewForSelected();
+        }
+
+        private void UpdateLivePreviewForSelected()
+        {
+            if (!IsVisible || _isClosing || _apps.Count == 0 || _selectedIndex < 0 || _selectedIndex >= _apps.Count)
+            {
+                if (_livePreviewHost != null) _livePreviewHost.HidePreview();
+                return;
+            }
+            OpenWindowEntry sel = _apps[_selectedIndex];
+            if (sel == null || sel.Hwnd == IntPtr.Zero || !NativeMethods.IsWindow(sel.Hwnd))
+            {
+                if (_livePreviewHost != null) _livePreviewHost.HidePreview();
+                return;
+            }
+            if (_livePreviewHost == null)
+            {
+                _livePreviewHost = new DwmPreviewHostWindow(true);
+            }
+            double w = ActualWidth > 10 ? ActualWidth : (DesiredSize.Width > 10 ? DesiredSize.Width : 300.0);
+            _livePreviewHost.ShowSinglePreview(sel.Hwnd, Left + w / 2.0, Top, sel.WindowTitle);
         }
 
         public void HideAnimated(Action onCompleted = null)
@@ -706,6 +742,7 @@ namespace MacOSTahoe
             Active = false;
             _holdAltToCommit = false;
             StopAltWatchdog();
+            if (_livePreviewHost != null) _livePreviewHost.HidePreview();
             _isClosing = true;
             int token = ++_hideToken;
             AnimationHelper.ScaleAndFadeOut(_glassCard, _scaleTransform, 0.94, 120, delegate
@@ -745,6 +782,7 @@ namespace MacOSTahoe
 
             // Hide the HUD BEFORE activating the target window so there is zero 120 ms topmost
             // overlap and the keyboard hook stops intercepting Q/H/arrows/Esc immediately.
+            if (_livePreviewHost != null) _livePreviewHost.HidePreview();
             Hide();
             MarkClosed();
 
@@ -806,6 +844,7 @@ namespace MacOSTahoe
             Active = false;
             _holdAltToCommit = false;
             StopAltWatchdog();
+            if (_livePreviewHost != null) _livePreviewHost.HidePreview();
             OpenWindowEntry target = _apps[_selectedIndex];
             if (target.Hwnd != IntPtr.Zero && NativeMethods.IsWindow(target.Hwnd))
             {
@@ -826,6 +865,7 @@ namespace MacOSTahoe
             Active = false;
             _holdAltToCommit = false;
             StopAltWatchdog();
+            if (_livePreviewHost != null) _livePreviewHost.HidePreview();
             Hide();
             MarkClosed();
         }
